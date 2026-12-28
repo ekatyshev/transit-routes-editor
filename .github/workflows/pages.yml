@@ -15,9 +15,6 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-        env:
-          VITE_OSM_CLIENT_ID: ${{ vars.OSM_CLIENT_ID }}
-          VITE_OSM_SANDBOX_CLIENT_ID: ${{ vars.OSM_SANDBOX_CLIENT_ID }}
       - run: |
           npm run preview &
           sleep 3

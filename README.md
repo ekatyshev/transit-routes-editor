@@ -27,14 +27,13 @@ To save directly, register an OAuth 2 application on openstreetmap.org (My Setti
 - Permissions: read user preferences, modify the map
 - Confidential application: unticked
 
-Enter the client ID in Settings, or build with `VITE_OSM_CLIENT_ID`. It is not a secret.
+Enter the client ID in Settings, or set `VITE_OSM_CLIENT_ID` in `.env` for all visitors. It is not a secret.
 The practice server (master.apis.dev.openstreetmap.org) needs its own account, application and `VITE_OSM_SANDBOX_CLIENT_ID`.
 
 ## Publish on GitHub Pages
 
 In the repository settings, under Pages, set the source to "GitHub Actions". Every push to `main` then publishes the site.
-A private repository needs a paid GitHub plan for this, and the variable `PUBLISH_PAGES` set to `true`. Put the client IDs in the repository variables `OSM_CLIENT_ID` and
-`OSM_SANDBOX_CLIENT_ID`. Tests must pass before the site is published.
+A private repository needs a paid GitHub plan for this, and the variable `PUBLISH_PAGES` set to `true`. Put the client IDs in `.env`. Tests must pass before the site is published.
 
 ## How it works
 
