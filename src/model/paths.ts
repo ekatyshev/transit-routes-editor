@@ -217,9 +217,10 @@ export function planSegment(ds: Dataset, target: OsmRelation, segment: Leg[]): S
   if (i >= 0) {
     for (let j = i; j < legs.length; j++) if (legs[j].nodes.at(-1) === E) return yes(i, j + 1);
     for (let j = i; j < legs.length; j++) if (legs[j].nodes[0] === E) return yes(i, j);
-    if (i === legs.length) return yes(i, i);
+    // At its last stop a route can be extended, unless that would send it straight back over the same road.
+    if (i === legs.length) return legs.at(-1)!.way === segment[0].way ? no('Runs the other way') : yes(i, i);
   }
-  if (legs[0].nodes[0] === E) return yes(0, 0);
+  if (legs[0].nodes[0] === E) return legs[0].way === segment.at(-1)!.way ? no('Runs the other way') : yes(0, 0);
   const has = (n: number) => legs.some(l => l.nodes.includes(n));
   if (has(S) && has(E)) {
     const p = legs.findIndex(l => l.nodes.includes(S)), q = legs.findIndex(l => l.nodes.includes(E));

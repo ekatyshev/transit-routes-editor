@@ -137,6 +137,8 @@ describe('path edits', () => {
     expect(ways(d, 2)).toEqual([110, 104, 103, 106, 111]);
     expect(planSegment(d, d.relation(2)!, seg).ok).toBe(false);
     expect(planSegment(d, d.relation(3)!, seg)).toMatchObject({ ok: false, note: 'Runs the other way' });
+    const e = world(...grid(), Rel(1, 'w101 w102'), Rel(2, 'w102 w101'));
+    expect(planSegment(e, e.relation(2)!, traceRoute(e, e.relation(1)!))).toMatchObject({ ok: false, note: 'Runs the other way' });
   });
 });
 

@@ -119,9 +119,9 @@ function Segment({ app, route, close }: { app: App; route: number; close: () => 
   return (
     <Modal wide title={`Apply ${count(legs.length, 'way')} to other routes`} onClose={close} foot={<><button onClick={close}>Cancel</button><button className="main" disabled={!on.size} onClick={() => app.shareSegment(route, [...on])}>Apply to {count(on.size, 'route')}</button></>}>
       {broken ? <p>This stretch has a gap. Fill it first, then apply it to other routes.</p> : <>
-        <p>These loaded routes pass both ends of the stretch in the same direction. What they have between those ends is replaced. Stops are not changed.</p>
+        <p>These loaded routes meet the stretch in the same direction. What they have between its ends is replaced; a route that only starts or ends there is extended. Stops are not changed.</p>
         {!fits.length && <p><b>No other loaded route fits.</b></p>}
-        <ul className="plain">{fits.map(p => <li key={p.route}><label><input type="checkbox" checked={on.has(p.route)} onChange={() => { const s = new Set(on); s.has(p.route) ? s.delete(p.route) : s.add(p.route); setOn(s); }} />{row(p.route)}<small>{p.removed ? `${p.removed} ways out, ${p.added} in` : `${p.added} ways added`}</small></label></li>)}</ul>
+        <ul className="plain">{fits.map(p => <li key={p.route}><label><input type="checkbox" checked={on.has(p.route)} onChange={() => { const s = new Set(on); s.has(p.route) ? s.delete(p.route) : s.add(p.route); setOn(s); }} />{row(p.route)}<small>{p.removed ? `${count(p.removed, 'way')} out, ${p.added} in` : `extended by ${count(p.added, 'way')}`}</small></label></li>)}</ul>
         {rest.length > 0 && <details><summary>{count(rest.length, 'route')} cannot take it</summary><ul className="plain">{rest.map(p => <li key={p.route}>{row(p.route)}<small>{p.note}</small></li>)}</ul></details>}
       </>}
     </Modal>

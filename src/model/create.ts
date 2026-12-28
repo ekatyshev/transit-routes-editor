@@ -1,7 +1,7 @@
 import type { Dataset, Tx } from '../osm/dataset';
 import type { LonLat, Member, OsmNode, OsmRelation, OsmWay, Tags } from '../osm/types';
 import { dist, project } from './geo';
-import { classify, isPlatformTags, memberName, memberPoint, servedStops, type ServedStop } from './members';
+import { canonicalRole, classify, isPlatformTags, memberName, memberPoint, servedStops, type ServedStop } from './members';
 import { modeOf } from './modes';
 import { stopsFirst } from './paths';
 import { Router, type Path } from './router';
@@ -129,7 +129,7 @@ export function planV2(ds: Dataset, r: OsmRelation, leftHand: boolean): V2Plan |
       return [{ m, along: p.along }];
     }).sort((a, b) => a.along - b.along).map(({ m }) => {
       used.add(m);
-      return { ...m, role: (classify(ds, m) === 'platform' ? 'platform' : 'stop') + (m.role.match(/_(entry|exit)_only$/)?.[0] ?? '') };
+      return { ...m, role: canonicalRole(ds, m) };
     });
   };
   const there = { path: best.there, stops: pick(best.there) };
