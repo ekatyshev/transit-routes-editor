@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>Signing in</title></head>
+<body>
+<script>
+  // Hands the sign-in result from openstreetmap.org back to the editor (see the osm-auth docs).
+  var params = new URLSearchParams(location.search);
+  if (params.has("code") || params.has("error")) {
+    new BroadcastChannel("osm-api-auth-complete").postMessage(location.href);
+    window.close();
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,237 @@
+import type { Dataset, Tx } from '../osm/dataset';
+import type { LonLat, Member, OsmRelation, OsmWay } from '../osm/types';
+import { dist, lineLength, project } from './geo';
+import { classify, pathIndexes, servedStops, stopEntries, type ServedStop } from './members';
+import type { Path, Router } from './router';
+import { splitWay } from './split';
+import { isClosed, isRing, legCoords, traceLine, traceRoute, type Leg } from './trace';
+
+const asMember = (ref: number): Member => ({ type: 'way', ref, role: '' });
+
+/**
+ * Where ways must be cut for the path to use whole ways only.
+ * `loose` leaves the first and last road uncut beyond the terminus, as mappers usually do.
+ */
+export function cutsFor(ds: Dataset, path: Path, loose: boolean): Map<number, number[]> {
+  const cuts = new Map<number, number[]>();
+  path.spans.forEach((s, k) => {
+    const w = ds.way(s.way);
+    if (!w || isClosed(w)) return;
+    const pts = [...(loose && k === 0 ? [] : [s.from]), ...(loose && k === path.spans.length - 1 ? [] : [s.to])]
+      .filter(i => i > 0 && i < w.nodes.length - 1);
+    if (pts.length) cuts.set(s.way, [...new Set([...(cuts.get(s.way) ?? []), ...pts])]);
+  });
+  return cuts;
+}
+
+/** Split what needs splitting and return the ways of the path in travel order. */
+export function realisePath(tx: Tx, path: Path, loose: boolean): Member[] {
+  const ds = tx.ds, cuts = cutsFor(ds, path, loose), pieces = new Map<number, { id: number; a: number; b: number }[]>();
+  for (const [way, at] of cuts) {
+    const n = ds.way(way)!.nodes.length, ids = splitWay(tx, way, at);
+    const b = [0, ...at.slice().sort((x, y) => x - y), n - 1];
+    pieces.set(way, ids.map((id, i) => ({ id, a: b[i], b: b[i + 1] })));
+  }
+  const out: Member[] = [];
+  let prev = 0;
+  for (const s of path.spans) {
+    const lo = Math.min(s.from, s.to), hi = Math.max(s.from, s.to), ps = pieces.get(s.way);
+    if (!ps) {
+      const w = ds.way(s.way);
+      if (w && isRing(w) && prev === s.way) continue; // a roundabout crossed over its first node
+      out.push(asMember(s.way));
+    } else {
+      const used = ps.filter(p => p.a < hi && p.b > lo);
+      out.push(...(s.from > s.to ? used.reverse() : used).map(p => asMember(p.id)));
+    }
+    prev = s.way;
+  }
+  return out;
+}
+
+export interface GapPlan { path: Path; first: number; last: number }
+/** Connect the two sides of a gap. The ways on both sides are kept, trimmed to where the route leaves them. */
+export function planGap(ds: Dataset, r: OsmRelation, legIndex: number, makeRouter: (prefer: Set<number>) => Router): GapPlan | null {
+  const legs = traceRoute(ds, r), a = legs[legIndex - 1], b = legs[legIndex];
+  if (!a || !b || a.missing || b.missing) return null;
+  const router = makeRouter(new Set([a.way, b.way]));
+  const alone = (l: Leg, before: boolean) => {
+    const o = legs[before ? legIndex - 2 : legIndex + 1];
+    return !o || o.missing || (before ? l.gapBefore : o.gapBefore);
+  };
+  const both = (l: Leg) => [l.nodes[0], l.nodes[l.nodes.length - 1]];
+  const starts = alone(a, true) ? both(a) : [a.nodes[0]];
+  const ends = alone(b, false) ? both(b) : [b.nodes[b.nodes.length - 1]];
+  let best: GapPlan | null = null;
+  for (const p of starts) for (const q of ends) {
+    if (p === q) continue;
+    const path = router.between(p, q);
+    if (!path || !path.spans.some(s => s.way === a.way) || !path.spans.some(s => s.way === b.way)) continue;
+    if (!best || path.length < best.path.length) best = { path, first: a.index, last: b.index };
+  }
+  if (best) return best;
+  // The shortest connection avoids one of the neighbours: keep both whole and join their near ends.
+  const link = router.between(a.nodes[a.nodes.length - 1], b.nodes[0], a.way);
+  return link && { path: link, first: a.index + 1, last: b.index - 1 };
+}
+export function applyGap(tx: Tx, id: number, plan: GapPlan) {
+  const r = tx.ds.relation(id)!, marks = r.members.map((_, i) => i);
+  const head = r.members.slice(0, plan.first), tail = r.members.slice(plan.last + 1);
+  const between = marks.slice(plan.first, plan.last + 1).map(i => r.members[i]).filter(m => classify(tx.ds, m) !== 'path');
+  // Take the route's own members out first, so splitting does not repair a stretch that is being replaced.
+  tx.put({ ...r, members: [...head, { type: 'relation', ref: 0, role: '\0hole' }, ...tail] });
+  const ms = realisePath(tx, plan.path, false);
+  tx.members(id, cur => cur.flatMap(m => (m.role === '\0hole' ? [...between, ...ms] : [m])));
+}
+
+export function setPath(tx: Tx, id: number, path: Path) {
+  tx.members(id, ms => ms.filter(m => classify(tx.ds, m) !== 'path'));
+  const ways = realisePath(tx, path, true);
+  tx.members(id, ms => stopsFirst(tx.ds, ms, ways));
+}
+export function stopsFirst(ds: Dataset, ms: Member[], ways?: Member[]): Member[] {
+  const cls = ms.map(m => classify(ds, m));
+  return [...ms.filter((_, i) => cls[i] === 'stop' || cls[i] === 'platform'), ...(ways ?? ms.filter((_, i) => cls[i] === 'path')), ...ms.filter((_, i) => cls[i] === 'other')];
+}
+
+export function removeMembers(tx: Tx, id: number, indexes: Set<number>) { tx.members(id, ms => ms.filter((_, i) => !indexes.has(i))); }
+export function moveMember(tx: Tx, id: number, from: number, to: number) {
+  tx.members(id, ms => { const [m] = ms.splice(from, 1); ms.splice(to, 0, m); return ms; });
+}
+
+/** Where a clicked road belongs: a gap it touches, else an end it touches, else the nearest gap. */
+export function wayInsertIndex(ds: Dataset, r: OsmRelation, wayId: number): number {
+  const legs = traceRoute(ds, r).filter(l => !l.missing), w = ds.way(wayId);
+  if (!legs.length || !w) return pathEnd(ds, r);
+  const touch = isRing(w) ? w.nodes : [w.nodes[0], w.nodes[w.nodes.length - 1]];
+  const tail = (l: Leg) => l.nodes[l.nodes.length - 1];
+  const gaps = legs.flatMap((l, i) => (l.gapBefore ? [i] : []));
+  const hit = gaps.find(i => touch.includes(tail(legs[i - 1]))) ?? gaps.find(i => touch.includes(legs[i].nodes[0]));
+  if (hit !== undefined) return legs[hit].index;
+  if (touch.includes(tail(legs[legs.length - 1]))) return legs[legs.length - 1].index + 1;
+  if (touch.includes(legs[0].nodes[0])) return legs[0].index;
+  if (legs.length === 1 && touch.some(n => legs[0].nodes.includes(n))) return legs[0].index + 1;
+  if (gaps.length) {
+    const c = ds.coord(w.nodes[w.nodes.length >> 1]);
+    const d = (i: number) => { const p = ds.coord(tail(legs[i - 1])), q = ds.coord(legs[i].nodes[0]); return c && p && q ? dist(c, p) + dist(c, q) : Infinity; };
+    return legs[gaps.reduce((a, b) => (d(b) < d(a) ? b : a))].index;
+  }
+  return pathEnd(ds, r);
+}
+const pathEnd = (ds: Dataset, r: OsmRelation) => { const p = pathIndexes(ds, r); return p.length ? p[p.length - 1] + 1 : r.members.length; };
+
+/** Position of each stop along the line, picking for repeats and loops the first pass after the previous stop. */
+export function stopPositions(line: LonLat[], stops: { at?: LonLat }[], reach = 80): { along: number | null; d: number; inOrder: boolean }[] {
+  let prev = -Infinity;
+  return stops.map(s => {
+    if (!s.at || line.length < 2) return { along: null, d: Infinity, inOrder: true };
+    const c = passes(s.at, line, reach);
+    if (!c.length) { const p = project(s.at, line); return { along: null, d: p.d, inOrder: true }; }
+    const ok = c.filter(p => p.along >= prev - 30).sort((a, b) => a.along - b.along)[0];
+    const pick = ok ?? c.reduce((a, b) => (b.d < a.d ? b : a));
+    if (ok) prev = ok.along;
+    return { along: pick.along, d: pick.d, inOrder: !!ok };
+  });
+}
+/** Every separate time the line comes near the point. */
+function passes(p: LonLat, line: LonLat[], reach: number) {
+  const out: { along: number; d: number }[] = [];
+  let run = 0, open = false;
+  for (let i = 1; i < line.length; i++) {
+    const seg = [line[i - 1], line[i]], pr = project(p, seg), along = run + pr.along;
+    if (pr.d <= reach) {
+      const l = out[out.length - 1];
+      if (open && l) { if (pr.d < l.d) { l.d = pr.d; l.along = along; } } else out.push({ along, d: pr.d });
+      open = true;
+    } else open = false;
+    run += lineLength(seg);
+  }
+  return out;
+}
+
+/** Index in relation.members at which a new stop belongs, judged by its position along the route. */
+export function stopInsertIndex(ds: Dataset, r: OsmRelation, at: LonLat | undefined): number {
+  const stops = stopEntries(ds, r), end = stops.length ? stops[stops.length - 1].index + 1 : 0;
+  const line = traceLine(ds, traceRoute(ds, r));
+  if (!at || line.length < 2 || !stops.length) return end;
+  const me = passes(at, line, 80).sort((a, b) => a.d - b.d)[0];
+  if (!me) return end;
+  const pos = stopPositions(line, stops);
+  const after = pos.findIndex(p => p.along !== null && p.inOrder && p.along > me.along);
+  return after < 0 ? end : stops[after].index;
+}
+
+export const countGaps = (legs: Leg[]) => legs.filter(l => l.gapBefore).length;
+/** Chain ways end to end. Returns null when that would not reduce the number of gaps. */
+export function sortedWays(ds: Dataset, r: OsmRelation): Member[] | null {
+  const before = traceRoute(ds, r);
+  if (before.some(l => l.missing) || !countGaps(before)) return null;
+  const idx = pathIndexes(ds, r), ms = idx.map(i => r.members[i]), ways = ms.map(m => ds.way(m.ref)!);
+  const ends = ways.map(w => (isRing(w) ? w.nodes : [w.nodes[0], w.nodes[w.nodes.length - 1]]));
+  const at = new Map<number, number[]>();
+  ends.forEach((e, i) => new Set(e).forEach(n => at.set(n, [...(at.get(n) ?? []), i])));
+  const firstStop = servedStops(ds, r).find(s => s.at)?.at;
+  const loose = ways.map((_, i) => i).filter(i => ends[i].some(n => at.get(n)!.length === 1));
+  const near = (i: number) => (firstStop ? Math.min(...legNodes(ds, ways[i]).map(c => dist(c, firstStop))) : i);
+  const pool = loose.length ? loose : ways.map((_, i) => i);
+  const order: number[] = [], used = new Set<number>();
+  let cur: number | undefined = pool.reduce((a, b) => (near(b) < near(a) ? b : a));
+  let node = ends[cur].find(n => at.get(n)!.length > 1) ?? ends[cur][0];
+  while (order.length < ways.length) {
+    if (cur === undefined) {
+      const c = ds.coord(node), left = ways.map((_, i) => i).filter(i => !used.has(i));
+      const d = (i: number) => (c ? Math.min(...ends[i].map(n => { const q = ds.coord(n); return q ? dist(c, q) : Infinity; })) : i);
+      cur = left.reduce((a, b) => (d(b) < d(a) ? b : a));
+      const e = ends[cur], dn = (n: number) => { const q = ds.coord(n); return c && q ? dist(c, q) : 0; };
+      node = isRing(ways[cur]) ? e[0] : dn(e[0]) > dn(e[1]) ? e[0] : e[1];
+    }
+    order.push(cur); used.add(cur);
+    const out: number[] = isRing(ways[cur]) ? ways[cur].nodes : [node];
+    let next: number | undefined, via = node;
+    for (const n of out) { const f = (at.get(n) ?? []).filter(i => !used.has(i)).sort((a, b) => a - b)[0]; if (f !== undefined) { next = f; via = n; break; } }
+    if (next !== undefined && !isRing(ways[next])) node = ends[next][0] === via ? ends[next][1] : ends[next][0];
+    else if (next !== undefined) node = via;
+    cur = next;
+  }
+  const sorted = order.map(i => ms[i]);
+  const test: OsmRelation = { ...r, members: stopsFirst(ds, r.members, sorted) };
+  return countGaps(traceRoute(ds, test)) < countGaps(before) ? sorted : null;
+}
+const legNodes = (ds: Dataset, w: OsmWay) => w.nodes.map(n => ds.coord(n)).filter(Boolean) as LonLat[];
+
+export interface SegmentPlan { route: number; ok: boolean; note: string; removed: number; added: number; from: number; to: number }
+/** Work out how a stretch of ways would replace the matching stretch of another route. */
+export function planSegment(ds: Dataset, target: OsmRelation, segment: Leg[]): SegmentPlan {
+  const S = segment[0].nodes[0], E = segment[segment.length - 1].nodes.at(-1)!;
+  const legs = traceRoute(ds, target).filter(l => !l.missing);
+  const no = (note: string): SegmentPlan => ({ route: target.id, ok: false, note, removed: 0, added: 0, from: 0, to: 0 });
+  if (!legs.length) return { ...no('Route has no ways yet; the segment becomes its path'), ok: true, added: segment.length, from: target.members.length, to: target.members.length };
+  const yes = (a: number, b: number): SegmentPlan => { // replace legs a..b-1
+    const old = legs.slice(a, b).map(l => l.way), neu = segment.map(l => l.way);
+    if (old.length === neu.length && old.every((w, i) => w === neu[i])) return no('Already follows this segment');
+    const from = a < legs.length ? legs[a].index : legs[legs.length - 1].index + 1;
+    return { route: target.id, ok: true, note: '', removed: old.length, added: neu.length, from, to: b > a ? legs[b - 1].index + 1 : from };
+  };
+  const startAt = legs.findIndex(l => l.nodes[0] === S), endAfter = legs.findIndex(l => l.nodes.at(-1) === S);
+  const i = startAt >= 0 ? startAt : endAfter >= 0 ? endAfter + 1 : -1;
+  if (i >= 0) {
+    for (let j = i; j < legs.length; j++) if (legs[j].nodes.at(-1) === E) return yes(i, j + 1);
+    for (let j = i; j < legs.length; j++) if (legs[j].nodes[0] === E) return yes(i, j);
+    if (i === legs.length) return yes(i, i);
+  }
+  if (legs[0].nodes[0] === E) return yes(0, 0);
+  const has = (n: number) => legs.some(l => l.nodes.includes(n));
+  if (has(S) && has(E)) {
+    const p = legs.findIndex(l => l.nodes.includes(S)), q = legs.findIndex(l => l.nodes.includes(E));
+    return no(p > q ? 'Runs the other way' : 'Joins in the middle of a road; split that road first');
+  }
+  return no(has(S) || has(E) ? 'Touches only one end of the segment' : 'Does not meet the segment');
+}
+export function applySegment(tx: Tx, plan: SegmentPlan, segment: Leg[]) {
+  tx.members(plan.route, ms => {
+    const kept = ms.slice(plan.from, plan.to).filter(m => classify(tx.ds, m) !== 'path');
+    return [...ms.slice(0, plan.from), ...kept, ...segment.map(l => asMember(l.way)), ...ms.slice(plan.to)];
+  });
+}
+export const routeLength = (ds: Dataset, legs: Leg[]) => legs.reduce((s, l) => s + lineLength(legCoords(ds, l)), 0);
+export type { ServedStop };

@@ -1,0 +1,128 @@
+import type { Dataset } from '../osm/dataset';
+import type { LonLat, OsmRelation, OsmWay, Tags } from '../osm/types';
+import { lineLength } from './geo';
+import { guessSchema, pathIndexes } from './members';
+
+/** One way of the route in the order and direction it is travelled. */
+export interface Leg {
+  index: number;       // position in relation.members
+  way: number;
+  nodes: number[];     // nodes in travel order; part of the ring for roundabouts
+  dir: 1 | -1;
+  missing: boolean;    // way not downloaded, or deleted in OSM
+  gapBefore: boolean;
+  /** The previous leg ends inside this way rather than at its end: the road needs splitting there. */
+  joinsMidway: boolean;
+  /** How many times this way was already travelled in the same direction. Used to draw repeats side by side. */
+  lane: number;
+}
+
+export const isClosed = (w: OsmWay) => w.nodes.length > 2 && w.nodes[0] === w.nodes[w.nodes.length - 1];
+export const isRing = (w: OsmWay) => isClosed(w) && w.tags?.area !== 'yes';
+
+/** 1 = only along the way, -1 = only against it, 0 = both. `rail` ignores road-only defaults. */
+export function onewayFor(t: Tags = {}, rail = false): 1 | -1 | 0 {
+  for (const k of ['oneway:bus', 'oneway:psv']) {
+    if (rail) break;
+    if (t[k] === 'no') return 0;
+    if (t[k] === 'yes') return 1;
+    if (t[k] === '-1') return -1;
+  }
+  if (!rail && (/opposite/.test(t.busway ?? '') || t['busway:left'] === 'opposite_lane' || t['busway:right'] === 'opposite_lane')) return 0;
+  const v = t.oneway;
+  if (v === 'yes' || v === '1' || v === 'true') return 1;
+  if (v === '-1' || v === 'reverse') return -1;
+  if (v === 'no') return 0;
+  if (!rail && (t.junction === 'roundabout' || t.junction === 'circular' || t.highway === 'motorway')) return 1;
+  return 0;
+}
+
+function walkRing(ds: Dataset, w: OsmWay, from: number, to: number): { nodes: number[]; dir: 1 | -1 } {
+  const ring = w.nodes.slice(0, -1), n = ring.length, a = ring.indexOf(from), b = ring.indexOf(to);
+  const go = (step: 1 | -1) => {
+    const out = [ring[a]];
+    for (let i = a; i !== b || out.length === 1; ) { i = (i + step + n) % n; out.push(ring[i]); if (i === b) break; }
+    return out;
+  };
+  const one = onewayFor(w.tags);
+  if (one) return { nodes: go(one), dir: one };
+  const len = (ns: number[]) => lineLength(ns.map(i => ds.coord(i)).filter(Boolean) as LonLat[]);
+  const f = go(1), r = go(-1);
+  return len(f) <= len(r) ? { nodes: f, dir: 1 } : { nodes: r, dir: -1 };
+}
+
+const ends = (w: OsmWay) => (isRing(w) ? w.nodes : [w.nodes[0], w.nodes[w.nodes.length - 1]]);
+
+function step(ds: Dataset, w: OsmWay, enter: number, next?: OsmWay): { nodes: number[]; dir: 1 | -1 } | null {
+  if (isRing(w)) {
+    if (!w.nodes.includes(enter)) return null;
+    const exits = next ? w.nodes.filter(n => ends(next).includes(n) && n !== enter) : [];
+    if (exits.length) return exits.map(x => walkRing(ds, w, enter, x)).sort((a, b) => a.nodes.length - b.nodes.length)[0];
+    return walkRing(ds, w, enter, enter);
+  }
+  if (w.nodes[0] === enter) return { nodes: w.nodes, dir: 1 };
+  if (w.nodes[w.nodes.length - 1] === enter) return { nodes: w.nodes.slice().reverse(), dir: -1 };
+  return null;
+}
+
+/** Walk the ways as listed and work out direction, gaps and repeats. Never fails on a broken relation. */
+export function traceRoute(ds: Dataset, r: OsmRelation): Leg[] {
+  const idx = pathIndexes(ds, r);
+  const ways = idx.map(i => ds.way(r.members[i].ref));
+  const legs: Leg[] = [];
+  const seen = new Map<string, number>();
+
+  /** How many ways can be followed when the run starting at i is entered at `node`. */
+  const reach = (i: number, node: number) => {
+    let at = node, k = i;
+    for (; k < ways.length && k < i + 8; k++) {
+      const w = ways[k];
+      if (!w || w.nodes.length < 2) break;
+      const s = step(ds, w, at, ways[k + 1]);
+      if (!s) break;
+      at = s.nodes[s.nodes.length - 1];
+    }
+    return k;
+  };
+
+  let at: number | null = null;
+  for (let i = 0; i < ways.length; i++) {
+    const w = ways[i], next = ways[i + 1];
+    if (!w || w.nodes.length < 2) {
+      legs.push({ index: idx[i], way: r.members[idx[i]].ref, nodes: [], dir: 1, missing: true, gapBefore: false, joinsMidway: false, lane: 0 });
+      at = null;
+      continue;
+    }
+    let s: ReturnType<typeof step> = at === null ? null : step(ds, w, at, next);
+    const gapBefore: boolean = at !== null && !s;
+    const joinsMidway = gapBefore && !isRing(w) && w.nodes.includes(at!);
+    if (!s) {
+      let start = w.nodes[0];
+      if (isRing(w)) {
+        const x = next && w.nodes.find(n => ends(next).includes(n));
+        s = x ? walkRing(ds, w, x, x) : { nodes: w.nodes, dir: 1 };
+      } else {
+        const last = w.nodes[w.nodes.length - 1], f = reach(i, start), b = reach(i, last);
+        if (b > f || (b === f && onewayFor(w.tags) === -1)) start = last;
+        s = step(ds, w, start, next)!;
+      }
+    }
+    const lk = w.id + ':' + s.dir, lane = seen.get(lk) ?? 0;
+    seen.set(lk, lane + 1);
+    legs.push({ index: idx[i], way: w.id, nodes: s.nodes, dir: s.dir, missing: false, gapBefore, joinsMidway, lane });
+    at = s.nodes[s.nodes.length - 1];
+  }
+  return legs;
+}
+
+export const legCoords = (ds: Dataset, l: Leg) => l.nodes.map(n => ds.coord(n)).filter(Boolean) as LonLat[];
+export function traceLine(ds: Dataset, legs: Leg[]): LonLat[] {
+  const out: LonLat[] = [];
+  for (const l of legs) {
+    const c = legCoords(ds, l), p = out[out.length - 1];
+    out.push(...(p && c[0] && p[0] === c[0][0] && p[1] === c[0][1] ? c.slice(1) : c));
+  }
+  return out;
+}
+/** Gap checks assume one direction of travel, which is not how PTv1 relations are built. */
+export const isDirectional = (ds: Dataset, r: OsmRelation) => guessSchema(ds, r) !== 'v1';

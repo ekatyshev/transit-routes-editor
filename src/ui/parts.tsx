@@ -1,0 +1,33 @@
+import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
+import type { App } from '../app';
+import { colorOf, modeOf } from '../model/modes';
+import type { OsmRelation } from '../osm/types';
+
+export const useApp = (app: App) => useSyncExternalStore(app.subscribe, app.snapshot);
+
+const lum = (hex: string) => {
+  const h = hex.length === 4 ? [...hex.slice(1)].map(c => c + c).join('') : hex.slice(1);
+  const [r, g, b] = [0, 2, 4].map(i => { const v = parseInt(h.slice(i, i + 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+export const inkOn = (hex: string) => (lum(hex) > 0.3 ? '#14213d' : '#fff');
+export function Badge({ r }: { r: OsmRelation }) {
+  const c = colorOf(r.tags);
+  return <span className="badge" style={{ background: c, color: inkOn(c) }} title={modeOf(r.tags).label}>{r.tags?.ref || '–'}</span>;
+}
+export const routeTitle = (r: OsmRelation) => {
+  const t = r.tags ?? {};
+  return t.from && t.to ? `${t.from} – ${t.to}` : t.name || `Relation ${r.id > 0 ? r.id : '(new)'}`;
+};
+export function Modal({ title, onClose, children, foot, wide }: { title: string; onClose: () => void; children: ReactNode; foot?: ReactNode; wide?: boolean }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => { const d = ref.current!; d.showModal(); return () => d.close(); }, []);
+  return (
+    <dialog ref={ref} className={wide ? 'wide' : ''} onCancel={e => { e.preventDefault(); onClose(); }}>
+      <header><h2>{title}</h2><button className="quiet" onClick={onClose} aria-label="Close">✕</button></header>
+      <div className="modal-body">{children}</div>
+      {foot && <footer>{foot}</footer>}
+    </dialog>
+  );
+}
+export const count = (n: number, one: string, many = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : many}`;

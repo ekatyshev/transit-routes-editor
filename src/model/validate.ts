@@ -1,0 +1,115 @@
+import type { Dataset, Tx } from '../osm/dataset';
+import { keyOf, type OsmElement, type OsmRelation, type Tags } from '../osm/types';
+import { autoName, createMaster, masterOf, nameIsGenerated } from './create';
+import { canonicalRole, classify, guessSchema, servedStops } from './members';
+import { FALLBACK, modeOf } from './modes';
+import { countGaps, sortedWays, stopPositions, stopsFirst } from './paths';
+import { onewayFor, traceLine, traceRoute } from './trace';
+
+/** `blocker` is only for things the OSM API itself refuses. Everything else is advice and never stops an upload. */
+export type Severity = 'blocker' | 'warning' | 'hint';
+export interface Issue {
+  code: string; severity: Severity; title: string; detail?: string;
+  /** Positions in relation.members this is about. */
+  members?: number[];
+  fix?: { label: string; run: (tx: Tx) => void };
+  /** Safe to apply to many routes without looking at each. */
+  bulk?: boolean;
+}
+
+export function apiBlockers(el: OsmElement): string[] {
+  const out: string[] = [];
+  for (const [k, v] of Object.entries(el.tags ?? {})) {
+    if (!k.trim()) out.push('A tag has an empty key');
+    else if (!v.trim()) out.push(`Tag “${k}” has no value`);
+    if ([...k].length > 255 || [...v].length > 255) out.push(`Tag “${k.slice(0, 30)}” is longer than 255 characters`);
+  }
+  if (el.type === 'relation') {
+    if (el.members.length > 32000) out.push('More than 32,000 members');
+    if (el.members.some(m => [...m.role].length > 255)) out.push('A role is longer than 255 characters');
+  }
+  if (el.type === 'way' && (el.nodes.length < 2 || el.nodes.length > 2000)) out.push('A way must have 2 to 2,000 nodes');
+  return out;
+}
+
+const setTag = (r: OsmRelation, fn: (t: Tags) => void) => (tx: Tx) => tx.tags('relation', r.id, t => { fn(t); return t; });
+const plural = (n: number, s: string) => `${n} ${s}${n === 1 ? '' : 's'}`;
+
+export function validateRoute(ds: Dataset, r: OsmRelation): Issue[] {
+  const out: Issue[] = [], t = r.tags ?? {}, schema = guessSchema(ds, r), mode = modeOf(t);
+  const cls = r.members.map(m => classify(ds, m));
+  const at = (f: (i: number) => boolean) => r.members.flatMap((_, i) => (f(i) ? [i] : []));
+  for (const b of apiBlockers(r)) out.push({ code: 'api', severity: 'blocker', title: b });
+
+  // Members
+  const gone = at(i => ds.isDeleted(keyOf(r.members[i].type, r.members[i].ref)));
+  if (gone.length) out.push({ code: 'deleted', severity: 'warning', title: `${plural(gone.length, 'member')} no longer in OSM`, members: gone, fix: { label: 'Remove them', run: tx => tx.members(r.id, ms => ms.filter((_, i) => !gone.includes(i))) } });
+
+  const legs = traceRoute(ds, r), known = legs.filter(l => !l.missing);
+  if (schema === 'v1') {
+    out.push({ code: 'v1', severity: 'hint', title: 'Both directions in one relation (PTv1)', detail: 'You can edit it as it is, or split it into two PTv2 routes from the menu.' });
+  } else {
+    const gaps = legs.filter(l => l.gapBefore);
+    if (gaps.length) {
+      const sorted = sortedWays(ds, r);
+      out.push({
+        code: 'gaps', severity: 'warning', title: plural(gaps.length, 'gap') + ' in the path', members: gaps.map(l => l.index),
+        detail: gaps.some(l => l.joinsMidway) ? 'At least one road is joined in the middle, so it has to be split.' : undefined,
+        ...(sorted && { fix: { label: 'Put ways in order', run: tx => tx.members(r.id, ms => stopsFirst(ds, ms, sorted)) } }),
+      });
+    }
+    const wrong = known.filter(l => { const o = onewayFor(ds.way(l.way)?.tags, mode.rail); return o !== 0 && o !== l.dir; });
+    if (wrong.length) out.push({ code: 'oneway', severity: 'warning', title: `${plural(wrong.length, 'way')} travelled against one-way`, members: wrong.map(l => l.index) });
+
+    const firstPath = cls.indexOf('path'), late = at(i => firstPath >= 0 && i > firstPath && (cls[i] === 'stop' || cls[i] === 'platform'));
+    if (late.length) out.push({ code: 'order', severity: 'hint', bulk: true, title: `${plural(late.length, 'stop')} listed after the ways`, members: late, fix: { label: 'Move stops to the top', run: tx => tx.members(r.id, ms => stopsFirst(ds, ms)) } });
+
+    const roles = at(i => cls[i] !== 'other' && !!ds.get(keyOf(r.members[i].type, r.members[i].ref)) && canonicalRole(ds, r.members[i]) !== r.members[i].role);
+    if (roles.length) out.push({ code: 'roles', severity: 'hint', bulk: schema === 'v2', title: `${plural(roles.length, 'member')} with an unusual role`, members: roles, fix: { label: 'Set standard roles', run: tx => tx.members(r.id, ms => ms.map((m, i) => (roles.includes(i) ? { ...m, role: canonicalRole(ds, m) } : m))) } });
+
+    if (known.length && !countGaps(legs) && known.length === legs.length) {
+      const stops = servedStops(ds, r), line = traceLine(ds, legs), pos = stopPositions(line, stops);
+      const far = pos.flatMap((p, i) => (stops[i].at && p.along === null ? [i] : []));
+      if (far.length) out.push({ code: 'far', severity: 'warning', title: `${plural(far.length, 'stop')} away from the path`, detail: far.slice(0, 3).map(i => `${stops[i].name || 'Unnamed stop'}, ${Math.round(pos[i].d)} m`).join('; '), members: far.map(i => stops[i].entries[0].index) });
+      const jumbled = pos.flatMap((p, i) => (!p.inOrder ? [i] : []));
+      if (jumbled.length) {
+        const order = stops.map((s, i) => ({ s, along: pos[i].along ?? (i ? pos[i - 1].along : 0) ?? 0 })).sort((a, b) => a.along - b.along);
+        out.push({ code: 'jumbled', severity: 'warning', title: `${plural(jumbled.length, 'stop')} out of order`, members: jumbled.map(i => stops[i].entries[0].index), detail: jumbled.slice(0, 3).map(i => stops[i].name || 'Unnamed stop').join('; '),
+          fix: { label: 'Order along the path', run: tx => tx.members(r.id, ms => { const o = order.flatMap(x => x.s.entries.map(e => ms[e.index])), rest = ms.filter(m => !o.includes(m)); return stopsFirst(ds, [...o, ...rest]); }) } });
+      }
+    }
+  }
+  if (!cls.includes('path')) out.push({ code: 'nopath', severity: 'hint', title: 'No ways yet', detail: cls.some(c => c !== 'other') ? 'Build the path from the stops.' : undefined });
+  if (!cls.some(c => c === 'stop' || c === 'platform')) out.push({ code: 'nostops', severity: 'hint', title: 'No stops yet' });
+
+  // Tags
+  if (mode === FALLBACK) out.push({ code: 'mode', severity: 'warning', title: `Unknown route type “${t.route ?? ''}”` });
+  if (!t.ref) out.push({ code: 'ref', severity: 'hint', title: 'No route number (ref)' });
+  if (schema === 'v2' && t['public_transport:version'] !== '2') out.push({ code: 'version', severity: 'hint', bulk: true, title: 'Not marked as PTv2', fix: { label: 'Add public_transport:version=2', run: setTag(r, x => { x['public_transport:version'] = '2'; }) } });
+  if (t.color && !t.colour) out.push({ code: 'color', severity: 'hint', bulk: true, title: 'Uses color instead of colour', fix: { label: 'Rename to colour', run: setTag(r, x => { x.colour = x.color; delete x.color; }) } });
+  if (schema !== 'v1') {
+    const stops = servedStops(ds, r), a = stops[0]?.name, b = stops.at(-1)?.name;
+    if ((!t.from && a) || (!t.to && b)) out.push({ code: 'fromto', severity: 'hint', bulk: true, title: 'From or to is missing', fix: { label: 'Take them from the end stops', run: setTag(r, x => { x.from ||= a ?? ''; x.to ||= b ?? ''; if (!x.from) delete x.from; if (!x.to) delete x.to; }) } });
+    if (t.from && t.to && nameIsGenerated(t) && t.name !== autoName(t)) out.push({ code: 'name', severity: 'hint', title: t.name ? 'Name differs from the usual pattern' : 'No name', detail: autoName(t), fix: { label: 'Use the usual name', run: setTag(r, x => { x.name = autoName(x); }) } });
+    if (!masterOf(ds, r.id)) out.push({ code: 'master', severity: 'hint', title: 'Not in a route_master', fix: { label: 'Create one', run: tx => { createMaster(tx, [r.id]); } } });
+  }
+  const rank = { blocker: 0, warning: 1, hint: 2 };
+  return out.sort((x, y) => rank[x.severity] - rank[y.severity]);
+}
+export type IssueLevel = Severity | 'none';
+export const worst = (is: Issue[]): IssueLevel => is[0]?.severity ?? 'none';
+
+/** Apply every safe fix to a route, one after another because each may change member positions. */
+export function fixSafe(tx: Tx, id: number, codes?: Set<string>): number {
+  let n = 0;
+  for (let guard = 0; guard < 12; guard++) {
+    const r = tx.ds.relation(id);
+    const i = r && validateRoute(tx.ds, r).find(x => x.fix && x.bulk && (!codes || codes.has(x.code)));
+    if (!i) break;
+    const before = tx.ds.relation(id);
+    i.fix!.run(tx);
+    if (tx.ds.relation(id) === before) break;
+    n++;
+  }
+  return n;
+}

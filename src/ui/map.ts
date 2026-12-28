@@ -1,0 +1,142 @@
+import * as maplibregl from 'maplibre-gl';
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
+import type { App } from '../app';
+import { classify, servedStops, wayCoords } from '../model/members';
+import { colorOf, modeOf } from '../model/modes';
+import { wayCost } from '../model/router';
+import { legCoords, traceRoute } from '../model/trace';
+import type { BBox, LonLat, OsmWay } from '../osm/types';
+
+export interface Pick { at: { x: number; y: number }; lonlat: LonLat; routes: number[]; stop?: { type: 'node' | 'way' | 'relation'; id: number }; way?: number; member?: number }
+type FC = { type: 'FeatureCollection'; features: any[] };
+const fc = (features: any[] = []): FC => ({ type: 'FeatureCollection', features });
+const line = (coordinates: LonLat[] | LonLat[][], properties: object, multi = false) => ({ type: 'Feature', geometry: { type: multi ? 'MultiLineString' : 'LineString', coordinates }, properties });
+const point = (coordinates: LonLat, properties: object) => ({ type: 'Feature', geometry: { type: 'Point', coordinates }, properties });
+const SIZE = 1.1;
+const byZoom = (a: number, b: number): any => ['interpolate', ['linear'], ['zoom'], 10, a, 17, b];
+
+export class MapView {
+  map: maplibregl.Map;
+  private ready = false;
+  private last = { routes: '', roads: '', stops: '', sel: '', area: null as unknown };
+  constructor(el: HTMLElement, private app: App, onPick: (p: Pick) => void, start: { center: LonLat; zoom: number }, private demo: boolean) {
+    maplibregl.setWorkerUrl(workerUrl);
+    this.map = new maplibregl.Map({
+      container: el, ...start, attributionControl: false, hash: !demo, dragRotate: false, pitchWithRotate: false, maxPitch: 0,
+      style: {
+        version: 8,
+        sources: demo ? {} : { osm: { type: 'raster', tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>' } },
+        layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#eef0ea' } }, ...(demo ? [] : [{ id: 'osm', type: 'raster', source: 'osm', paint: { 'raster-saturation': -0.75, 'raster-opacity': 0.75 } } as any])],
+      },
+    });
+    this.map.touchZoomRotate.disableRotation();
+    this.map.addControl(new maplibregl.AttributionControl({ compact: false }), 'bottom-right');
+    this.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
+    this.map.addControl(new maplibregl.ScaleControl(), 'bottom-left');
+    app.view = () => { const b = this.map.getBounds(); return { bbox: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], zoom: this.map.getZoom() }; };
+    app.flyTo = t => requestAnimationFrame(() => { this.map.resize(); t.length === 4 ? this.map.fitBounds(t as BBox, { padding: 60, maxZoom: 16, duration: 500 }) : this.map.easeTo({ center: t as LonLat, zoom: Math.max(this.map.getZoom(), 15), duration: 400 }); });
+    this.map.on('load', () => this.setup(onPick));
+  }
+
+  private setup(onPick: (p: Pick) => void) {
+    const m = this.map;
+    m.addImage('arrow', arrow(), { sdf: true, pixelRatio: 2 });
+    for (const s of ['base', 'area', 'routes', 'roads', 'range', 'sel', 'gaps', 'stops', 'selstops']) m.addSource(s, { type: 'geojson', data: fc() });
+    const L = (id: string, source: string, type: string, paint: any, layout: any = {}, filter?: any) => m.addLayer({ id, source, type, paint, layout: { ...(type === 'line' ? { 'line-cap': 'round', 'line-join': 'round' } : {}), ...layout }, ...(filter && { filter }) } as any);
+    L('base-case', 'base', 'line', { 'line-color': '#c9cdc2', 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 2, 18, ['*', 22, ['get', 'w']]] });
+    L('base-line', 'base', 'line', { 'line-color': '#ffffff', 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 1, 18, ['*', 18, ['get', 'w']]] });
+    L('area', 'area', 'line', { 'line-color': '#14213d', 'line-width': 2, 'line-dasharray': [3, 2] });
+    L('routes', 'routes', 'line', { 'line-color': ['get', 'color'], 'line-width': byZoom(1.5, 4), 'line-opacity': 0.75 });
+    L('routes-hover', 'routes', 'line', { 'line-color': ['get', 'color'], 'line-width': byZoom(4, 8) }, {}, ['==', ['get', 'id'], 0]);
+    L('roads', 'roads', 'line', { 'line-color': ['case', ['get', 'odd'], '#a33b00', '#14213d'], 'line-width': byZoom(1, 3), 'line-opacity': 0.4 });
+    L('range', 'range', 'line', { 'line-color': '#ffc93c', 'line-width': byZoom(9, 18) });
+    // Each leg is drawn beside the road on the side traffic uses; repeats move further out.
+    const offset = ['interpolate', ['linear'], ['zoom'], 11, 0, 14, ['*', ['get', 'off'], 3], 18, ['*', ['get', 'off'], 7]];
+    L('sel-case', 'sel', 'line', { 'line-color': '#fff', 'line-width': byZoom(5, 9), 'line-offset': offset });
+    L('sel', 'sel', 'line', { 'line-color': ['get', 'color'], 'line-width': byZoom(3, 5.5), 'line-offset': offset });
+    L('sel-arrow', 'sel', 'symbol', { 'icon-color': '#fff' }, { 'icon-image': 'arrow', 'symbol-placement': 'line', 'symbol-spacing': 90, 'icon-size': SIZE, 'icon-offset': ['interpolate', ['linear'], ['zoom'], 11, ['literal', [0, 0]], 14, ['array', 'number', 2, ['get', 's14']], 18, ['array', 'number', 2, ['get', 's18']]], 'icon-allow-overlap': true, 'icon-rotation-alignment': 'map' });
+    m.setLayerZoomRange('sel-arrow', 14, 24);
+    L('gaps', 'gaps', 'line', { 'line-color': '#d00000', 'line-width': 3, 'line-dasharray': [1, 2] });
+    L('stops', 'stops', 'circle', { 'circle-radius': byZoom(2, 6), 'circle-color': ['case', ['get', 'platform'], '#fff', '#14213d'], 'circle-stroke-color': '#14213d', 'circle-stroke-width': 1.8 });
+    L('selstops', 'selstops', 'circle', { 'circle-radius': ['case', ['get', 'active'], 13, 10], 'circle-color': ['case', ['get', 'active'], '#ffc93c', '#fff'], 'circle-stroke-color': ['get', 'color'], 'circle-stroke-width': 3 });
+    L('selstops-n', 'selstops', 'symbol', { 'text-color': '#14213d' }, { 'text-field': ['get', 'n'], 'text-size': 12, 'text-font': ['Overpass Variable', 'sans-serif'], 'text-allow-overlap': true });
+    this.ready = true;
+
+    const near = (p: { x: number; y: number }, layers: string[], r: number) => m.queryRenderedFeatures([[p.x - r, p.y - r], [p.x + r, p.y + r]], { layers });
+    m.on('click', e => {
+      const p = e.point, tool = this.app.tool, sel = near(p, ['selstops'], 4)[0], stop = near(p, ['stops'], 6)[0];
+      const roads = tool === 'road' ? near(p, ['roads', 'sel'], 6) : [];
+      const s = (sel ?? stop)?.properties as any;
+      onPick({
+        at: { x: p.x, y: p.y }, lonlat: [e.lngLat.lng, e.lngLat.lat],
+        routes: [...new Set(near(p, ['routes'], 5).map(f => f.properties.id as number))],
+        stop: s && { type: s.type, id: s.ref }, member: sel?.properties.index as number | undefined,
+        way: roads.length ? this.closest([e.lngLat.lng, e.lngLat.lat], roads.map(f => f.properties.way as number)) : undefined,
+      });
+    });
+    m.on('mousemove', e => {
+      const t = this.app.tool, hit = near(e.point, t === 'road' ? ['roads', 'sel'] : t === 'newstop' ? [] : ['selstops', 'stops', ...(t === 'none' ? ['routes'] : [])], 4);
+      m.getCanvas().style.cursor = t === 'newstop' ? 'crosshair' : hit.length ? 'pointer' : '';
+    });
+    m.on('moveend', () => { this.app.emit(); this.app.loadForTool(); });
+    this.render();
+    this.app.emit();
+  }
+  private closest(p: LonLat, ways: number[]): number {
+    const q = this.map.project(p);
+    const d = (w: number) => { const c = wayCoords(this.app.ds, w).map(x => this.map.project(x)); let b = Infinity; for (let i = 1; i < c.length; i++) { const dx = c[i].x - c[i - 1].x, dy = c[i].y - c[i - 1].y, t = Math.max(0, Math.min(1, ((q.x - c[i - 1].x) * dx + (q.y - c[i - 1].y) * dy) / (dx * dx + dy * dy || 1))); b = Math.min(b, Math.hypot(q.x - c[i - 1].x - t * dx, q.y - c[i - 1].y - t * dy)); } return b; };
+    return [...new Set(ways)].reduce((a, b) => (d(b) < d(a) ? b : a));
+  }
+  private put(id: string, features: any[]) { (this.map.getSource(id) as maplibregl.GeoJSONSource).setData(fc(features) as any); }
+
+  /** Push what changed to the map. Sources are rebuilt only when their inputs differ. */
+  render() {
+    if (!this.ready) return;
+    const { app, map: m } = this, ds = app.ds, sel = app.route;
+    const visible = app.routes(), key = ds.rev + '|' + visible.map(r => r.id).join();
+    if (key !== this.last.routes) {
+      this.last.routes = key;
+      this.put('routes', visible.map(r => line(r.members.flatMap(x => { const c = x.type === 'way' && classify(ds, x) === 'path' ? wayCoords(ds, x.ref) : []; return c.length > 1 ? [c] : []; }), { id: r.id, color: colorOf(r.tags) }, true)));
+      if (this.demo && !(this.last as any).base) {
+        (this.last as any).base = true;
+        this.app.backend.roads([-1, -1, 1, 1], 'bus', new AbortController().signal).then(els => this.put('base', els.filter(e => e.type === 'way').map(e => line((e as any).geometry.map((g: any) => [g.lon, g.lat]), { w: e.tags?.highway === 'secondary' ? 1.3 : 0.8 }))));
+      }
+    }
+    m.setFilter('routes-hover', ['==', ['get', 'id'], app.hover ?? 0]);
+    m.setPaintProperty('routes', 'line-opacity', sel ? 0.18 : 0.75);
+
+    if (this.last.area !== app.area) { this.last.area = app.area; this.put('area', app.area?.outline ? [{ type: 'Feature', geometry: app.area.outline, properties: {} }] : []); }
+
+    const mode = modeOf(sel?.tags), rk = app.tool === 'road' ? `${ds.rev}|${mode.id}` : '';
+    if (rk !== this.last.roads) {
+      this.last.roads = rk;
+      this.put('roads', !rk ? [] : ([...ds.all('way')] as OsmWay[]).flatMap(w => { const k = wayCost(w.tags, mode), c = k ? wayCoords(ds, w.id) : []; return c.length > 1 ? [line(c, { way: w.id, odd: k > 20 })] : []; }));
+    }
+    const wantStops = app.tool === 'stop' || app.tool === 'newstop', sk = wantStops ? String(ds.rev) : '';
+    if (sk !== this.last.stops) {
+      this.last.stops = sk;
+      this.put('stops', !wantStops ? [] : app.stopNodes().map(n => point([n.lon, n.lat], { type: 'node', ref: n.id, platform: n.tags!.public_transport !== 'stop_position' })));
+    }
+    const k2 = `${ds.rev}|${app.selected}|${app.member}|${app.range}|${app.leftHand}`;
+    if (k2 !== this.last.sel) { this.last.sel = k2; this.renderSelected(); }
+  }
+  private renderSelected() {
+    const { app } = this, ds = app.ds, r = app.route;
+    if (!r) { for (const s of ['sel', 'gaps', 'selstops', 'range']) this.put(s, []); return; }
+    const color = colorOf(r.tags), legs = traceRoute(ds, r), side = app.leftHand ? -1 : 1, gaps: any[] = [];
+    legs.forEach((l, i) => {
+      const a = legs[i - 1], p = a && ds.coord(a.nodes[a.nodes.length - 1]), q = ds.coord(l.nodes[0]);
+      if (l.gapBefore && p && q) gaps.push(line([p, q], {}));
+    });
+    this.put('sel', legs.filter(l => !l.missing).map(l => { const off = side * (0.8 + l.lane * 1.6); return line(legCoords(ds, l), { way: l.way, index: l.index, color, off, s14: [0, (off * 3) / SIZE], s18: [0, (off * 7) / SIZE] }); }));
+    this.put('gaps', gaps);
+    const [a, b] = app.range ?? (app.member !== null ? [app.member, app.member] : [-1, -1]);
+    this.put('range', legs.filter(l => !l.missing && l.index >= a && l.index <= b).map(l => line(legCoords(ds, l), {})));
+    this.put('selstops', servedStops(ds, r).flatMap((s, i) => (s.at ? [point(s.at, { n: String(i + 1), color, index: s.entries[0].index, type: s.entries[0].member.type, ref: s.entries[0].member.ref, active: s.entries.some(e => e.index === app.member) })] : [])));
+  }
+}
+function arrow() {
+  const s = 28, c = document.createElement('canvas'); c.width = c.height = s;
+  const x = c.getContext('2d')!; x.beginPath(); x.moveTo(10, 8); x.lineTo(19, 14); x.lineTo(10, 20); x.lineTo(13, 14); x.closePath(); x.fill();
+  return x.getImageData(0, 0, s, s);
+}

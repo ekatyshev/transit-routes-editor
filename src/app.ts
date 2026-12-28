@@ -1,0 +1,528 @@
+import { applyTagOp, type TagOp } from './model/bulk';
+import { applyV2, createMaster, createOpposite, duplicateRoute, masterOf, matchOpposite, planV2, type Match } from './model/create';
+import { classify, isPlatformTags, isStopTags, memberPoint, servedStops, stopEntries } from './model/members';
+import { colorOf, isRoute, modeOf, MODES } from './model/modes';
+import { applyGap, applySegment, countGaps, cutsFor, moveMember, planGap, planSegment, realisePath, removeMembers, setPath, stopInsertIndex, wayInsertIndex, type SegmentPlan } from './model/paths';
+import { Router, type Path } from './model/router';
+import { splitWay } from './model/split';
+import { traceRoute, type Leg } from './model/trace';
+import { apiBlockers, fixSafe, validateRoute, worst, type Issue } from './model/validate';
+import { signedFetch, signIn, signOut, whoAmI } from './osm/auth';
+import { DEFAULT_OVERPASS, HttpError, LiveBackend, prepareSplit, SandboxBackend, type Area, type Backend, type Settings, type Target } from './osm/backend';
+import { Dataset, type Edits, type Tx } from './osm/dataset';
+import { rebase, resolve, type Conflict } from './osm/merge';
+import { commitUpload, toOsc } from './osm/osc';
+import { keyOf, type BBox, type LonLat, type Member, type OsmElement, type OsmNode, type OsmRelation, type Tags } from './osm/types';
+import { DemoBackend } from './demo/backend';
+
+export type Tool = 'none' | 'stop' | 'road' | 'newstop';
+export type Dialog =
+  | { kind: 'save' } | { kind: 'settings' } | { kind: 'bulk' } | { kind: 'create' }
+  | { kind: 'opposite'; route: number; matches: Match[] }
+  | { kind: 'segment'; route: number }
+  | { kind: 'split'; roads: { name: string; relations: number }[]; answer: (ok: boolean) => void }
+  | { kind: 'conflicts'; list: Conflict[] };
+export interface Toast { id: number; text: string; tone: 'info' | 'error' }
+
+const env = (import.meta as any).env ?? {};
+const defaults = (): Settings => ({
+  server: env.VITE_OSM_SERVER === 'sandbox' ? 'sandbox' : 'live', overpass: DEFAULT_OVERPASS,
+  clientId: { live: env.VITE_OSM_CLIENT_ID ?? '', sandbox: env.VITE_OSM_SANDBOX_CLIENT_ID ?? '' },
+});
+const store = {
+  get<T>(k: string): T | null { try { return JSON.parse(localStorage.getItem('tre:' + k) ?? 'null'); } catch { return null; } },
+  set(k: string, v: unknown) { try { v === null ? localStorage.removeItem('tre:' + k) : localStorage.setItem('tre:' + k, JSON.stringify(v)); } catch { /* storage is a convenience */ } },
+};
+
+export class App {
+  ds = new Dataset();
+  backend!: Backend;
+  settings: Settings;
+  user: string | null = null;
+  listed: number[] = [];
+  modes = new Set(MODES.map(m => m.id));
+  query = '';
+  onlyIssues = false;
+  area: Area | null = null;
+  leftHand = false;
+  selected: number | null = null;
+  member: number | null = null;       // highlighted position in the selected route
+  range: [number, number] | null = null; // chosen stretch of ways, as positions in relation.members
+  checked = new Set<number>();
+  hover: number | null = null;
+  tool: Tool = 'none';
+  busy: string | null = null;
+  toasts: Toast[] = [];
+  dialog: Dialog | null = null;
+  loadedView: BBox | null = null;
+  /** Set by the map: current bounds, and a way to move the view. */
+  view: () => { bbox: BBox; zoom: number } = () => ({ bbox: [0, 0, 0, 0], zoom: 0 });
+  flyTo: (b: BBox | LonLat) => void = () => {};
+  version = 0;
+
+  private subs = new Set<() => void>();
+  private abort: AbortController | null = null;
+  private roadsHave: { bbox: BBox; mode: string }[] = [];
+  private stopsHave: BBox[] = [];
+  private issues = new Map<number, { rev: number; list: Issue[] }>();
+  private toastId = 0;
+  private lastChangeset: string | null = null;
+
+  constructor(demo?: Backend) {
+    const saved = store.get<Partial<Settings>>('settings');
+    this.settings = { ...defaults(), ...saved, clientId: { ...defaults().clientId, ...saved?.clientId } };
+    this.useBackend(demo);
+  }
+  private useBackend(b?: Backend) {
+    this.backend = b ?? (this.settings.server === 'sandbox' ? new SandboxBackend(this.settings) : new LiveBackend(this.settings));
+    this.ds = new Dataset();
+    this.listed = []; this.selected = null; this.member = null; this.range = null; this.checked.clear(); this.area = null; this.roadsHave = []; this.stopsHave = []; this.issues.clear(); this.loadedView = null; this.tool = 'none';
+    if (this.backend.name !== 'demo') {
+      this.restoreDraft();
+      whoAmI(this.settings).then(u => { this.user = u; this.emit(); }).catch(() => {});
+    }
+  }
+  subscribe = (f: () => void) => { this.subs.add(f); return () => { this.subs.delete(f); }; };
+  snapshot = () => this.version;
+  emit() { this.version++; this.subs.forEach(f => f()); }
+  set(p: Partial<Pick<App, 'query' | 'onlyIssues' | 'leftHand' | 'member' | 'range' | 'hover' | 'dialog'>>) { Object.assign(this, p); this.emit(); }
+
+  say(text: string, tone: Toast['tone'] = 'info') {
+    const id = ++this.toastId;
+    this.toasts = [...this.toasts.slice(-2), { id, text, tone }];
+    this.emit();
+    setTimeout(() => this.dismiss(id), tone === 'error' ? 12000 : 5000);
+  }
+  dismiss(id: number) { this.toasts = this.toasts.filter(t => t.id !== id); this.emit(); }
+
+  /** Run one background job at a time, with a label the user sees and can cancel. */
+  private async job<T>(label: string, fn: (s: AbortSignal) => Promise<T>): Promise<T | undefined> {
+    this.abort?.abort();
+    const a = (this.abort = new AbortController());
+    this.busy = label; this.emit();
+    try { return await fn(a.signal); }
+    catch (e) { if (!a.signal.aborted) this.say((e as Error).message, 'error'); return undefined; }
+    finally { if (this.abort === a) { this.busy = null; this.abort = null; } this.emit(); }
+  }
+  cancel() { this.abort?.abort(); this.busy = null; this.emit(); }
+
+  // ---- Browsing ----------------------------------------------------------
+  toggleMode(id: string) { this.modes.has(id) ? this.modes.delete(id) : this.modes.add(id); this.modes = new Set(this.modes); this.emit(); }
+  async loadView() {
+    const { bbox } = this.view();
+    this.area = null;
+    if (await this.loadRoutes({ bbox }, 'Finding routes in this view')) this.loadedView = bbox;
+    this.emit();
+  }
+  async loadArea(a: Area) {
+    this.area = a; this.loadedView = null;
+    if (a.bbox) this.flyTo(a.bbox);
+    this.emit();
+    if (!a.outline) this.backend.outline(a.id, new AbortController().signal).then(o => { if (o && this.area?.id === a.id) { this.area = { ...a, bbox: o.bbox, outline: o.outline }; if (o.bbox) this.flyTo(o.bbox); this.emit(); } }).catch(() => {});
+    await this.loadRoutes({ area: a.id }, `Finding routes in ${a.name}`);
+  }
+  clearArea() { this.area = null; this.emit(); }
+  private async loadRoutes(t: Target, label: string): Promise<boolean> {
+    if (!this.modes.size) { this.say('Choose at least one route type first'); return false; }
+    return !!(await this.job(label, async signal => {
+      const els = await this.backend.routes(t, [...this.modes], signal);
+      this.ds.load(els, 'overpass');
+      const ids = els.filter(e => e.type === 'relation' && e.tags?.type === 'route').map(e => e.id);
+      const edited = [...this.ds.edits].flatMap(([k, e]) => (e?.type === 'relation' && isRoute(e.tags) ? [e.id] : []));
+      this.listed = [...new Set([...ids, ...edited])];
+      this.checked = new Set([...this.checked].filter(i => this.listed.includes(i)));
+      this.emit();
+      if (!ids.length) { this.say('No routes of these types here'); return true; }
+      const need = ids.filter(i => this.ds.relation(i)?.members.some(m => !this.ds.base.has(keyOf(m.type, m.ref))));
+      if (need.length) {
+        this.busy = `Drawing ${need.length} routes`; this.emit();
+        await this.backend.geometry(need, signal, (part, done) => { this.ds.load(part, 'overpass'); this.busy = `Drawing routes, ${done} of ${need.length}`; this.emit(); });
+      }
+      return true;
+    }));
+  }
+  findAreas(q: string) { return this.job('Searching areas', s => this.backend.findAreas(q, s)); }
+  async areasHere() {
+    const { bbox: b } = this.view();
+    const r = await this.job('Looking up areas here', s => this.backend.areasAt([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], s));
+    if (r?.leftHand !== undefined && r.leftHand !== null) this.leftHand = r.leftHand;
+    this.emit();
+    return r?.areas;
+  }
+
+  routes(): OsmRelation[] {
+    const q = this.query.trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean);
+    return this.listed.map(i => this.ds.relation(i)).filter((r): r is OsmRelation => !!r)
+      .filter(r => { const m = modeOf(r.tags).id; return m === 'other' || this.modes.has(m); })
+      .filter(r => { if (!words.length) return true; const t = r.tags ?? {}, s = [t.ref, t.name, t.from, t.to, t.operator, t.network, r.id].join(' ').toLowerCase(); return words.every(w => s.includes(w)); })
+      .filter(r => !this.onlyIssues || ['warning', 'blocker'].includes(worst(this.issuesOf(r.id))))
+      .sort((a, b) => (a.tags?.ref ?? '\uffff').localeCompare(b.tags?.ref ?? '\uffff', undefined, { numeric: true }) || (a.tags?.name ?? '').localeCompare(b.tags?.name ?? ''));
+  }
+  issuesOf(id: number): Issue[] {
+    const c = this.issues.get(id);
+    if (c?.rev === this.ds.rev) return c.list;
+    const r = this.ds.relation(id);
+    // Until its members have arrived, a route cannot be judged.
+    const ready = r && r.members.every(m => m.type === 'relation' || this.ds.base.has(keyOf(m.type, m.ref)) || this.ds.edits.has(keyOf(m.type, m.ref)));
+    const list = r && (ready || this.ds.fresh.has('r' + id)) ? validateRoute(this.ds, r) : [];
+    this.issues.set(id, { rev: this.ds.rev, list });
+    return list;
+  }
+
+  // ---- Selecting a route --------------------------------------------------
+  get route(): OsmRelation | undefined { return this.selected === null ? undefined : this.ds.relation(this.selected); }
+  isFresh(id: number) { return id < 0 || this.ds.fresh.has('r' + id) || this.ds.edits.has('r' + id); }
+  async open(id: number | null, zoom = false) {
+    this.selected = id; this.member = null; this.range = null; this.hover = null;
+    if (id === null) { this.tool = 'none'; return this.emit(); }
+    this.emit();
+    if (zoom) this.zoomTo(id);
+    if (!this.isFresh(id)) await this.refresh([id]);
+  }
+  zoomTo(id: number) {
+    const r = this.ds.relation(id);
+    const pts = r ? [...traceRoute(this.ds, r).flatMap(l => l.nodes.map(n => this.ds.coord(n))), ...stopEntries(this.ds, r).map(s => s.at)].filter(Boolean) as LonLat[] : [];
+    if (pts.length) this.flyTo([Math.min(...pts.map(p => p[0])), Math.min(...pts.map(p => p[1])), Math.max(...pts.map(p => p[0])), Math.max(...pts.map(p => p[1]))]);
+  }
+  /** Re-read routes from the OSM database so that edits start from the current version. */
+  private async refresh(ids: number[]): Promise<boolean> {
+    const need = ids.filter(i => !this.isFresh(i));
+    if (!need.length) return true;
+    return !!(await this.job(need.length > 1 ? `Reading ${need.length} routes from OSM` : 'Reading the latest version from OSM', async () => {
+      if (need.length === 1) {
+        this.ds.load(await this.backend.full(need[0]), 'api');
+        this.ds.load(await this.backend.parents('relation', need[0]), 'api');
+      } else {
+        this.ds.load(await this.backend.current({ relations: need }), 'api');
+        const lost = need.filter(i => this.ds.isDeleted('r' + i));
+        if (lost.length) this.say(`${lost.length} routes have been deleted in OSM meanwhile`);
+      }
+      return true;
+    }));
+  }
+  /** All edits go through here: fresh data first, then one undoable step. */
+  private async edit<T>(ids: number[], label: string, fn: (tx: Tx) => T): Promise<T | undefined> {
+    if (!(await this.refresh(ids))) return undefined;
+    try { const out = this.ds.change(label, fn); this.clampSelection(); this.saveDraft(); this.emit(); return out; }
+    catch (e) { this.say((e as Error).message, 'error'); return undefined; }
+  }
+  private clampSelection() {
+    if (this.selected !== null && !this.ds.relation(this.selected)) { this.selected = null; this.tool = 'none'; }
+    const n = this.route?.members.length ?? 0;
+    if (this.member !== null && this.member >= n) this.member = null;
+    if (this.range && this.range[1] >= n) this.range = null;
+    this.listed = this.listed.filter(i => this.ds.relation(i) || this.ds.base.has('r' + i));
+  }
+  undo() { const l = this.ds.undo(); if (l) { this.clampSelection(); this.saveDraft(); this.say(`Undid: ${l}`); } }
+  redo() { const l = this.ds.redo(); if (l) { this.clampSelection(); this.saveDraft(); this.say(`Redid: ${l}`); } }
+
+  // ---- Editing one route --------------------------------------------------
+  setTags(tags: Tags) { const id = this.selected!; return this.edit([id], 'Edit tags', tx => tx.tags('relation', id, () => tags)); }
+  fix(i: Issue) { const id = this.selected!; return this.edit([id], i.fix!.label, tx => { const now = validateRoute(tx.ds, tx.ds.relation(id)!).find(x => x.code === i.code && x.fix); now?.fix!.run(tx); }); }
+  setRole(i: number, role: string) { const id = this.selected!; return this.edit([id], 'Change role', tx => tx.members(id, ms => ms.map((m, k) => (k === i ? { ...m, role } : m)))); }
+  remove(ix: number[]) { const id = this.selected!; this.member = null; this.range = null; return this.edit([id], ix.length > 1 ? `Remove ${ix.length} members` : 'Remove member', tx => removeMembers(tx, id, new Set(ix))); }
+  move(from: number, to: number) { if (from === to) return; const id = this.selected!; this.member = to; return this.edit([id], 'Move member', tx => moveMember(tx, id, from, to)); }
+
+  setTool(t: Tool) {
+    this.tool = this.tool === t ? 'none' : t;
+    this.emit();
+    this.loadForTool();
+  }
+  /** Stops and roads are fetched only while a tool needs them and the view is close enough. */
+  async loadForTool() {
+    if (this.tool === 'none') return;
+    const { bbox, zoom } = this.view(), inside = (h: BBox) => h[0] <= bbox[0] && h[1] <= bbox[1] && h[2] >= bbox[2] && h[3] >= bbox[3];
+    if (zoom < 13 || this.busy) return;
+    const px = (bbox[2] - bbox[0]) * 0.3, py = (bbox[3] - bbox[1]) * 0.3, wide: BBox = [bbox[0] - px, bbox[1] - py, bbox[2] + px, bbox[3] + py];
+    if (this.tool === 'road') {
+      const mode = modeOf(this.route?.tags).id;
+      if (this.roadsHave.some(h => h.mode === mode && inside(h.bbox))) return;
+      await this.job('Loading roads', async s => { this.ds.load(await this.backend.roads(wide, mode === 'other' ? 'bus' : mode, s), 'overpass'); this.roadsHave.push({ bbox: wide, mode }); });
+    } else {
+      if (this.stopsHave.some(inside)) return;
+      await this.job('Loading stops', async s => { this.ds.load(await this.backend.stops(wide, s), 'overpass'); this.stopsHave.push(wide); });
+    }
+  }
+
+  toggleStop(type: OsmElement['type'], ref: number) {
+    const r = this.route;
+    if (!r) return;
+    const has = r.members.flatMap((m, i) => (m.type === type && m.ref === ref ? [i] : []));
+    if (has.length) return this.remove(has);
+    const t = this.ds.get(keyOf(type, ref))?.tags, role = isStopTags(t) && !isPlatformTags(t) ? 'stop' : 'platform';
+    return this.edit([r.id], 'Add stop', tx => {
+      const cur = tx.ds.relation(r.id)!, m: Member = { type, ref, role }, i = stopInsertIndex(tx.ds, cur, memberPoint(tx.ds, m));
+      this.member = i;
+      tx.members(r.id, ms => [...ms.slice(0, i), m, ...ms.slice(i)]);
+    });
+  }
+  toggleRoad(id: number, again = false) {
+    const r = this.route;
+    if (!r) return;
+    const has = r.members.flatMap((m, i) => (m.type === 'way' && m.ref === id && classify(this.ds, m) === 'path' ? [i] : []));
+    if (has.length && !again) return this.remove(has);
+    return this.edit([r.id], 'Add road', tx => {
+      const cur = tx.ds.relation(r.id)!, i = again && has.length ? has.at(-1)! + 1 : wayInsertIndex(tx.ds, cur, id);
+      this.member = i;
+      tx.members(r.id, ms => [...ms.slice(0, i), { type: 'way', ref: id, role: '' }, ...ms.slice(i)]);
+    });
+  }
+  addNewStop(at: LonLat, tags: Tags) {
+    const r = this.route;
+    if (!r) return;
+    return this.edit([r.id], 'New stop', tx => {
+      const ref = tx.create({ type: 'node', lon: at[0], lat: at[1], tags });
+      const i = stopInsertIndex(tx.ds, tx.ds.relation(r.id)!, at);
+      this.member = i;
+      tx.members(r.id, ms => [...ms.slice(0, i), { type: 'node', ref, role: 'platform' }, ...ms.slice(i)]);
+    });
+  }
+
+  private router(r: OsmRelation, prefer?: Set<number>) { return new Router(this.ds, modeOf(r.tags), prefer); }
+  private async roadsFor(r: OsmRelation, line: LonLat[], label: string) {
+    return this.job(label, async s => { const m = modeOf(r.tags).id; this.ds.load(await this.backend.roadsAlong(line, m === 'other' ? 'bus' : m, s), 'overpass'); return true; });
+  }
+  /**
+   * Check the roads a plan would split against the OSM database and ask the user.
+   * `plan` runs again whenever a road turns out to have changed.
+   */
+  private async confirmSplits<P>(plan: () => { plan: P; cuts: Map<number, number[]> } | null): Promise<P | null> {
+    for (let round = 0; round < 4; round++) {
+      const p = plan();
+      if (!p) return null;
+      if (!p.cuts.size) return p.plan;
+      const changed = await this.job('Checking the roads to split', () => prepareSplit(this.backend, this.ds, [...p.cuts.keys()]));
+      if (!changed) return null;
+      if (changed.length) continue;
+      const roads = [...p.cuts.keys()].map(w => ({ name: this.ds.way(w)?.tags?.name ?? this.ds.way(w)?.tags?.ref ?? `Unnamed road (${w})`, relations: this.ds.parents('way', w).length }));
+      const ok = await new Promise<boolean>(answer => { this.dialog = { kind: 'split', roads, answer }; this.emit(); });
+      this.dialog = null; this.emit();
+      return ok ? p.plan : null;
+    }
+    this.say('These roads are being changed right now by someone else. Try again in a moment', 'error');
+    return null;
+  }
+
+  /** Route along the roads through all stops, replacing the present ways. */
+  async buildPath() {
+    const id = this.selected!;
+    if (!(await this.refresh([id]))) return;
+    const pts = () => servedStops(this.ds, this.ds.relation(id)!).filter(s => s.at).map(s => ({ at: s.at!, node: s.entries[0].member.type === 'node' ? s.entries[0].member.ref : undefined, name: s.name }));
+    if (pts().length < 2) return this.say('Add at least two stops first');
+    if (!(await this.roadsFor(this.ds.relation(id)!, pts().map(p => p.at), 'Loading roads along the stops'))) return;
+    let failed = '';
+    const path = await this.confirmSplits<Path>(() => {
+      const p = pts(), res = this.router(this.ds.relation(id)!).through(p, this.leftHand);
+      if (!('path' in res)) { failed = `No way to reach stop ${res.failedAt + 1}${p[res.failedAt].name ? ` (${p[res.failedAt].name})` : ''} by road`; return null; }
+      return { plan: res.path, cuts: cutsFor(this.ds, res.path, true) };
+    });
+    if (!path) { if (failed) this.say(failed, 'error'); return; }
+    await this.edit([id], 'Build path from stops', tx => setPath(tx, id, path));
+    this.range = null; this.emit();
+  }
+  /** `memberIndex` is the way that comes right after the gap. */
+  async fillGap(memberIndex: number) {
+    const id = this.selected!;
+    if (!(await this.refresh([id]))) return;
+    const find = () => { const r = this.ds.relation(id)!, legs = traceRoute(this.ds, r); return { r, legs, i: legs.findIndex(l => l.index === memberIndex) }; };
+    const { r, legs, i } = find();
+    if (i < 1 || !legs[i].gapBefore) return;
+    const ends = [legs[i - 1], legs[i]].flatMap(l => [l.nodes[0], l.nodes.at(-1)!]).map(n => this.ds.coord(n)).filter(Boolean) as LonLat[];
+    if (!(await this.roadsFor(r, ends, 'Loading roads around the gap'))) return;
+    let failed = false;
+    const plan = await this.confirmSplits(() => {
+      const f = find(), p = planGap(this.ds, f.r, f.i, prefer => this.router(f.r, prefer));
+      if (!p) { failed = true; return null; }
+      return { plan: p, cuts: cutsFor(this.ds, p.path, false) };
+    });
+    if (!plan) { if (failed) this.say('No connection found along the roads. Add a road by hand, then try again', 'error'); return; }
+    await this.edit([id], 'Fill gap', tx => applyGap(tx, id, plan));
+    const left = countGaps(traceRoute(this.ds, this.ds.relation(id)!));
+    this.say(left ? `Gap filled, ${left} left` : 'Gap filled. The path is continuous');
+  }
+
+  // ---- Creating routes ----------------------------------------------------
+  async createRoute(tags: Tags) {
+    const id = await this.edit([], 'New route', tx => tx.create({ type: 'relation', tags: { type: 'route', 'public_transport:version': '2', ...tags }, members: [] }));
+    if (id === undefined) return;
+    this.listed = [...this.listed, id];
+    this.dialog = null;
+    await this.open(id);
+    this.setTool('stop');
+  }
+  async planOpposite() {
+    const id = this.selected!;
+    if (!(await this.refresh([id]))) return;
+    const pts = servedStops(this.ds, this.route!).map(s => s.at).filter(Boolean) as LonLat[];
+    if (!pts.length) return this.say('This route has no stops to mirror yet');
+    const p = 0.004, x = pts.map(q => q[0]), y = pts.map(q => q[1]), b: BBox = [Math.min(...x) - p, Math.min(...y) - p, Math.max(...x) + p, Math.max(...y) + p];
+    await this.job('Looking for stops across the street', async s => { this.ds.load(await this.backend.stops(b, s), 'overpass'); this.stopsHave.push(b); });
+    this.dialog = { kind: 'opposite', route: id, matches: matchOpposite(this.ds, this.route!) };
+    this.emit();
+  }
+  async applyOpposite(route: number, matches: Match[]) {
+    this.dialog = null;
+    const id = await this.edit([route], 'Create opposite direction', tx => createOpposite(tx, tx.ds.relation(route)!, matches));
+    if (id === undefined) return;
+    this.listed = [...this.listed, id];
+    await this.open(id);
+    await this.buildPath();
+  }
+  async splitToV2() {
+    const id = this.selected!;
+    if (!(await this.refresh([id]))) return;
+    let error = '';
+    const plan = await this.confirmSplits(() => {
+      const p = planV2(this.ds, this.ds.relation(id)!, this.leftHand);
+      if ('error' in p) { error = p.error; return null; }
+      const cuts = new Map<number, number[]>();
+      for (const path of [p.there.path, p.back.path]) for (const [w, at] of cutsFor(this.ds, path, false)) cuts.set(w, [...new Set([...(cuts.get(w) ?? []), ...at])]);
+      return { plan: { p, cuts }, cuts };
+    });
+    if (!plan) { if (error) this.say(error, 'error'); return; }
+    const res = await this.edit([id], 'Split into two directions', tx => {
+      let p = plan.p;
+      if (plan.cuts.size) {
+        for (const [w, at] of plan.cuts) splitWay(tx, w, at);
+        const again = planV2(tx.ds, tx.ds.relation(id)!, this.leftHand); // way ids changed, so plan on the pieces
+        if ('error' in again) throw new Error(again.error);
+        p = again;
+      }
+      return { ids: applyV2(tx, id, p, path => realisePath(tx, path, false)), unused: p.unused.length };
+    });
+    if (!res) return;
+    if (res.ids[1] !== null) this.listed = [...this.listed, res.ids[1]];
+    this.say(res.ids[1] === null ? 'Only one direction can be driven on these roads, so only one route was made' : `Two directions made.${res.unused ? ` ${res.unused} stops fitted neither and were left out` : ''}`);
+  }
+  async duplicate() {
+    const id = await this.edit([this.selected!], 'Duplicate route', tx => duplicateRoute(tx, tx.ds.relation(this.selected!)!));
+    if (id !== undefined) { this.listed = [...this.listed, id]; await this.open(id); this.say('This is the copy. The original is unchanged'); }
+  }
+  async deleteRoute() {
+    const id = this.selected!;
+    await this.edit([id], 'Delete route', tx => {
+      for (const p of tx.ds.parents('relation', id)) {
+        const rest = p.members.filter(m => !(m.type === 'relation' && m.ref === id));
+        if (!rest.length && p.tags?.type === 'route_master' && tx.ds.fresh.has('r' + p.id)) tx.remove('relation', p.id);
+        else tx.members(p.id, () => rest);
+      }
+      tx.remove('relation', id);
+    });
+    this.say('Route marked for deletion. Nothing changes in OSM until you save');
+  }
+  newMaster(ids: number[]) { return this.edit(ids, 'Create route_master', tx => createMaster(tx, ids)); }
+
+  // ---- Many routes at once -------------------------------------------------
+  toggleCheck(id: number) { const c = new Set(this.checked); c.has(id) ? c.delete(id) : c.add(id); this.checked = c; this.emit(); }
+  checkAll(ids: number[]) { this.checked = new Set(ids); this.emit(); }
+  previewTags(op: TagOp) {
+    return [...this.checked].flatMap(id => { const r = this.ds.relation(id), after = r && applyTagOp(r.tags ?? {}, op); return after ? [{ id, before: r.tags ?? {}, after }] : []; });
+  }
+  async bulkTags(op: TagOp) {
+    const ids = [...this.checked];
+    const n = await this.edit(ids, 'Bulk tag change', tx => { let n = 0; for (const id of ids) { const r = tx.ds.relation(id), t = r && applyTagOp(r.tags ?? {}, op); if (t) { tx.tags('relation', id, () => t); n++; } } return n; });
+    if (n !== undefined) this.say(`Changed ${n} ${n === 1 ? 'route' : 'routes'}`);
+  }
+  bulkFixes() {
+    const out = new Map<string, { title: string; routes: number }>();
+    for (const id of this.checked) for (const i of this.issuesOf(id)) if (i.fix && i.bulk) { const o = out.get(i.code) ?? { title: i.fix.label, routes: 0 }; o.routes++; out.set(i.code, o); }
+    return out;
+  }
+  async applyBulkFixes(codes: Set<string>) {
+    const ids = [...this.checked];
+    const n = await this.edit(ids, 'Bulk fixes', tx => ids.filter(id => tx.ds.relation(id) && fixSafe(tx, id, codes) > 0).length);
+    if (n !== undefined) this.say(`Fixed ${n} ${n === 1 ? 'route' : 'routes'}`);
+  }
+  segment(route: number): Leg[] {
+    const r = this.ds.relation(route);
+    if (!r || !this.range) return [];
+    return traceRoute(this.ds, r).filter(l => l.index >= this.range![0] && l.index <= this.range![1]);
+  }
+  segmentPlans(route: number): SegmentPlan[] {
+    const s = this.segment(route);
+    if (!s.length || s.some(l => l.missing) || s.slice(1).some(l => l.gapBefore)) return [];
+    const mode = modeOf(this.ds.relation(route)!.tags);
+    return this.listed.filter(i => i !== route).flatMap(i => { const r = this.ds.relation(i); return r && modeOf(r.tags).rail === mode.rail ? [planSegment(this.ds, r, s)] : []; });
+  }
+  async shareSegment(route: number, targets: number[]) {
+    const s = this.segment(route);
+    this.dialog = null;
+    const n = await this.edit([route, ...targets], 'Apply shared segment', tx => {
+      let n = 0;
+      for (const id of targets) { const r = tx.ds.relation(id), p = r && planSegment(tx.ds, r, s); if (p?.ok) { applySegment(tx, p, s); n++; } }
+      return n;
+    });
+    if (n !== undefined) this.say(`Segment applied to ${n} ${n === 1 ? 'route' : 'routes'}`);
+  }
+
+  // ---- Drafts, sign-in, saving ---------------------------------------------
+  private saveDraft() {
+    if (this.backend.name === 'demo') return;
+    store.set('draft:' + this.backend.name, this.ds.edits.size ? { edits: [...this.ds.edits], origins: [...this.ds.origins] } : null);
+  }
+  private restoreDraft() {
+    const d = store.get<{ edits: [string, OsmElement | null][]; origins: [string, OsmElement][] }>('draft:' + this.backend.name);
+    if (!d?.edits?.length) return;
+    for (const [k, e] of d.origins) this.ds.base.set(k, e);
+    this.ds.origins = new Map(d.origins);
+    this.ds.edits = new Map(d.edits) as Edits;
+    this.ds.reserveIds(); this.ds.touch();
+    const rel = d.edits.flatMap(([, e]) => (e?.type === 'relation' && isRoute(e.tags) ? [e as OsmRelation] : []));
+    this.listed = rel.map(r => r.id);
+    setTimeout(() => this.job('Restoring your unsaved changes', async () => {
+      const ways = [...new Set(rel.flatMap(r => r.members.filter(m => m.type === 'way' && m.ref > 0).map(m => m.ref)))];
+      const nodes = rel.flatMap(r => r.members.filter(m => m.type === 'node' && m.ref > 0).map(m => m.ref));
+      this.ds.load(await this.backend.current({ ways }), 'api');
+      this.ds.load(await this.backend.current({ nodes: [...nodes, ...ways.flatMap(w => this.ds.way(w)?.nodes ?? [])] }), 'api');
+      this.say(`Restored ${this.ds.edits.size} unsaved changes`);
+    }), 0);
+  }
+  discardAll() { this.ds.change('Discard all changes', tx => { tx.ds.edits = new Map(); }); this.clampSelection(); this.saveDraft(); this.dialog = null; this.say('All changes discarded. Undo brings them back'); }
+  blockers() { return [...this.ds.edits].flatMap(([k, e]) => (e ? apiBlockers(e).map(text => ({ key: k, text, name: e.tags?.name ?? e.tags?.ref ?? k })) : [])); }
+  osc() { return toOsc(this.ds); }
+  async login() {
+    try { this.user = await signIn(this.settings); } catch (e) { this.say((e as Error).message, 'error'); }
+    this.emit();
+  }
+  logout() { signOut(this.settings); this.user = null; this.emit(); }
+  get canSignIn() { return !!this.settings.clientId[this.settings.server]; }
+  saveSettings(s: Settings) {
+    const moved = s.server !== this.settings.server;
+    if (moved && this.ds.edits.size) return this.say('Save or discard your changes before switching servers', 'error');
+    this.settings = s; store.set('settings', s); this.dialog = null;
+    if (moved || this.backend.name !== 'demo') { if (moved) this.useBackend(); else { this.backend = s.server === 'sandbox' ? new SandboxBackend(s) : new LiveBackend(s); whoAmI(s).then(u => { this.user = u; this.emit(); }).catch(() => {}); } }
+    this.emit();
+  }
+  get lastSaved() { return this.lastChangeset; }
+
+  async save(comment: string, source: string) {
+    if (this.blockers().length) return;
+    const result = await this.job('Checking for changes by others', async () => {
+      const ids = { nodes: [] as number[], ways: [] as number[], relations: [] as number[] };
+      for (const k of this.ds.edits.keys()) { const id = Number(k.slice(1)); if (id > 0) (k[0] === 'n' ? ids.nodes : k[0] === 'w' ? ids.ways : ids.relations).push(id); }
+      this.ds.load(await this.backend.current(ids), 'api');
+      const list = rebase(this.ds);
+      if (list.length) { this.dialog = { kind: 'conflicts', list }; return null; }
+      this.busy = 'Saving to OSM'; this.emit();
+      if (this.backend instanceof DemoBackend) return this.backend.accept(this.ds.edits);
+      return this.backend.upload(c => toOsc(this.ds, c), { created_by: 'Transit Routes Editor 0.1', comment, source, imagery_used: '', locale: navigator.language }, signedFetch(this.settings))
+        .catch(e => { throw e instanceof HttpError && e.status === 401 ? new Error('Your sign-in has expired. Sign in again; your changes are kept') : e instanceof HttpError && e.status === 409 ? new Error('Someone changed the same data just now. Press Save again to merge') : e; });
+    });
+    if (!result) return;
+    const ids = commitUpload(this.ds, result.rows), real = (i: number) => ids.get('r' + i) ?? i;
+    this.listed = this.listed.map(real).filter(i => this.ds.relation(i));
+    this.checked = new Set([...this.checked].map(real));
+    if (this.selected !== null) this.selected = real(this.selected);
+    this.clampSelection();
+    this.dialog = null; this.lastChangeset = String(result.changeset);
+    this.saveDraft();
+    this.say(this.backend.name === 'demo' ? 'Saved in this sample only. Nothing was sent to OSM' : `Saved as changeset ${result.changeset}`);
+  }
+  settle(c: Conflict, side: 'mine' | 'theirs') {
+    resolve(this.ds, c, side);
+    if (this.dialog?.kind === 'conflicts') { const list = this.dialog.list.filter(x => x !== c); this.dialog = list.length ? { kind: 'conflicts', list } : { kind: 'save' }; }
+    this.clampSelection(); this.saveDraft(); this.emit();
+  }
+  stopNodes(): OsmNode[] { return ([...this.ds.all('node')] as OsmNode[]).filter(n => n.tags && (isPlatformTags(n.tags) || isStopTags(n.tags))); }
+}
+export { colorOf, masterOf };

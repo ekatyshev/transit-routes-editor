@@ -1,0 +1,55 @@
+# Transit Routes Editor
+
+A web editor for public transport route relations in OpenStreetMap: browse what exists in the map view or in an
+administrative unit, repair it, change many routes at once, and create new ones. It is a static site with no server of its own.
+
+## Run it
+
+```sh
+npm install
+npm run dev        # http://127.0.0.1:5173, use 127.0.0.1 and not localhost, or sign-in will not work
+```
+
+Add `?demo` to the address to use an invented sample town; nothing leaves the browser then.
+
+```sh
+npm test                               # logic
+npm run build && npm run preview &     # then, in the same place:
+npm run e2e                            # the whole app in Chrome, on the sample town
+```
+
+## Sign-in and saving
+
+Without sign-in you can do everything except save; the change file can be downloaded and uploaded with JOSM.
+To save directly, register an OAuth 2 application on openstreetmap.org (My Settings, OAuth 2 applications):
+
+- Redirect address: the site address plus `land.html`, for example `http://127.0.0.1:5173/land.html`
+- Permissions: read user preferences, modify the map
+- Confidential application: unticked
+
+Enter the client ID in Settings, or build with `VITE_OSM_CLIENT_ID`. It is not a secret.
+The practice server (master.apis.dev.openstreetmap.org) needs its own account, application and `VITE_OSM_SANDBOX_CLIENT_ID`.
+
+## Publish on GitHub Pages
+
+Push to `main` with Pages set to "GitHub Actions". Put the client IDs in the repository variables `OSM_CLIENT_ID` and
+`OSM_SANDBOX_CLIENT_ID`. Tests must pass before the site is published.
+
+## How it works
+
+- **Finding** uses Overpass. It can lag, so **editing** always starts from the current version in the OSM API, and
+  versions are compared again just before saving. Changes by others are merged; you are asked only when both sides changed the same thing.
+- **Checks advise, they do not block.** Only what the OSM API refuses (empty tags, values over 255 characters) stops a save.
+- **Splitting a road** downloads every relation that uses it first and keeps their member order and turn restrictions intact.
+- **Unsaved changes** are kept in the browser and restored on the next visit.
+
+| Folder | Contents |
+| --- | --- |
+| `src/osm` | Data store with undo, OSM and Overpass access, conflict merging, change files |
+| `src/model` | Member classification, route tracing, checks and fixes, routing, splitting, creating routes |
+| `src/ui` | Map and panels |
+| `src/demo` | The sample town |
+
+## Not there yet
+
+GTFS comparison, temporary replacement relations, moving stops, and turn restrictions that go via a road.
