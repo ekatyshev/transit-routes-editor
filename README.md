@@ -32,7 +32,8 @@ The practice server (master.apis.dev.openstreetmap.org) needs its own account, a
 
 ## Publish on GitHub Pages
 
-Push to `main` with Pages set to "GitHub Actions". Put the client IDs in the repository variables `OSM_CLIENT_ID` and
+In the repository settings, under Pages, set the source to "GitHub Actions". Every push to `main` then publishes the site.
+A private repository needs a paid GitHub plan for this, and the variable `PUBLISH_PAGES` set to `true`. Put the client IDs in the repository variables `OSM_CLIENT_ID` and
 `OSM_SANDBOX_CLIENT_ID`. Tests must pass before the site is published.
 
 ## How it works
