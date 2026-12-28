@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { applyTagOp } from '../src/model/bulk';
-import { applyV2, createOpposite, matchOpposite, planV2 } from '../src/model/create';
+import { applyV2, autoName, createOpposite, matchOpposite, planV2, swapDirection } from '../src/model/create';
 import { modeOf } from '../src/model/modes';
-import { applyGap, applySegment, cutsFor, planGap, planSegment, realisePath, setPath, sortedWays, stopInsertIndex, wayInsertIndex } from '../src/model/paths';
+import { applyGap, applySegment, cutsFor, planGap, planSegment, realisePath, repairOrder, setPath, sortedWays, stopInsertIndex, wayInsertIndex } from '../src/model/paths';
 import { Router } from '../src/model/router';
 import { splitWay } from '../src/model/split';
 import { traceRoute } from '../src/model/trace';
@@ -122,6 +122,14 @@ describe('path edits', () => {
     expect(sortedWays(d, d.relation(1)!)!.map(x => x.ref)).toHaveLength(3);
     expect(sortedWays(d, d.relation(1)!)!.map(x => x.ref).join()).toMatch(/^(102,101,104|104,101,102)$/);
   });
+  it('turns a reversed one-way stretch round and drops the road repeated beside it', () => {
+    // Seen on real routes after a split by another editor.
+    const one = { highway: 'primary', oneway: 'yes' };
+    const d = world(...[1, 2, 3, 4, 5, 6, 7].map(i => N(i, i * 2, 0)), ...[1, 2, 3, 4, 5, 6].map(i => W(i, [i, i + 1], one)), Rel(1, 'w1 w4 w3 w2 w4 w5 w6'));
+    const r = repairOrder(d, d.relation(1)!)!;
+    expect(r.ways.map(x => x.ref)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(r.label).toMatch(/Turn reversed ways round, drop a repeated way/);
+  });
   it('puts a clicked road in the gap it touches and a clicked stop where it lies', () => {
     const d = world(...grid(), N(50, 3, 0.1, { highway: 'bus_stop' }), N(51, 9, 0.1, { highway: 'bus_stop' }), N(52, 5, 0.1, { highway: 'bus_stop' }), Rel(1, 'n50@platform n51@platform w104 w102'));
     expect(wayInsertIndex(d, d.relation(1)!, 101)).toBe(3);
@@ -184,6 +192,20 @@ describe('creating', () => {
     expect(ways(d, b!)).toEqual([104, 103, 101]);
     expect(d.relation(a)!.members.filter(x => x.type === 'node').map(x => x.ref)).toEqual([50, 51]);
     expect(d.relation(b!)!.members.filter(x => x.type === 'node').map(x => x.ref)).toEqual([51, 52]);
+  });
+});
+
+describe('names', () => {
+  const ka = { type: 'route', route: 'bus', ref: '337', from: 'სადგური', to: 'აეროპორტი', name: 'ავტობუსი #337: სადგური → აეროპორტი', 'name:en': 'Bus #337: Station → Airport' };
+  it('follow the local style and language', () => {
+    expect(swapDirection(ka)).toMatchObject({ from: 'აეროპორტი', to: 'სადგური', name: 'ავტობუსი #337: აეროპორტი → სადგური', 'name:en': 'Bus #337: Airport → Station' });
+    expect(autoName({ route: 'bus', ref: '5', from: 'ა', to: 'ბ' }, ka)).toBe('ავტობუსი #5: ა → ბ');
+    expect(autoName({ route: 'bus', ref: '5', from: 'A', to: 'B' })).toBe('Bus 5: A => B');
+    expect(swapDirection({ route: 'bus', name: 'Night bus' }).name).toBe('Night bus');
+  });
+  it('are not criticised for not being English', () => {
+    const d = world(Rel(1, '', ka));
+    expect(codes(d, 1)).not.toContain('name');
   });
 });
 

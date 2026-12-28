@@ -1,7 +1,7 @@
 import { modeOf } from '../model/modes';
 import { wayCost } from '../model/router';
 import { isPlatformTags, isStopTags } from '../model/members';
-import type { Area, Backend, SignedFetch, Target } from '../osm/backend';
+import type { Area, Backend, SignedFetch, Target, Wanted } from '../osm/backend';
 import type { Incoming } from '../osm/dataset';
 import { commitUpload, type DiffRow } from '../osm/osc';
 import { elKey, type BBox, type LonLat, type OsmElement, type OsmNode, type OsmRelation, type OsmWay } from '../osm/types';
@@ -28,10 +28,10 @@ export class DemoBackend implements Backend {
     const ids = new Set(rs.map(r => r.id));
     return this.copy([...rs, ...([...this.ds.all('relation')] as OsmRelation[]).filter(r => r.tags?.type === 'route_master' && r.members.some(m => ids.has(m.ref)))]);
   }
-  async geometry(ids: number[], _s: AbortSignal, onPart: (e: Incoming[], done: number) => void) {
-    const ms = ids.flatMap(i => this.ds.relation(i)?.members ?? []);
+  async geometry(want: Wanted, _s: AbortSignal, onPart: (e: Incoming[]) => void) {
+    const ms = want.routes.flatMap(i => this.ds.relation(i)?.members ?? []);
     const get = (t: string) => [...new Set(ms.filter(m => m.type === t).map(m => m.ref))];
-    onPart([...this.withNodes(get('way').map(i => this.ds.way(i)!).filter(Boolean)), ...this.copy(get('node').map(i => this.ds.node(i)!).filter(Boolean))], ids.length);
+    onPart([...this.withNodes(get('way').map(i => this.ds.way(i)!).filter(Boolean)), ...this.copy(get('node').map(i => this.ds.node(i)!).filter(Boolean))]);
   }
   async stops(b: BBox) { return this.copy(([...this.ds.all('node')] as OsmNode[]).filter(n => (isPlatformTags(n.tags) || isStopTags(n.tags)) && this.inside(n, b))); }
   async roads(b: BBox, mode: string) {

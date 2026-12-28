@@ -61,7 +61,7 @@ function Issues({ app, list }: { app: App; list: Issue[] }) {
       {shown.map(i => (
         <li key={i.code + i.title} className={i.severity}>
           <button className="text" disabled={!i.members?.length} onClick={() => { const at = i.members![0]; app.set({ member: at, range: null }); const p = memberPoint(app.ds, app.route!.members[at]); if (p) app.flyTo(p); }}><b>{i.title}</b>{i.detail && <small>{i.detail}</small>}</button>
-          {i.code === 'gaps' && <button onClick={() => app.fillGap(i.members![0])}>Fill{i.members!.length > 1 ? ' first' : ''}</button>}
+          {i.code === 'gaps' && !i.bulk && <button onClick={() => app.fillGap(i.members![0])}>Fill{i.members!.length > 1 ? ' first' : ''}</button>}
           {i.fix && <button onClick={() => app.fix(i)}>{i.fix.label}</button>}
         </li>
       ))}

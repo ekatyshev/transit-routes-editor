@@ -59,7 +59,7 @@ export function commitUpload(ds: Dataset, rows: DiffRow[]): Map<Key, number> {
     ds.base.set(elKey(n), n);
     ds.fresh.add(elKey(n));
   }
-  ds.edits = new Map(); ds.origins.clear(); ds.clearHistory(); ds.touch();
+  ds.edits = new Map(); ds.origins.clear(); ds.clearHistory(); ds.geoRev++; ds.touch();
   return ids;
 }
 export { parseKey };

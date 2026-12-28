@@ -81,14 +81,17 @@ function Conflicts({ app, d, close }: { app: App; d: Extract<Dialog, { kind: 'co
 function Create({ app, close }: { app: App; close: () => void }) {
   const [t, set] = useState<Tags>({ route: 'bus', ref: '', from: '', to: '', operator: '', network: '', colour: '' });
   const f = (k: string, label: string, hint = '') => <div key={k}><label htmlFor={'new-' + k}>{label}</label><input id={'new-' + k} value={t[k]} placeholder={hint} onChange={e => set({ ...t, [k]: e.target.value })} /></div>;
+  const [own, setOwn] = useState<string | null>(null);
   const clean = Object.fromEntries(Object.entries(t).map(([k, v]) => [k, v.trim()]).filter(([, v]) => v));
+  const name = (own ?? (clean.from && clean.to ? autoName(clean, app.nameModel(t.route)) : '')).trim();
   return (
-    <Modal title="New route" onClose={close} foot={<><button onClick={close}>Cancel</button><button className="main" onClick={() => app.createRoute(clean.from && clean.to ? { ...clean, name: autoName(clean) } : clean)}>Create and pick stops</button></>}>
+    <Modal title="New route" onClose={close} foot={<><button onClick={close}>Cancel</button><button className="main" onClick={() => app.createRoute(name ? { ...clean, name } : clean)}>Create and pick stops</button></>}>
       <p>Only the type is needed now. Next, click the platforms in travel order and the path is built along the roads.</p>
       <div className="fields">
         <div><label htmlFor="new-route">Type</label><select id="new-route" value={t.route} onChange={e => set({ ...t, route: e.target.value })}>{MODES.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</select></div>
         {f('ref', 'Number')}{f('from', 'From', 'First stop')}{f('to', 'To', 'Last stop')}{f('operator', 'Operator')}{f('network', 'Network')}{f('colour', 'Colour', '#d1495b')}
       </div>
+      <label htmlFor="new-name">Name</label><input id="new-name" value={own ?? name} onChange={e => setOwn(e.target.value)} placeholder="Filled in from the number, from and to" />
     </Modal>
   );
 }

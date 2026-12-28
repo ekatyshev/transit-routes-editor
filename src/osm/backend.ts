@@ -20,11 +20,14 @@ export class HttpError extends Error { constructor(public status: number, messag
 /** A signed request; supplied by the sign-in code so that this file has no opinion on OAuth. */
 export type SignedFetch = (path: string, init: { method: string; body?: string }) => Promise<Response>;
 
+export interface Wanted { routes: number[]; node: number[]; way: number[]; relation: number[] }
+
 export interface Backend {
   readonly name: 'live' | 'sandbox' | 'demo';
   readonly areas: boolean;
   routes(t: Target, modes: string[], signal: AbortSignal): Promise<Incoming[]>;
-  geometry(ids: number[], signal: AbortSignal, onPart: (els: Incoming[], done: number) => void): Promise<void>;
+  /** Download the members of routes. Each element is asked for once, however many routes share it. */
+  geometry(want: Wanted, signal: AbortSignal, onPart: (els: Incoming[]) => void): Promise<void>;
   stops(b: BBox, signal: AbortSignal): Promise<Incoming[]>;
   roads(b: BBox, mode: string, signal: AbortSignal): Promise<Incoming[]>;
   roadsAlong(line: LonLat[], mode: string, signal: AbortSignal): Promise<Incoming[]>;
@@ -48,6 +51,13 @@ function roadFilter(mode: string): string {
   return `["highway"~"^(${ROAD_CLASSES.join('|')})(_link)?$"]["area"!="yes"]`;
 }
 
+const SMALL = 0.0008; // square degrees, about 2 by 3 km in the middle latitudes
+const around = (line: LonLat[], p = 0.006): BBox => { const x = line.map(q => q[0]), y = line.map(q => q[1]); return [Math.min(...x) - p, Math.min(...y) - p, Math.max(...x) + p, Math.max(...y) + p]; };
+const isWanted = (e: Incoming, modes: string[]) => e.type === 'relation' && (e.tags?.type === 'route_master' || (e.tags?.type === 'route' && modes.some(m => (e.tags!.route ?? '').split(';').some(v => v.trim() === m))));
+
+/** The Overpass server that answered last is asked first next time. */
+let working = '';
+
 export class LiveBackend implements Backend {
   readonly name: 'live' | 'sandbox' = 'live';
   readonly areas: boolean = true;
@@ -55,21 +65,22 @@ export class LiveBackend implements Backend {
   protected get api() { return SERVERS[this.s.server].api + '/api/0.6'; }
 
   protected async overpass(q: string, signal: AbortSignal): Promise<any> {
-    let last: Error = new Error('No Overpass server is configured');
-    for (const url of this.s.overpass) {
+    const failed: string[] = [];
+    for (const url of [...this.s.overpass].sort((a, b) => Number(b === working) - Number(a === working))) {
       try {
         const r = await fetch(url, { method: 'POST', body: new URLSearchParams({ data: q }), signal });
-        if (!r.ok) throw new HttpError(r.status, r.status === 429 ? 'Overpass is busy (too many requests)' : `Overpass answered ${r.status}`);
+        if (!r.ok) throw new HttpError(r.status, r.status === 429 ? `${new URL(url).host} is busy` : `${new URL(url).host} answered ${r.status}`);
         const j = await r.json();
         // Overpass reports timeouts and memory limits inside a successful answer.
         if (/error|timed out/i.test(j.remark ?? '')) throw new Error(/timed out/.test(j.remark) ? 'Overpass ran out of time. Choose a smaller area or fewer route types' : `Overpass: ${j.remark}`);
+        working = url;
         return j;
       } catch (e) {
         if (signal.aborted) throw e;
-        last = e instanceof TypeError ? new Error(`${new URL(url).host} could not be reached`) : (e as Error);
+        failed.push(e instanceof TypeError ? `${new URL(url).host} could not be reached` : (e as Error).message);
       }
     }
-    throw last;
+    throw new Error(failed.length ? `Overpass is not available: ${[...new Set(failed)].join(', ')}. Try again in a minute, or set another Overpass server in Settings` : 'No Overpass server is set in Settings');
   }
   private async get(path: string): Promise<any> {
     const r = await fetch(this.api + path, { headers: { Accept: 'application/json' } });
@@ -77,31 +88,58 @@ export class LiveBackend implements Backend {
     return r.json();
   }
 
+  /** Everything in a box, from the OSM database itself. Only sensible for a few streets at a time. */
+  protected async map(b: BBox, signal: AbortSignal) {
+    const r = await fetch(`${this.api}/map.json?bbox=${b.map(v => v.toFixed(6)).join()}`, { signal, headers: { Accept: 'application/json' } });
+    if (!r.ok) throw new HttpError(r.status, r.status === 400 ? 'This view is too large to read directly from OSM. Zoom in' : `OSM answered ${r.status}`);
+    return (await r.json()).elements as Incoming[];
+  }
+  /** Overpass first; when it is down and the box is small, the OSM database. */
+  private async orMap(b: BBox, signal: AbortSignal, ask: () => Promise<Incoming[]>, keep: (e: Incoming) => boolean): Promise<Incoming[]> {
+    try { return await ask(); }
+    catch (e) {
+      if (signal.aborted) throw e;
+      if ((b[2] - b[0]) * (b[3] - b[1]) > SMALL) throw new Error(`${(e as Error).message}. You can also zoom in to a few streets, which are then read from OSM directly`);
+      return (await this.map(b, signal)).filter(e => keep(e) || e.type !== 'relation');
+    }
+  }
   async routes(t: Target, modes: string[], signal: AbortSignal) {
+    if ('bbox' in t) return this.orMap(t.bbox, signal, () => this.queryRoutes(t, modes, signal), e => isWanted(e, modes));
+    return this.queryRoutes(t, modes, signal);
+  }
+  private async queryRoutes(t: Target, modes: string[], signal: AbortSignal) {
     const all = modes.length === MODES.length, re = `(^|;) *(${modes.join('|')}) *(;|$)`;
     const f = `relation["type"="route"]["route"~"${all ? `(^|;) *(${MODES.map(m => m.id).join('|')}) *(;|$)` : re}"]`;
     const q = 'bbox' in t ? `${f}(${bb(t.bbox)})` : `area(id:${3600000000 + t.area})->.a;${f}(area.a)`;
     const j = await this.overpass(`[out:json][timeout:120];${q}->.r;.r out meta;rel(br.r)["type"="route_master"];out meta;`, signal);
     return j.elements as Incoming[];
   }
-  async geometry(ids: number[], signal: AbortSignal, onPart: (e: Incoming[], done: number) => void) {
-    let done = 0;
-    for (const part of chunk(ids, 150)) {
-      const j = await this.overpass(`[out:json][timeout:180];rel(id:${part.join()})->.r;way(r.r);out meta geom qt;node(r.r);out meta qt;rel(r.r);out meta center qt;`, signal);
-      onPart(j.elements, (done += part.length));
-    }
+  async geometry(want: Wanted, signal: AbortSignal, onPart: (e: Incoming[]) => void) {
+    const fetchPart = async (kind: 'node' | 'way' | 'relation', ids: number[]): Promise<void> => {
+      const out = kind === 'way' ? 'out meta geom qt' : kind === 'node' ? 'out meta qt' : 'out meta center qt';
+      try { onPart((await this.overpass(`[out:json][timeout:60];${kind === 'relation' ? 'rel' : kind}(id:${ids.join()});${out};`, signal)).elements); }
+      catch (e) {
+        // A busy server often manages a smaller request.
+        if (signal.aborted || ids.length < 400) throw e;
+        const h = ids.length >> 1;
+        await fetchPart(kind, ids.slice(0, h));
+        await fetchPart(kind, ids.slice(h));
+      }
+    };
+    for (const kind of ['way', 'node', 'relation'] as const) for (const ids of chunk(want[kind], kind === 'relation' ? 200 : 2500)) await fetchPart(kind, ids);
   }
-  async stops(b: BBox, signal: AbortSignal) {
+  async stops(b: BBox, signal: AbortSignal) { return this.orMap(b, signal, () => this.queryStops(b, signal), e => e.tags?.public_transport === 'platform'); }
+  private async queryStops(b: BBox, signal: AbortSignal): Promise<Incoming[]> {
     return (await this.overpass(`[out:json][timeout:60][bbox:${bb(b)}];(${STOPS.join(';')};);out meta geom qt;`, signal)).elements
       // `geom` on a relation adds geometry to its members; only the centre is needed.
       .map((e: any) => (e.type === 'relation' && e.bounds ? { ...e, center: { lat: (e.bounds.minlat + e.bounds.maxlat) / 2, lon: (e.bounds.minlon + e.bounds.maxlon) / 2 }, members: e.members.map((m: any) => ({ type: m.type, ref: m.ref, role: m.role })) } : e));
   }
   async roads(b: BBox, mode: string, signal: AbortSignal) {
-    return this.roadQuery(`way${roadFilter(mode)}(${bb(b)})`, signal);
+    return this.orMap(b, signal, () => this.roadQuery(`way${roadFilter(mode)}(${bb(b)})`, signal), e => e.tags?.type === 'restriction');
   }
   async roadsAlong(line: LonLat[], mode: string, signal: AbortSignal) {
     const pts = line.map(p => `${p[1].toFixed(5)},${p[0].toFixed(5)}`).join();
-    return this.roadQuery(`way${roadFilter(mode)}(around:700,${pts})`, signal);
+    return this.orMap(around(line), signal, () => this.roadQuery(`way${roadFilter(mode)}(around:700,${pts})`, signal), e => e.tags?.type === 'restriction');
   }
   private async roadQuery(q: string, signal: AbortSignal) {
     return (await this.overpass(`[out:json][timeout:90];${q}->.w;.w out meta geom qt;rel(bw.w)["type"="restriction"];out meta qt;`, signal)).elements as Incoming[];
@@ -168,24 +206,17 @@ const toArea = (x: any): Area => ({
 export class SandboxBackend extends LiveBackend {
   override readonly name = 'sandbox';
   override readonly areas = false;
-  private async map(b: BBox, signal: AbortSignal) {
-    const r = await fetch(`${this.api}/map.json?bbox=${b.map(v => v.toFixed(6)).join()}`, { signal });
-    if (!r.ok) throw new HttpError(r.status, r.status === 400 ? 'The view is too large for the practice server. Zoom in' : `OSM answered ${r.status}`);
-    return (await r.json()).elements as Incoming[];
-  }
   override async routes(t: Target, modes: string[], signal: AbortSignal) {
     if (!('bbox' in t)) throw new Error('Areas are not available on the practice server');
-    return (await this.map(t.bbox, signal)).filter(e => e.type === 'relation' && (e.tags?.type === 'route_master' || (e.tags?.type === 'route' && modes.some(m => (e.tags!.route ?? '').split(';').includes(m)))));
+    return (await this.map(t.bbox, signal)).filter(e => isWanted(e, modes));
   }
-  override async geometry(ids: number[], _s: AbortSignal, onPart: (e: Incoming[], done: number) => void) {
-    let n = 0;
-    for (const id of ids) onPart(await this.full(id), ++n);
+  override async geometry(want: Wanted, _s: AbortSignal, onPart: (e: Incoming[]) => void) {
+    for (const id of want.routes) onPart(await this.full(id));
   }
   override async stops(b: BBox, signal: AbortSignal) { return this.map(b, signal); }
   override async roads(b: BBox, _m: string, signal: AbortSignal) { return this.map(b, signal); }
   override async roadsAlong(line: LonLat[], _m: string, signal: AbortSignal) {
-    const p = 0.006, x = line.map(q => q[0]), y = line.map(q => q[1]);
-    return this.map([Math.min(...x) - p, Math.min(...y) - p, Math.max(...x) + p, Math.max(...y) + p], signal);
+    return this.map(around(line), signal);
   }
   override async areasAt() { return { areas: [], leftHand: null }; }
 }

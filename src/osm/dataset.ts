@@ -20,8 +20,11 @@ export class Dataset {
   past: Step[] = [];
   future: Step[] = [];
   rev = 0;
+  /** Changes only when nodes or ways do, so results that depend on shapes can be kept across tag edits. */
+  geoRev = 0;
   private nextId = -1;
   private wayUse: Map<number, Set<number>> | null = null;
+  private relUse: Map<number, Set<number>> | null = null;
 
   load(els: Incoming[], source: 'overpass' | 'api') {
     for (const raw of els) {
@@ -46,10 +49,15 @@ export class Dataset {
       }
       this.base.set(k, el as OsmElement);
     }
+    if (els.some(e => e.type !== 'relation')) this.geoRev++;
     this.touch();
   }
+  private shapeChanged(a: Edits, b: Edits) {
+    const differs = (x: Edits, y: Edits) => { for (const [k, v] of x) if (k[0] !== 'r' && y.get(k) !== v) return true; return false; };
+    if (differs(a, b) || differs(b, a)) this.geoRev++;
+  }
 
-  touch() { this.rev++; this.wayUse = null; }
+  touch() { this.rev++; this.wayUse = this.relUse = null; }
 
   get(k: Key): OsmElement | undefined {
     const e = this.edits.get(k);
@@ -72,17 +80,19 @@ export class Dataset {
 
   /** Relations, among those loaded, that contain the element. */
   parents(type: Kind, id: number): OsmRelation[] {
-    if (type === 'way') {
-      if (!this.wayUse) {
-        this.wayUse = new Map();
+    if (type !== 'node') {
+      const slot = type === 'way' ? 'wayUse' : 'relUse';
+      let use = this[slot];
+      if (!use) {
+        use = this[slot] = new Map();
         for (const r of this.all('relation') as Generator<OsmRelation>)
-          for (const m of r.members) if (m.type === 'way') {
-            let s = this.wayUse.get(m.ref);
-            if (!s) this.wayUse.set(m.ref, (s = new Set()));
+          for (const m of r.members) if (m.type === type) {
+            let s = use.get(m.ref);
+            if (!s) use.set(m.ref, (s = new Set()));
             s.add(r.id);
           }
       }
-      return [...(this.wayUse.get(id) ?? [])].map(i => this.relation(i)!).filter(Boolean);
+      return [...(use.get(id) ?? [])].map(i => this.relation(i)!).filter(Boolean);
     }
     const out: OsmRelation[] = [];
     for (const r of this.all('relation') as Generator<OsmRelation>)
@@ -106,12 +116,12 @@ export class Dataset {
       if (e && b && sameElement(e, b)) this.edits.delete(k); // edited back to the original
     }
     const changed = this.edits.size !== before.size || [...this.edits].some(([k, v]) => before.get(k) !== v);
-    if (changed) { this.past.push({ label, before, after: this.edits }); this.future = []; }
+    if (changed) { this.shapeChanged(before, this.edits); this.past.push({ label, before, after: this.edits }); this.future = []; }
     this.touch();
     return out;
   }
-  undo() { const s = this.past.pop(); if (s) { this.edits = s.before; this.future.push(s); this.touch(); } return s?.label; }
-  redo() { const s = this.future.pop(); if (s) { this.edits = s.after; this.past.push(s); this.touch(); } return s?.label; }
+  undo() { const s = this.past.pop(); if (s) { this.edits = s.before; this.shapeChanged(s.before, s.after); this.future.push(s); this.touch(); } return s?.label; }
+  redo() { const s = this.future.pop(); if (s) { this.edits = s.after; this.shapeChanged(s.before, s.after); this.past.push(s); this.touch(); } return s?.label; }
   clearHistory() { this.past = []; this.future = []; }
 }
 

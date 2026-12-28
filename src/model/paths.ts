@@ -4,7 +4,8 @@ import { dist, lineLength, project } from './geo';
 import { classify, pathIndexes, servedStops, stopEntries, type ServedStop } from './members';
 import type { Path, Router } from './router';
 import { splitWay } from './split';
-import { isClosed, isRing, legCoords, traceLine, traceRoute, type Leg } from './trace';
+import { modeOf } from './modes';
+import { isClosed, isRing, legCoords, traceLine, traceRoute, onewayFor, type Leg } from './trace';
 
 const asMember = (ref: number): Member => ({ type: 'way', ref, role: '' });
 
@@ -162,6 +163,37 @@ export function stopInsertIndex(ds: Dataset, r: OsmRelation, at: LonLat | undefi
 }
 
 export const countGaps = (legs: Leg[]) => legs.filter(l => l.gapBefore).length;
+export interface Repair { ways: Member[]; label: string; complete: boolean }
+/**
+ * Put a broken path right while moving as little as possible: turn round stretches listed backwards,
+ * drop a road repeated at a break, and only then chain everything from scratch.
+ */
+export function repairOrder(ds: Dataset, r: OsmRelation): Repair | null {
+  const start = traceRoute(ds, r);
+  if (!countGaps(start) || start.some(l => l.missing)) return null;
+  const score = (ms: Member[]) => {
+    const legs = traceRoute(ds, { ...r, members: ms });
+    const wrong = legs.filter(l => { const o = onewayFor(ds.way(l.way)?.tags, modeOf(r.tags).rail); return o !== 0 && o !== l.dir; }).length;
+    return { legs, gaps: countGaps(legs), wrong };
+  };
+  let ways = start.map(l => r.members[l.index]), now = score(ways), turned = 0, dropped = 0;
+  const better = (a: { gaps: number; wrong: number }, b: { gaps: number; wrong: number }) => a.gaps < b.gaps || (a.gaps === b.gaps && a.wrong < b.wrong);
+  for (let round = 0; round < 20 && now.gaps; round++) {
+    const cuts = [0, ...now.legs.flatMap((l, i) => (l.gapBefore ? [i] : [])), ways.length];
+    if (cuts.length > 40) break;
+    let best: { ways: Member[]; s: ReturnType<typeof score>; drop: boolean } | null = null;
+    const consider = (w: Member[], drop: boolean) => { const s = score(w); if (better(s, best?.s ?? now)) best = { ways: w, s, drop }; };
+    for (let k = 1; k < cuts.length; k++) if (cuts[k] - cuts[k - 1] > 1) consider([...ways.slice(0, cuts[k - 1]), ...ways.slice(cuts[k - 1], cuts[k]).reverse(), ...ways.slice(cuts[k])], false);
+    if (!best) for (const c of cuts.slice(1, -1)) for (const i of [c - 1, c]) if (ways.filter(m => m.ref === ways[i].ref).length > 1) consider(ways.filter((_, x) => x !== i), true);
+    if (!best) break;
+    const b = best as { ways: Member[]; s: ReturnType<typeof score>; drop: boolean };
+    ways = b.ways; now = b.s; b.drop ? dropped++ : turned++;
+  }
+  const sorted = now.gaps ? sortedWays(ds, r) : null;
+  if (sorted && score(sorted).gaps < now.gaps) return { ways: sorted, label: 'Put ways in order', complete: false };
+  if (!turned && !dropped) return null;
+  return { ways, complete: !now.gaps && !now.wrong, label: [turned && 'Turn reversed ways round', dropped && `${turned ? 'drop' : 'Drop'} ${dropped === 1 ? 'a repeated way' : `${dropped} repeated ways`}`].filter(Boolean).join(', ') };
+}
 /** Chain ways end to end. Returns null when that would not reduce the number of gaps. */
 export function sortedWays(ds: Dataset, r: OsmRelation): Member[] | null {
   const before = traceRoute(ds, r);

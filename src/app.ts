@@ -8,7 +8,7 @@ import { splitWay } from './model/split';
 import { traceRoute, type Leg } from './model/trace';
 import { apiBlockers, fixSafe, validateRoute, worst, type Issue } from './model/validate';
 import { signedFetch, signIn, signOut, whoAmI } from './osm/auth';
-import { DEFAULT_OVERPASS, HttpError, LiveBackend, prepareSplit, SandboxBackend, type Area, type Backend, type Settings, type Target } from './osm/backend';
+import { DEFAULT_OVERPASS, HttpError, LiveBackend, prepareSplit, SandboxBackend, type Area, type Backend, type Settings, type Target, type Wanted } from './osm/backend';
 import { Dataset, type Edits, type Tx } from './osm/dataset';
 import { rebase, resolve, type Conflict } from './osm/merge';
 import { commitUpload, toOsc } from './osm/osc';
@@ -64,7 +64,7 @@ export class App {
   private abort: AbortController | null = null;
   private roadsHave: { bbox: BBox; mode: string }[] = [];
   private stopsHave: BBox[] = [];
-  private issues = new Map<number, { rev: number; list: Issue[] }>();
+  private issues = new Map<number, { rev: string; r: OsmRelation; list: Issue[] }>();
   private toastId = 0;
   private lastChangeset: string | null = null;
 
@@ -133,10 +133,21 @@ export class App {
       this.checked = new Set([...this.checked].filter(i => this.listed.includes(i)));
       this.emit();
       if (!ids.length) { this.say('No routes of these types here'); return true; }
-      const need = ids.filter(i => this.ds.relation(i)?.members.some(m => !this.ds.base.has(keyOf(m.type, m.ref))));
-      if (need.length) {
-        this.busy = `Drawing ${need.length} routes`; this.emit();
-        await this.backend.geometry(need, signal, (part, done) => { this.ds.load(part, 'overpass'); this.busy = `Drawing routes, ${done} of ${need.length}`; this.emit(); });
+      const want: Wanted = { routes: [], node: [], way: [], relation: [] }, asked = new Set<string>();
+      for (const id of ids) {
+        const lack = (this.ds.relation(id)?.members ?? []).filter(m => !this.ds.base.has(keyOf(m.type, m.ref)));
+        if (lack.length) want.routes.push(id);
+        for (const m of lack) { const k = keyOf(m.type, m.ref); if (!asked.has(k)) { asked.add(k); want[m.type].push(m.ref); } }
+      }
+      if (asked.size) {
+        let got = 0;
+        this.busy = `Drawing ${want.routes.length} routes`; this.emit();
+        const draw = this.backend.geometry(want, signal, part => {
+          this.ds.load(part, 'overpass'); got += part.length;
+          this.busy = `Drawing ${want.routes.length} routes, ${Math.min(99, Math.round((100 * got) / asked.size))}%`; this.emit();
+        });
+        // Without the rest the list still works, and opening a route reads it in full from OSM.
+        await draw.catch(e => { if (signal.aborted) throw e; this.say('The routes are listed, but not all could be drawn in full. Open a route to read it from OSM', 'error'); });
       }
       return true;
     }));
@@ -159,13 +170,14 @@ export class App {
       .sort((a, b) => (a.tags?.ref ?? '\uffff').localeCompare(b.tags?.ref ?? '\uffff', undefined, { numeric: true }) || (a.tags?.name ?? '').localeCompare(b.tags?.name ?? ''));
   }
   issuesOf(id: number): Issue[] {
-    const c = this.issues.get(id);
-    if (c?.rev === this.ds.rev) return c.list;
-    const r = this.ds.relation(id);
+    const c = this.issues.get(id), r = this.ds.relation(id);
+    if (!r) return [];
+    const rev = `${this.ds.geoRev}|${masterOf(this.ds, id)?.id ?? ''}|${this.ds.fresh.has('r' + id)}`;
+    if (c?.rev === rev && c.r === r) return c.list;
     // Until its members have arrived, a route cannot be judged.
-    const ready = r && r.members.every(m => m.type === 'relation' || this.ds.base.has(keyOf(m.type, m.ref)) || this.ds.edits.has(keyOf(m.type, m.ref)));
-    const list = r && (ready || this.ds.fresh.has('r' + id)) ? validateRoute(this.ds, r) : [];
-    this.issues.set(id, { rev: this.ds.rev, list });
+    const ready = r.members.every(m => m.type === 'relation' || this.ds.base.has(keyOf(m.type, m.ref)) || this.ds.edits.has(keyOf(m.type, m.ref)));
+    const list = ready || this.ds.fresh.has('r' + id) ? validateRoute(this.ds, r) : [];
+    this.issues.set(id, { rev, r, list });
     return list;
   }
 
@@ -342,6 +354,10 @@ export class App {
   }
 
   // ---- Creating routes ----------------------------------------------------
+  /** A loaded route of the same type whose name can serve as a pattern. */
+  nameModel(route: string): Tags | undefined {
+    return this.listed.map(i => this.ds.relation(i)?.tags).find(t => t?.route === route && t.ref && t.name?.includes(t.ref) && /=>|→|⇒/.test(t.name));
+  }
   async createRoute(tags: Tags) {
     const id = await this.edit([], 'New route', tx => tx.create({ type: 'relation', tags: { type: 'route', 'public_transport:version': '2', ...tags }, members: [] }));
     if (id === undefined) return;
@@ -466,7 +482,7 @@ export class App {
     for (const [k, e] of d.origins) this.ds.base.set(k, e);
     this.ds.origins = new Map(d.origins);
     this.ds.edits = new Map(d.edits) as Edits;
-    this.ds.reserveIds(); this.ds.touch();
+    this.ds.reserveIds(); this.ds.geoRev++; this.ds.touch();
     const rel = d.edits.flatMap(([, e]) => (e?.type === 'relation' && isRoute(e.tags) ? [e as OsmRelation] : []));
     this.listed = rel.map(r => r.id);
     setTimeout(() => this.job('Restoring your unsaved changes', async () => {

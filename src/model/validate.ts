@@ -1,9 +1,9 @@
 import type { Dataset, Tx } from '../osm/dataset';
 import { keyOf, type OsmElement, type OsmRelation, type Tags } from '../osm/types';
-import { autoName, createMaster, masterOf, nameIsGenerated } from './create';
+import { autoName, createMaster, masterOf } from './create';
 import { canonicalRole, classify, guessSchema, servedStops } from './members';
 import { FALLBACK, modeOf } from './modes';
-import { countGaps, sortedWays, stopPositions, stopsFirst } from './paths';
+import { countGaps, repairOrder, stopPositions, stopsFirst } from './paths';
 import { onewayFor, traceLine, traceRoute } from './trace';
 
 /** `blocker` is only for things the OSM API itself refuses. Everything else is advice and never stops an upload. */
@@ -51,11 +51,11 @@ export function validateRoute(ds: Dataset, r: OsmRelation): Issue[] {
   } else {
     const gaps = legs.filter(l => l.gapBefore);
     if (gaps.length) {
-      const sorted = sortedWays(ds, r);
+      const repair = repairOrder(ds, r);
       out.push({
         code: 'gaps', severity: 'warning', title: plural(gaps.length, 'gap') + ' in the path', members: gaps.map(l => l.index),
         detail: gaps.some(l => l.joinsMidway) ? 'At least one road is joined in the middle, so it has to be split.' : undefined,
-        ...(sorted && { fix: { label: 'Put ways in order', run: tx => tx.members(r.id, ms => stopsFirst(ds, ms, sorted)) } }),
+        ...(repair && { bulk: repair.complete, fix: { label: repair.label, run: tx => tx.members(r.id, ms => stopsFirst(ds, ms, repair.ways)) } }),
       });
     }
     const wrong = known.filter(l => { const o = onewayFor(ds.way(l.way)?.tags, mode.rail); return o !== 0 && o !== l.dir; });
@@ -90,7 +90,10 @@ export function validateRoute(ds: Dataset, r: OsmRelation): Issue[] {
   if (schema !== 'v1') {
     const stops = servedStops(ds, r), a = stops[0]?.name, b = stops.at(-1)?.name;
     if ((!t.from && a) || (!t.to && b)) out.push({ code: 'fromto', severity: 'hint', bulk: true, title: 'From or to is missing', fix: { label: 'Take them from the end stops', run: setTag(r, x => { x.from ||= a ?? ''; x.to ||= b ?? ''; if (!x.from) delete x.from; if (!x.to) delete x.to; }) } });
-    if (t.from && t.to && nameIsGenerated(t) && t.name !== autoName(t)) out.push({ code: 'name', severity: 'hint', title: t.name ? 'Name differs from the usual pattern' : 'No name', detail: autoName(t), fix: { label: 'Use the usual name', run: setTag(r, x => { x.name = autoName(x); }) } });
+    if (!t.name && t.from && t.to) {
+      const like = (masterOf(ds, r.id)?.members ?? []).map(m => ds.relation(m.ref)?.tags).find(x => x?.name && x.route === t.route), name = autoName(t, like);
+      out.push({ code: 'name', severity: 'hint', title: 'No name', detail: name, fix: { label: 'Use this name', run: setTag(r, x => { x.name = name; }) } });
+    }
     if (!masterOf(ds, r.id)) out.push({ code: 'master', severity: 'hint', title: 'Not in a route_master', fix: { label: 'Create one', run: tx => { createMaster(tx, [r.id]); } } });
   }
   const rank = { blocker: 0, warning: 1, hint: 2 };

@@ -6,12 +6,24 @@ import { modeOf } from './modes';
 import { stopsFirst } from './paths';
 import { Router, type Path } from './router';
 
-export function autoName(t: Tags): string {
-  const ends = [t.from, t.to].every(Boolean) ? `: ${t.from} => ${t.to}` : '';
-  return `${modeOf(t).label} ${t.ref ?? ''}`.trim() + ends;
+const ARROW = /\s*(?:<=>|=>|⇒|→|⟶|↔|->)\s*/;
+interface NameParts { prefix: string; stops: string[]; arrow: string }
+/** Take apart names such as "Bus 5: A => B" or "ავტობუსი #337: A → B". */
+function nameParts(name = ''): NameParts | null {
+  const m = name.match(/^(.*?[:：]\s+)(.+)$/s), rest = m ? m[2] : name, arrow = rest.match(ARROW)?.[0];
+  return arrow ? { prefix: m?.[1] ?? '', stops: rest.split(ARROW), arrow } : null;
 }
-/** Does the name follow the PTv2 pattern, so that it is safe to regenerate? */
-export const nameIsGenerated = (t: Tags) => !t.name || /(=>|⇒|→)/.test(t.name);
+/**
+ * A name in the local style. `like` is another route's tags to imitate, so that a Georgian network
+ * gets Georgian names; the plain English pattern is used only when there is nothing to follow.
+ */
+export function autoName(t: Tags, like?: Tags): string {
+  const p = nameParts(like?.name), sameRef = !!like?.ref && !!p && p.prefix.includes(like.ref);
+  const prefix = p && sameRef && t.ref ? p.prefix.replace(like!.ref!, () => t.ref!) : `${modeOf(t).label} ${t.ref ?? ''}`.trim() + ': ';
+  return t.from && t.to ? prefix + t.from + (p?.arrow ?? ' => ') + t.to : prefix.replace(/[:：]\s*$/, '');
+}
+/** What comes before the stops: "Bus 5", "ავტობუსი #337". Falls back to the plain pattern. */
+export const lineName = (t: Tags) => nameParts(t.name)?.prefix.replace(/[:：]\s*$/, '') || autoName({ ...t, from: '', to: '' });
 
 export function swapDirection(t: Tags): Tags {
   const out: Tags = { ...t };
@@ -23,10 +35,8 @@ export function swapDirection(t: Tags): Tags {
   if (t.via) out.via = t.via.split(';').map(s => s.trim()).reverse().join(';');
   // These describe one particular direction and would be wrong on the copy.
   for (const k of Object.keys(out)) if (/^(gtfs:|ref:|source|note|fixme|wikidata|wikipedia|duration|distance)/.test(k)) delete out[k];
-  if (nameIsGenerated(t)) {
-    for (const k of Object.keys(out)) if (/^name:/.test(k)) delete out[k];
-    out.name = autoName(out);
-  } else delete out.name;
+  // Turn the stops in each name round and keep its wording. Names without stops suit both directions.
+  for (const k of Object.keys(t)) if (/^name(:|$)/.test(k)) { const p = nameParts(t[k]); if (p) out[k] = p.prefix + p.stops.reverse().join(p.arrow); }
   return out;
 }
 
@@ -68,7 +78,7 @@ export function createMaster(tx: Tx, ids: number[]): number {
   const t = tx.ds.relation(ids[0])?.tags ?? {}, tags: Tags = { type: 'route_master', route_master: t.route ?? 'bus' };
   const all = ids.map(i => tx.ds.relation(i)?.tags ?? {});
   for (const k of MASTER_KEYS) if (t[k] && all.every(x => x[k] === t[k])) tags[k] = t[k];
-  tags.name = `${modeOf(t).label} ${t.ref ?? ''}`.trim();
+  tags.name = lineName(t);
   return tx.create({ type: 'relation', tags, members: ids.map(ref => ({ type: 'relation', ref, role: '' })) });
 }
 export function duplicateRoute(tx: Tx, r: OsmRelation): number {
@@ -151,7 +161,10 @@ export function applyV2(tx: Tx, id: number, plan: V2Plan, realise: (p: Path) => 
   const from = name(plan.there.stops, 0) || base.from, to = name(plan.there.stops, -1) || base.to;
   if (from) base.from = from;
   if (to) base.to = to;
-  base.name = autoName(base);
+  if (base.from && base.to) {
+    const p = nameParts(base.name), arrow = p?.arrow ?? ' => ';
+    base.name = (p ? p.prefix : `${base.name ?? lineName(base)}: `) + base.from + arrow + base.to;
+  }
   tx.put({ ...r, tags: base, members: stopsFirst(tx.ds, [...plan.there.stops, ...others], realise(plan.there.path)) });
   if (plan.oneWayOnly) return [id, null];
   const back = tx.create({ type: 'relation', tags: swapDirection(base), members: stopsFirst(tx.ds, plan.back.stops, realise(plan.back.path)) });

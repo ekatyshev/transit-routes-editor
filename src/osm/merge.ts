@@ -43,7 +43,7 @@ export function rebase(ds: Dataset): Conflict[] {
     ds.edits = new Map(ds.edits);
     for (const el of merged) { ds.edits.set(elKey(el), el); ds.origins.set(elKey(el), ds.base.get(elKey(el))!); }
     ds.clearHistory(); // older steps refer to superseded versions
-    ds.touch();
+    ds.geoRev++; ds.touch();
   }
   return conflicts;
 }
@@ -53,6 +53,6 @@ export function resolve(ds: Dataset, c: Conflict, side: 'mine' | 'theirs') {
   if (side === 'theirs' || !c.theirs) { ds.edits.delete(c.key); ds.origins.delete(c.key); }
   else { ds.edits.set(c.key, c.mine && ({ ...c.mine, version: base.version } as OsmElement)); ds.origins.set(c.key, base); }
   ds.clearHistory();
-  ds.touch();
+  ds.geoRev++; ds.touch();
 }
 export { sameTags };
