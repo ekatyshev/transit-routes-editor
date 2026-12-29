@@ -29,25 +29,25 @@ a{color:inherit}small{display:block;color:var(--soft);font-size:13px;font-weight
 .found{border:1px solid var(--line);border-radius:5px;max-height:240px;overflow:auto}.found button{width:100%;text-align:left;background:none;white-space:normal;border-radius:0}.found .none{padding:8px}
 .filter .row{justify-content:space-between;font-size:14px}
 .modes{display:flex;flex-wrap:wrap;gap:5px}.modes button{padding:3px 9px 2px;font-size:13px;background:none;box-shadow:inset 0 0 0 1px var(--line);color:var(--soft)}.modes button[aria-pressed=true]{background:var(--c);color:#fff;box-shadow:none}
-.head{padding:12px 14px 9px;border-bottom:1px solid var(--line);font-weight:600}.head button{padding:4px 7px 3px;font-size:14px}
+.head{flex-wrap:wrap;padding:12px 14px 9px;border-bottom:1px solid var(--line);font-weight:600}.head button{padding:4px 7px 3px;font-size:14px}
 .rows{overflow:auto;flex:1}
 .empty{padding:18px;color:var(--soft)}
 .item{content-visibility:auto;contain-intrinsic-size:auto 23px}
 .item:hover,.item:hover>button{background:var(--fill)}.item.on,.item.on>button{background:#fff3cf}
-.badge{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:38px;max-width:92px;padding:4px 6px 2px;border-radius:4px;font-weight:750;font-size:14px;line-height:1.2;flex:none;white-space:nowrap}
-.flag{min-width:20px;height:20px;border-radius:10px;background:#ffe1d6;color:#8f2600;font-size:12px;font-weight:700;display:grid;place-items:center;padding-top:1px}.flag.stop{background:var(--red);color:#fff}
+.badge{display:inline-flex;align-items:center;justify-content:center;gap:3px;min-width:43px;max-width:92px;padding:2px 4px 1px;border-radius:3px;font-weight:600;font-size:11px;line-height:1.2;flex:none;white-space:nowrap}
+.flag{min-width:16px;height:16px;flex:none;border-radius:10px;background:#ffe1d6;color:#8f2600;font-size:11px;font-weight:700;display:grid;place-items:center;padding-top:1px}.flag.stop{background:var(--red);color:#fff}
 main{position:relative}.map{position:absolute;inset:0}
 .hint,.busy{position:absolute;left:50%;translate:-50% 0;display:flex;gap:12px;align-items:center;background:var(--ink);color:#fff;padding:7px 8px 6px 14px;border-radius:7px;max-width:calc(100% - 24px)}
 .hint{top:12px}.hint button,.busy button{flex:none}.hint button{background:var(--sun);color:var(--ink)}
 .busy{bottom:44px}.busy button{color:#fff}.busy button:hover{background:#ffffff2b!important}
 .busy i{width:14px;height:14px;border:2.5px solid #ffffff55;border-top-color:var(--sun);border-radius:50%;animation:spin .8s linear infinite;flex:none}@keyframes spin{to{rotate:1turn}}
 .pop{position:absolute;width:280px;max-height:250px;overflow:auto;background:#fff;border-radius:7px;box-shadow:0 6px 24px #14213d40;padding:8px;display:grid;gap:4px}
-.pop p{padding:2px 6px;color:var(--soft);font-size:13px}.pop button:not(.main){display:flex;gap:8px;align-items:center;background:none;text-align:left;white-space:normal;padding:5px 6px}
+.pop p{padding:2px 6px;color:var(--soft);font-size:13px}
 form.pop{padding:12px;gap:8px}
 .toasts{position:absolute;right:12px;top:12px;display:grid;gap:8px;max-width:min(360px,calc(100% - 24px));z-index:2}.toasts div{background:#fff;box-shadow:0 4px 18px #14213d33;border-radius:7px;padding:9px 6px 8px 14px;display:flex;gap:8px;align-items:center;justify-content:space-between}.toasts .error{background:var(--red);color:#fff}.toasts .error button:hover{background:#ffffff26}
 .panel>header{padding:12px 14px;display:grid;gap:7px;border-top:5px solid var(--c)}
 .panel h2{font-size:17px;line-height:1.25;flex:1}.panel>header p{color:var(--soft);font-size:14px}
-.panel nav{display:flex;flex-wrap:wrap;gap:5px}.panel nav button{font-size:13px;padding:3px 9px 2px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.panel nav{max-height:118px;overflow:auto;margin:0 -14px}
 .tools{display:flex;flex-wrap:wrap;gap:6px;padding:0 14px 12px;position:relative}.tools button{font-size:14px}
 .more{position:absolute;z-index:3;right:14px;top:100%;background:#fff;box-shadow:0 6px 24px #14213d40;border-radius:7px;padding:6px;display:grid}.more>*{background:none;text-align:left;padding:7px 10px 6px;font-weight:500;text-decoration:none;border-radius:5px}.more a:hover{background:var(--fill)}
 .ok{padding:9px 14px;background:#e4f3e8;color:#12512a;font-weight:550}
@@ -84,7 +84,7 @@ pre{background:var(--fill);padding:10px;max-height:220px;overflow:auto;font-size
 @media(prefers-reduced-motion:reduce){.busy i{animation-duration:3s}}
 .card{position:absolute;left:12px;top:12px;width:310px;max-height:calc(100% - 60px);overflow:auto;background:#fff;border-radius:8px;box-shadow:0 6px 24px #14213d40;padding:12px;display:grid;gap:9px;align-content:start}
 .card h2{font-size:17px;line-height:1.25}.card>p{color:var(--soft);font-size:14px}.card label{font-size:14px;font-weight:600;white-space:nowrap}
-.card ul button{width:100%;display:flex;gap:9px;align-items:center;background:none;text-align:left;white-space:normal;padding:5px 4px;font-weight:550}.card ul button:hover{background:var(--fill)}
+.choices button{width:100%;display:flex;gap:9px;align-items:center;background:none;text-align:left;white-space:normal;padding:5px 4px;font-weight:550}.choices button:hover{background:var(--fill)}
 .choices li+li{border-top:1px solid var(--line)}
 kbd{display:inline-block;font:inherit;font-size:13px;font-weight:700;line-height:1;background:var(--ink);color:var(--sun);border-radius:4px;padding:5px 6px 3px;min-width:22px;text-align:center;flex:none}
 .main kbd{background:#ffffff2b;color:#fff}.keys kbd,.row button:not(.main) kbd{background:var(--fill);color:var(--ink)}.keys kbd+kbd,.keys kbd:not(:first-child){margin-left:8px}
@@ -93,10 +93,10 @@ kbd{display:inline-block;font:inherit;font-size:13px;font-weight:700;line-height
 .card>button{justify-self:start}.reading{position:absolute;bottom:44px;left:50%;translate:-50% 0;background:#ffffffe6;border-radius:6px;padding:4px 10px 3px;font-size:13px;color:var(--soft)}
 .linehead,.item>button{flex:1;display:flex;align-items:center;gap:6px;background:none;border-radius:0;text-align:left;font-size:13px;font-weight:400;line-height:1.25;padding:3px 14px 2px 2px}
 .top-row,.item{display:flex;align-items:center;padding-left:14px}.group .item{padding-left:34px}.top-row:hover,.top-row:hover>button{background:var(--fill)}
-.rows .t{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rows .more-of{flex:none;color:var(--soft)}
-.rows .badge,.rows .flag{font-size:11px}.rows .badge{min-width:43px;padding:2px 4px 1px;gap:3px;border-radius:3px;font-weight:600}.rows .flag{min-width:16px;height:16px;flex:none}
-.rows input[type=checkbox]{width:12px;height:12px;margin-right:5px}
-.badge>span{overflow:hidden;text-overflow:ellipsis}.mode-icon{width:12px;height:12px;flex:none;margin-top:-2px}.rows .mode-icon{width:10px;height:10px;margin-top:-1px}
+.t{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rows .more-of{flex:none;color:var(--soft)}
+.panel>header>.row .badge{font-size:14px;padding:4px 6px 2px;gap:4px;border-radius:4px}.panel>header>.row .mode-icon{width:12px;height:12px}
+.rows input[type=checkbox],label.item input{width:12px;height:12px;margin-right:5px}
+.badge>span{overflow:hidden;text-overflow:ellipsis}.mode-icon{width:10px;height:10px;flex:none;margin-top:-1px}
 .edited{width:6px;height:6px;border-radius:50%;background:var(--ink);flex:none}
 .ways li{position:relative;padding-right:52px}.ways .gap{margin-right:-52px;padding-right:52px}
 .rail{position:absolute;top:0;bottom:0;width:20px;pointer-events:none}.rail::before{content:"";position:absolute;left:8px;width:4px;top:0;bottom:0;background:var(--c)}
@@ -108,3 +108,7 @@ kbd{display:inline-block;font:inherit;font-size:13px;font-weight:700;line-height
 .lang{display:flex;align-items:center;gap:6px;margin-right:8px;font-size:14px;white-space:nowrap}.lang select{padding:3px 6px 2px;max-width:160px}
 .icon{display:grid;place-items:center;padding:6px 8px}
 .card form button{flex:none}
+/* The same route line outside the left list: menus on the map and dialogs. */
+.pop .item,.card .item{padding-left:4px}.card ul{margin:0 -8px}div.pop{gap:0}.item{min-width:0}.item>button{min-width:0}
+dialog .item{padding:0;gap:6px;font-size:13px!important;font-weight:400!important;background:none}dialog .item small{margin-left:auto;flex:none}dialog label.item:hover{background:var(--fill)}
+.preview td:first-child{width:44%;max-width:0}.preview table{width:100%}

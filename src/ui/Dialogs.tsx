@@ -12,7 +12,8 @@ import { describeChanges } from '../osm/describe';
 import { summarise } from '../osm/osc';
 import { elKey, type OsmElement, type Tags } from '../osm/types';
 import { label } from './lang';
-import { Badge, count, Modal, routeTitle } from './parts';
+import { count, Modal } from './parts';
+import { RouteLabel } from './RouteItem';
 
 export function Dialogs({ app }: { app: App }) {
   const d = app.dialog, close = () => app.set({ dialog: null });
@@ -37,7 +38,7 @@ export function Dialogs({ app }: { app: App }) {
 function diffTags(a: Tags = {}, b: Tags = {}) {
   return [...new Set([...Object.keys(a), ...Object.keys(b)])].sort().filter(k => a[k] !== b[k]).map(k => <li key={k}><code>{k}</code> {a[k] !== undefined && <del>{a[k]}</del>} {b[k] !== undefined && <ins>{b[k]}</ins>}</li>);
 }
-const title = (e: OsmElement) => (e.type === 'relation' && e.tags?.type === 'route' ? `Route ${e.tags.ref ?? ''} ${routeTitle(e)}` : `${e.type === 'node' ? 'Point' : e.type === 'way' ? 'Road' : 'Relation'} ${label(e.tags) ?? (e.id > 0 ? e.id : '')}`);
+const title = (e: OsmElement) => (e.type === 'relation' && (e.tags?.type === 'route' || e.tags?.type === 'route_master') ? <div className="item"><RouteLabel r={e} />{e.tags.type === 'route_master' && <small>line</small>}</div> : `${e.type === 'node' ? 'Point' : e.type === 'way' ? 'Road' : 'Relation'} ${label(e.tags) ?? (e.id > 0 ? e.id : '')}`);
 function Save({ app, close }: { app: App; close: () => void }) {
   const [typed, setTyped] = useState<string | null>(null), [source, setSource] = useState(''), [osc, setOsc] = useState<string | null>(null);
   const auto = useMemo(() => describeChanges(app.ds), [app.ds.rev]), comment = typed ?? auto;
@@ -48,7 +49,7 @@ function Save({ app, close }: { app: App; close: () => void }) {
     if (e.type !== 'relation' || b?.type !== 'relation' || sameMembers(e.members, b.members)) return null;
     const k = (m: { type: string; ref: number }) => m.type + m.ref, x = new Set(b.members.map(k)), y = new Set(e.members.map(k));
     const add = e.members.filter(m => !x.has(k(m))).length, rem = b.members.filter(m => !y.has(k(m))).length;
-    return <li>{[add && `${add} members added`, rem && `${rem} removed`, !add && !rem && 'members reordered or roles changed'].filter(Boolean).join(', ')}</li>;
+    return <li>{[add && `${count(add, 'member')} added`, rem && `${rem} removed`, !add && !rem && 'members reordered or roles changed'].filter(Boolean).join(', ')}</li>;
   };
   return (
     <Modal wide title="Review changes" onClose={close} foot={<>
@@ -123,14 +124,14 @@ function Segment({ app, route, close }: { app: App; route: number; close: () => 
   const [plans] = useState(() => app.segmentPlans(route)), fits = plans.filter(p => p.ok && p.note === ''), rest = plans.filter(p => !p.ok && !/Does not meet/.test(p.note));
   const [on, setOn] = useState(() => new Set<number>());
   const legs = app.segment(route), broken = legs.some(l => l.missing) || legs.slice(1).some(l => l.gapBefore);
-  const row = (id: number) => { const r = app.ds.relation(id)!; return <><Badge r={r} /> {routeTitle(r)}</>; };
+  const row = (id: number) => { const r = app.ds.relation(id)!; return <RouteLabel r={r} />; };
   return (
     <Modal wide title={`Apply ${count(legs.length, 'way')} to other routes`} onClose={close} foot={<><button onClick={close}>Cancel</button><button className="main" disabled={!on.size} onClick={() => app.shareSegment(route, [...on])}>Apply to {count(on.size, 'route')}</button></>}>
       {broken ? <p>This stretch has a gap. Fill it first, then apply it to other routes.</p> : <>
         <p>These loaded routes meet the stretch in the same direction. What they have between its ends is replaced; a route that only starts or ends there is extended. Stops are not changed.</p>
         {!fits.length && <p><b>No other loaded route fits.</b></p>}
-        <ul className="plain">{fits.map(p => <li key={p.route}><label><input type="checkbox" checked={on.has(p.route)} onChange={() => { const s = new Set(on); s.has(p.route) ? s.delete(p.route) : s.add(p.route); setOn(s); }} />{row(p.route)}<small>{p.removed ? `${count(p.removed, 'way')} out, ${p.added} in` : `extended by ${count(p.added, 'way')}`}</small></label></li>)}</ul>
-        {rest.length > 0 && <details><summary>{count(rest.length, 'route')} cannot take it</summary><ul className="plain">{rest.map(p => <li key={p.route}>{row(p.route)}<small>{p.note}</small></li>)}</ul></details>}
+        <ul className="plain">{fits.map(p => <li key={p.route}><label className="item"><input type="checkbox" checked={on.has(p.route)} onChange={() => { const s = new Set(on); s.has(p.route) ? s.delete(p.route) : s.add(p.route); setOn(s); }} />{row(p.route)}<small>{p.removed ? `${count(p.removed, 'way')} out, ${p.added} in` : `extended by ${count(p.added, 'way')}`}</small></label></li>)}</ul>
+        {rest.length > 0 && <details><summary>{count(rest.length, 'route')} cannot take it</summary><ul className="plain">{rest.map(p => <li key={p.route}><div className="item">{row(p.route)}<small>{p.note}</small></div></li>)}</ul></details>}
       </>}
     </Modal>
   );
@@ -154,7 +155,7 @@ function Bulk({ app, close }: { app: App; close: () => void }) {
         {kind === 'replace' && <div><label htmlFor="bb">Replace with</label><input id="bb" value={b} onChange={e => setB(e.target.value)} /></div>}
       </div>
       {(kind === 'set' || kind === 'replace') && <label className="check"><input type="checkbox" checked={flag} onChange={e => setFlag(e.target.checked)} />{kind === 'set' ? 'Only where the tag is missing' : 'Use a regular expression'}</label>}
-      <div className="preview">{err || (prev.length ? <table><tbody>{prev.slice(0, 100).map(p => { const r = app.ds.relation(p.id)!; return <tr key={p.id}><td><Badge r={r} /></td><td><ul>{diffTags(p.before, p.after)}</ul></td></tr>; })}</tbody></table> : 'Nothing would change yet')}</div>
+      <div className="preview">{err || (prev.length ? <table><tbody>{prev.slice(0, 100).map(p => { const r = app.ds.relation(p.id)!; return <tr key={p.id}><td><div className="item"><RouteLabel r={r} /></div></td><td><ul>{diffTags(p.before, p.after)}</ul></td></tr>; })}</tbody></table> : 'Nothing would change yet')}</div>
       <button className="main" disabled={!prev.length} onClick={() => app.bulkTags(op)}>Change {count(prev.length, 'route')}</button>
       <h3>Safe fixes</h3>
       {fixes.size ? <><ul className="plain">{[...fixes].map(([c, f]) => <li key={c}><label><input type="checkbox" checked={on.has(c)} onChange={() => { const s = new Set(on); s.has(c) ? s.delete(c) : s.add(c); setOn(s); }} />{f.title}<small>{count(f.routes, 'route')}</small></label></li>)}</ul><button className="main" disabled={![...on].some(c => fixes.has(c))} onClick={() => app.applyBulkFixes(on)}>Apply fixes</button></> : <p>Nothing to fix automatically in these routes.</p>}

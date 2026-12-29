@@ -4,7 +4,8 @@ import { modeOf } from '../model/modes';
 import type { LonLat, Tags } from '../osm/types';
 import { Dialogs } from './Dialogs';
 import { MapView, type Pick } from './map';
-import { Badge, count, routeTitle, useApp } from './parts';
+import { count, useApp } from './parts';
+import { RouteItem } from './RouteItem';
 import { languageName } from './lang';
 import { RouteList } from './RouteList';
 import { DrivePanel, driveKey, PickPanel } from './Start';
@@ -100,7 +101,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
         {pick && (
           <div className="pop" style={popAt(pick.at)}>
             <p>{count(pick.routes.length, 'route')} here</p>
-            {pick.routes.map(id => { const r = app.ds.relation(id); return r && <button key={id} onMouseEnter={() => app.set({ hover: id })} onMouseLeave={() => app.set({ hover: null })} onClick={() => { setPick(null); app.open(id); }}><Badge r={r} /><span>{routeTitle(r)}</span></button>; })}
+            {pick.routes.map(id => { const r = app.ds.relation(id); return r && <RouteItem key={id} app={app} r={r} onOpen={() => { setPick(null); app.open(id); }} />; })}
           </div>
         )}
         {place && <NewStop app={app} at={place.at} onAdd={t => { app.addNewStop(place.lonlat, t); setPlace(null); }} />}

@@ -4,7 +4,8 @@ import type { Choice } from '../model/drive';
 import { MODES } from '../model/modes';
 import { keyOf } from '../osm/types';
 import { label } from './lang';
-import { Badge, count, routeTitle } from './parts';
+import { count } from './parts';
+import { RouteItem } from './RouteItem';
 
 /** Keys while laying a route. They go by position on the keyboard, so any layout works. Returns true when the key was used. */
 export function driveKey(app: App, e: KeyboardEvent): boolean {
@@ -41,7 +42,7 @@ export function PickPanel({ app }: { app: App }) {
         </form>
         {p.type === 'way' && <button onClick={() => app.startSplit(p.id)}>Split this road</button>}
         <p>{p.routes.length ? `${count(p.routes.length, 'route')} ${p.routes.length === 1 ? 'uses' : 'use'} this ${p.type === 'way' ? 'road' : 'stop'}` : p.checking ? '' : `No routes use this ${p.type === 'way' ? 'road' : 'stop'} yet`}{p.checking && ' Checking with OSM…'}</p>
-        <ul>{p.routes.map(id => { const r = app.ds.relation(id); return r && <li key={id}><button onMouseEnter={() => app.set({ hover: id })} onMouseLeave={() => app.set({ hover: null })} onClick={() => app.open(id)}><Badge r={r} /><span>{routeTitle(r)}</span></button></li>; })}</ul>
+        <ul>{p.routes.map(id => { const r = app.ds.relation(id); return r && <li key={id}><RouteItem app={app} r={r} onOpen={() => app.open(id)} /></li>; })}</ul>
       </>}
     </section>
   );

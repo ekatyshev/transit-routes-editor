@@ -7,8 +7,9 @@ import { planTurn, routeLength } from '../model/paths';
 import { legCoords, linksOf, traceRoute, type Link } from '../model/trace';
 import type { Issue } from '../model/validate';
 import { keyOf, type OsmRelation, type Tags } from '../osm/types';
-import { ends, label, languageName, shown } from './lang';
+import { label, languageName, shown } from './lang';
 import { Badge, count, routeTitle } from './parts';
+import { RouteItem } from './RouteItem';
 
 type Tab = 'stops' | 'ways' | 'info';
 export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
@@ -23,7 +24,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
       <header>
         <div className="row"><Badge r={r} /><h2>{routeTitle(r)}</h2><button className="quiet" onClick={() => app.open(null)} aria-label="Close route">✕</button></div>
         <p>{modeOf(r.tags).label} · {count(stops.length, 'stop')} · {(routeLength(app.ds, legs) / 1000).toFixed(1)} km · {schema === 'v2' ? 'PTv2' : schema === 'v1' ? 'PTv1' : 'mixed schema'}{app.backend.name === 'demo' ? '' : r.id > 0 ? <> · <a href={`https://www.openstreetmap.org/relation/${r.id}`} target="_blank" rel="noreferrer">{r.id}</a> v{r.version}</> : ' · new'}</p>
-        {siblings.length > 1 && <nav aria-label="Variants of this line">{siblings.map(s => <button key={s.id} aria-pressed={s.id === r.id} onClick={() => app.open(s.id)}>{s.tags?.to ? `to ${ends(s.tags)?.split(' – ').at(-1) ?? shown(s.tags, 'to')}` : routeTitle(s)}</button>)}</nav>}
+        {siblings.length > 1 && <nav aria-label="Variants of this line">{siblings.map(s => <RouteItem key={s.id} app={app} r={s} onOpen={() => app.open(s.id)} />)}</nav>}
       </header>
       <div className="tools">
         <button aria-pressed={app.tool === 'newstop'} onClick={() => app.setTool('newstop')}>New platform</button>

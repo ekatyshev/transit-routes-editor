@@ -6,7 +6,8 @@ import { worst } from '../model/validate';
 import type { Area } from '../osm/backend';
 import type { OsmRelation } from '../osm/types';
 import { shown } from './lang';
-import { Badge, count, routeTitle } from './parts';
+import { Badge, count } from './parts';
+import { RouteItem } from './RouteItem';
 
 export function RouteList({ app }: { app: App }) {
   const [q, setQ] = useState(''), [found, setFound] = useState<Area[] | null>(null), [showModes, setShowModes] = useState(false), [open, setOpen] = useState<Set<string>>(new Set());
@@ -58,21 +59,10 @@ export function RouteList({ app }: { app: App }) {
         {groups.map(g => (
           <div key={g.key} className={g.master ? 'group' : ''}>
             {g.master && <Line app={app} master={g.master} items={g.items} open={isOpen(g)} toggle={() => { const n = new Set(open); n.has(g.key) ? n.delete(g.key) : n.add(g.key); setOpen(n); }} />}
-            {(!g.master || isOpen(g)) && g.items.map(r => {
-              const is = app.issuesOf(r.id), w = worst(is), k = 'r' + r.id;
-              return (
-                <div key={r.id} className={'item' + (app.selected === r.id ? ' on' : '')} onMouseEnter={() => app.set({ hover: r.id })} onMouseLeave={() => app.set({ hover: null })}>
-                  <input type="checkbox" aria-label={`Select ${r.tags?.ref ?? r.id}`} checked={app.checked.has(r.id)} onChange={() => app.toggleCheck(r.id)} />
-                  <button onClick={() => app.open(r.id, true)}>
-                    <Badge r={r} />
-                    <span className="t" title={[routeTitle(r), [modeOf(r.tags).label, shown(r.tags, 'operator')].filter(Boolean).join(' · ')].join('\n')}>{routeTitle(r)}</span>
-                    {app.ds.edits.has(k) && <span className="edited" role="img" aria-label="Edited" title="Edited, not saved yet" />}<span className="grow" />
-                    {w === 'warning' && <span className="flag" title={is.filter(i => i.severity === 'warning').map(i => i.title).join('\n')}>{is.filter(i => i.severity === 'warning').length}</span>}
-                    {w === 'blocker' && <span className="flag stop" title={is[0].title}>!</span>}
-                  </button>
-                </div>
-              );
-            })}
+            {(!g.master || isOpen(g)) && g.items.map(r => (
+              <RouteItem key={r.id} app={app} r={r} onOpen={() => app.open(r.id, true)}
+                before={<input type="checkbox" aria-label={`Select ${r.tags?.ref ?? r.id}`} checked={app.checked.has(r.id)} onChange={() => app.toggleCheck(r.id)} />} />
+            ))}
           </div>
         ))}
       </div>
