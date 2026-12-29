@@ -1,9 +1,10 @@
 import { applyTagOp, type TagOp } from './model/bulk';
+import { buildFlow, Driver, drivenPath, type Choice } from './model/drive';
 import { applyV2, createMaster, createOpposite, duplicateRoute, masterOf, matchOpposite, planV2, type Match } from './model/create';
 import { classify, isPlatformTags, isStopTags, memberPoint, servedStops, stopEntries } from './model/members';
 import { colorOf, isRoute, modeOf, MODES } from './model/modes';
-import { applyGap, applySegment, countGaps, cutsFor, moveMember, planGap, planSegment, realisePath, removeMembers, setPath, stopInsertIndex, wayInsertIndex, type SegmentPlan } from './model/paths';
-import { Router, type Path } from './model/router';
+import { appendPath, applyGap, applySegment, countGaps, cutsFor, moveMember, planGap, planSegment, realisePath, removeMembers, setPath, stopInsertIndex, wayInsertIndex, type SegmentPlan } from './model/paths';
+import { Router, type Edge, type Path } from './model/router';
 import { piecesOf, repairLate, splitWay } from './model/split';
 import { traceRoute, type Leg } from './model/trace';
 import { apiBlockers, fixSafe, validateRoute, worst, type Issue } from './model/validate';
@@ -15,7 +16,11 @@ import { commitUpload, toOsc } from './osm/osc';
 import { keyOf, type BBox, type LonLat, type Member, type OsmElement, type OsmNode, type OsmRelation, type OsmWay, type Tags } from './osm/types';
 import { DemoBackend } from './demo/backend';
 
-export type Tool = 'none' | 'stop' | 'road' | 'newstop';
+export type Tool = 'none' | 'stop' | 'road' | 'newstop' | 'pick' | 'drive';
+/** A stop or road chosen on the map, with the routes that use it. */
+export interface Picked { type: OsmElement['type']; id: number; at: LonLat; routes: number[]; checking: boolean }
+/** A route being laid from the keyboard. Nothing is written to the route until it is finished. */
+export interface Drive { route: number | null; tags: Tags; stop: Member | null; start: { at: LonLat; way?: number; node?: number } | null; steps: Edge[][]; choices: Choice[]; sure: boolean }
 export type Dialog =
   | { kind: 'save' } | { kind: 'settings' } | { kind: 'bulk' } | { kind: 'create' }
   | { kind: 'opposite'; route: number; matches: Match[] }
@@ -51,6 +56,10 @@ export class App {
   checked = new Set<number>();
   hover: number | null = null;
   tool: Tool = 'none';
+  /** Route type for picking a start on the map. */
+  startMode = 'bus';
+  picked: Picked | null = null;
+  drive: Drive | null = null;
   busy: string | null = null;
   toasts: Toast[] = [];
   dialog: Dialog | null = null;
@@ -64,6 +73,8 @@ export class App {
   private abort: AbortController | null = null;
   private roadsHave: { bbox: BBox; mode: string }[] = [];
   private stopsHave: BBox[] = [];
+  private routesHave: BBox[] = [];
+  private driver: { key: string; router: Router; d: Driver } | null = null;
   private issues = new Map<number, { rev: string; r: OsmRelation; list: Issue[] }>();
   private toastId = 0;
   private lastChangeset: string | null = null;
@@ -78,7 +89,7 @@ export class App {
   private useBackend(b?: Backend) {
     this.backend = b ?? (this.settings.server === 'sandbox' ? new SandboxBackend(this.settings) : new LiveBackend(this.settings));
     this.ds = new Dataset();
-    this.listed = []; this.selected = null; this.member = null; this.range = null; this.checked.clear(); this.area = null; this.roadsHave = []; this.stopsHave = []; this.issues.clear(); this.loadedView = null; this.tool = 'none';
+    this.listed = []; this.selected = null; this.member = null; this.range = null; this.checked.clear(); this.area = null; this.roadsHave = []; this.stopsHave = []; this.routesHave = []; this.driver = null; this.picked = null; this.drive = null; this.issues.clear(); this.loadedView = null; this.tool = 'none';
     if (this.backend.name !== 'demo') {
       this.restoreDraft();
       whoAmI(this.settings).then(u => { this.user = u; this.emit(); }).catch(() => {});
@@ -188,7 +199,8 @@ export class App {
   isFresh(id: number) { return id < 0 || this.ds.fresh.has('r' + id) || this.ds.edits.has('r' + id); }
   async open(id: number | null, zoom = false) {
     this.selected = id; this.member = null; this.range = null; this.hover = null;
-    if (id === null) { this.tool = 'none'; return this.emit(); }
+    if (this.tool === 'pick' || this.tool === 'drive' || id === null) this.leaveTool();
+    if (id === null) return this.emit();
     this.emit();
     if (zoom) this.zoomTo(id);
     if (!this.isFresh(id)) await this.refresh([id]);
@@ -221,14 +233,17 @@ export class App {
     catch (e) { this.say((e as Error).message, 'error'); return undefined; }
   }
   private clampSelection() {
-    if (this.selected !== null && !this.ds.relation(this.selected)) { this.selected = null; this.tool = 'none'; }
+    if (this.selected !== null && !this.ds.relation(this.selected)) { this.selected = null; this.leaveTool(); }
     const n = this.route?.members.length ?? 0;
     if (this.member !== null && this.member >= n) this.member = null;
     if (this.range && this.range[1] >= n) this.range = null;
     this.listed = this.listed.filter(i => this.ds.relation(i) || this.ds.base.has('r' + i));
   }
-  undo() { const l = this.ds.undo(); if (l) { this.clampSelection(); this.saveDraft(); this.say(`Undid: ${l}`); } }
-  redo() { const l = this.ds.redo(); if (l) { this.clampSelection(); this.saveDraft(); this.say(`Redid: ${l}`); } }
+  undo() {
+    if (this.drive) return this.driveBack();
+    const l = this.ds.undo(); if (l) { this.clampSelection(); this.saveDraft(); this.say(`Undid: ${l}`); }
+  }
+  redo() { if (this.drive) return; const l = this.ds.redo(); if (l) { this.clampSelection(); this.saveDraft(); this.say(`Redid: ${l}`); } }
 
   // ---- Editing one route --------------------------------------------------
   setTags(tags: Tags) { const id = this.selected!; return this.edit([id], 'Edit tags', tx => tx.tags('relation', id, () => tags)); }
@@ -238,24 +253,157 @@ export class App {
   move(from: number, to: number) { if (from === to) return; const id = this.selected!; this.member = to; return this.edit([id], 'Move member', tx => moveMember(tx, id, from, to)); }
 
   setTool(t: Tool) {
-    this.tool = this.tool === t ? 'none' : t;
+    const next = this.tool === t ? 'none' : t;
+    this.leaveTool();
+    this.tool = next;
+    if (next === 'pick') { this.selected = null; this.member = null; this.range = null; }
     this.emit();
     this.loadForTool();
   }
+  private leaveTool() { this.tool = 'none'; this.drive = null; this.picked = null; }
+  setStartMode(id: string) { this.startMode = id; this.picked = null; this.emit(); this.loadForTool(); }
+  /** The route type whose roads the current tool works with. */
+  get toolMode() { const m = this.drive ? modeOf(this.drive.tags).id : this.tool === 'pick' ? this.startMode : modeOf(this.route?.tags).id; return m === 'other' ? 'bus' : m; }
   /** Stops and roads are fetched only while a tool needs them and the view is close enough. */
   async loadForTool() {
     if (this.tool === 'none') return;
     const { bbox, zoom } = this.view(), inside = (h: BBox) => h[0] <= bbox[0] && h[1] <= bbox[1] && h[2] >= bbox[2] && h[3] >= bbox[3];
     if (zoom < 13 || this.busy) return;
-    const px = (bbox[2] - bbox[0]) * 0.3, py = (bbox[3] - bbox[1]) * 0.3, wide: BBox = [bbox[0] - px, bbox[1] - py, bbox[2] + px, bbox[3] + py];
-    if (this.tool === 'road') {
-      const mode = modeOf(this.route?.tags).id;
-      if (this.roadsHave.some(h => h.mode === mode && inside(h.bbox))) return;
-      await this.job('Loading roads', async s => { this.ds.load(await this.backend.roads(wide, mode === 'other' ? 'bus' : mode, s), 'overpass'); this.roadsHave.push({ bbox: wide, mode }); });
-    } else {
-      if (this.stopsHave.some(inside)) return;
-      await this.job('Loading stops', async s => { this.ds.load(await this.backend.stops(wide, s), 'overpass'); this.stopsHave.push(wide); });
+    const grow = (k: number): BBox => { const x = (bbox[2] - bbox[0]) * k, y = (bbox[3] - bbox[1]) * k; return [bbox[0] - x, bbox[1] - y, bbox[2] + x, bbox[3] + y]; };
+    const wide = grow(0.3);
+    const mode = this.toolMode, map = this.tool === 'pick' || this.tool === 'drive', ds = this.ds;
+    const jobs: ((s: AbortSignal) => Promise<void>)[] = [], what: string[] = [];
+    if ((this.tool === 'road' || map) && !this.roadsHave.some(h => h.mode === mode && inside(h.bbox))) {
+      what.push('roads'); jobs.push(async s => { ds.load(await this.backend.roads(wide, mode, s), 'overpass'); this.roadsHave.push({ bbox: wide, mode }); });
     }
+    if ((this.tool === 'stop' || this.tool === 'newstop' || this.tool === 'pick') && !this.stopsHave.some(inside)) {
+      what.push('stops'); jobs.push(async s => { ds.load(await this.backend.stops(wide, s), 'overpass'); this.stopsHave.push(wide); });
+    }
+    if (map && !this.routesHave.some(inside)) {
+      what.push('routes'); jobs.push(async s => {
+        const els = await this.backend.routes({ bbox: wide }, MODES.map(m => m.id), s);
+        ds.load(els, 'overpass'); this.routesHave.push(wide);
+        this.list(els.filter(e => e.type === 'relation' && isRoute(e.tags)).map(e => e.id));
+      });
+    }
+    if (!jobs.length) return;
+    await this.job(`Loading ${what.join(', ').replace(/, (?=\w+$)/, ' and ')}`, async s => {
+      // Street by street the OSM database answers in a second or two, where Overpass may take a minute.
+      if (map) for (const k of [0.3, 0.12, 0.02]) {
+        const b = grow(k), ask = this.backend.streets?.(b, s);
+        if (!ask) continue;
+        const els = await ask.catch(e => { if (s.aborted) throw e; return null; });
+        if (!els) break;
+        ds.load(els, 'overpass');
+        this.roadsHave.push({ bbox: b, mode }); this.stopsHave.push(b); this.routesHave.push(b);
+        this.list(els.filter(e => e.type === 'relation' && isRoute(e.tags)).map(e => e.id));
+        return this.replan();
+      }
+      const res = await Promise.allSettled(jobs.map(j => j(s)));
+      this.replan();
+      const bad = res.find(r => r.status === 'rejected') as PromiseRejectedResult | undefined;
+      if (bad) throw bad.reason;
+    });
+  }
+  private list(ids: number[]) { this.listed = [...new Set([...this.listed, ...ids])]; }
+
+  // ---- Starting from the map, laying a route from the keyboard --------------
+  async pick(type: OsmElement['type'], id: number, at: LonLat) {
+    const p: Picked = (this.picked = { type, id, at, routes: [], checking: true });
+    const using = () => { p.routes = this.ds.parents(type, id).filter(r => isRoute(r.tags)).map(r => r.id); this.list(p.routes); };
+    using(); this.emit();
+    // What is loaded may be old or partial, so the answer comes from the OSM database.
+    try { this.ds.load(await this.backend.parents(type, id), 'api'); using(); }
+    catch (e) { this.say(`Could not check which routes use it: ${(e as Error).message}`, 'error'); }
+    p.checking = false; this.emit();
+  }
+  private driving() {
+    const mode = this.toolMode, key = `${this.ds.geoRev}|${this.ds.rev}|${mode}`;
+    if (this.driver?.key === key) return this.driver;
+    const m = modeOf({ route: mode }), router = new Router(this.ds, m), have = this.roadsHave.filter(h => h.mode === mode).map(h => h.bbox);
+    const d = new Driver(this.ds, router, buildFlow(this.ds, m), p => have.some(b => b[0] <= p[0] && b[1] <= p[1] && b[2] >= p[0] && b[3] >= p[1]));
+    return (this.driver = { key, router, d });
+  }
+  /** Work the directions out again: after a step, and when more roads have arrived. */
+  private replan() {
+    const v = this.drive;
+    if (!v) return;
+    const { router, d } = this.driving(), last = v.steps.at(-1)?.at(-1);
+    if (last) { const h = router.arriving(last.way, last.dir, last.j); v.choices = h ? d.next([h]) : []; }
+    else if (v.start) v.choices = d.begin(router.startAt(v.start.at, v.start, this.leftHand));
+    else { const r = this.ds.relation(v.route!); v.choices = r ? d.next(d.headsOf(r)) : []; }
+  }
+  /** Lay a new route from the picked stop or road. */
+  startNew(ref: string) {
+    const p = this.picked;
+    if (!p) return;
+    const t = this.ds.get(keyOf(p.type, p.id))?.tags, stop = p.type === 'way' && !isPlatformTags(t) ? null : { type: p.type, ref: p.id, role: isStopTags(t) && !isPlatformTags(t) ? 'stop' : 'platform' };
+    const tags: Tags = { type: 'route', route: this.startMode, 'public_transport:version': '2', ...(ref.trim() && { ref: ref.trim() }), ...(stop && t?.name && { from: t.name }) };
+    this.tool = 'drive'; this.picked = null;
+    this.drive = { route: null, tags, stop, start: { at: p.at, ...(stop ? (p.type === 'node' ? { node: p.id } : {}) : { way: p.id }) }, steps: [], choices: [], sure: false };
+    this.replan();
+    if (!this.drive.choices.length) { this.drive = null; this.tool = 'pick'; this.picked = p; return this.say('No road for this route type was found next to it', 'error'); }
+    this.emit(); this.lookAhead();
+  }
+  /** Go on from the end of the open route. */
+  async continueRoute() {
+    const r = this.route;
+    if (!r || !(await this.refresh([r.id])) || this.selected !== r.id) return;
+    const now = this.ds.relation(r.id)!, legs = traceRoute(this.ds, now), end = legs.at(-1)?.nodes.at(-1), at = end !== undefined ? this.ds.coord(end) : undefined;
+    if (!at) return this.say(legs.length ? 'The last road of this route is not available' : 'This route has no roads yet. Pick its first road, or build the path from its stops');
+    this.setTool('drive');
+    this.drive = { route: r.id, tags: now.tags ?? {}, stop: null, start: null, steps: [], choices: [], sure: false };
+    this.flyTo(at); this.replan(); this.emit(); this.loadForTool();
+  }
+  /** Take a direction: up to the nearest intersection, to where many routes turn, or to a chosen point on the way. */
+  driveOn(key: string | null, to: 'near' | 'busy' | number = 'near') {
+    const v = this.drive, c = v?.choices.find(x => (key === null ? x.straight : x.key === key));
+    if (!v || !c) return;
+    v.steps.push(c.edges.slice(0, to === 'near' ? c.near : to === 'busy' ? c.busy || c.near : to));
+    v.sure = false;
+    this.replan(); this.emit(); this.lookAhead();
+  }
+  driveBack() {
+    const v = this.drive;
+    if (!v?.steps.length) return;
+    v.steps.pop(); v.sure = false;
+    this.replan(); this.emit(); this.lookAhead();
+  }
+  /** Leaving with roads laid asks once more. */
+  driveCancel() {
+    const v = this.drive;
+    if (v?.steps.length && !v.sure) { v.sure = true; return this.emit(); }
+    this.setTool('none');
+  }
+  /** Keep the end of the line well inside the view, so that the roads after it are loaded in time. */
+  private lookAhead() {
+    const v = this.drive, at = v && (v.steps.length ? this.ds.coord(v.steps.at(-1)!.at(-1)!.to) : v.start?.at);
+    if (!at) return;
+    const { bbox: b, zoom } = this.view(), x = (at[0] - b[0]) / (b[2] - b[0]), y = (at[1] - b[1]) / (b[3] - b[1]);
+    if (zoom < 15 || x < 0.3 || x > 0.7 || y < 0.3 || y > 0.7) this.flyTo(at); else this.loadForTool();
+  }
+  async driveFinish() {
+    const v = this.drive;
+    if (!v) return;
+    if (!v.steps.length) return this.setTool('none');
+    if (v.route !== null && !(await this.refresh([v.route]))) return;
+    let moved = false;
+    const path = await this.confirmSplits<Path>(() => {
+      const p = drivenPath(this.ds, v.steps.flat());
+      moved = !p;
+      return p && { plan: p, cuts: cutsFor(this.ds, p, false) };
+    });
+    if (this.drive !== v) return;
+    if (!path) { if (moved) { this.replan(); this.say('One of these roads has just been changed in OSM. Step back and lay the last part again', 'error'); } return; }
+    const id = await this.edit(v.route === null ? [] : [v.route], v.route === null ? 'New route' : 'Continue route', tx => {
+      const id = v.route ?? tx.create({ type: 'relation', tags: v.tags, members: v.stop ? [v.stop] : [] });
+      appendPath(tx, id, path);
+      return id;
+    });
+    if (id === undefined) return;
+    this.list([id]);
+    this.leaveTool();
+    await this.open(id);
   }
 
   toggleStop(type: OsmElement['type'], ref: number) {

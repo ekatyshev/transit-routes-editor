@@ -146,7 +146,7 @@ export class Driver {
   next(heads: Edge[]): Choice[] {
     const found = heads.flatMap(h => this.exits(h).map(x => ({ h, x })));
     const order = heads.length === 1 ? found : found.sort((a, b) => b.x.last.len - a.x.last.len);
-    const ahead = heads.length === 1 ? this.ahead(heads[0], found.map(f => f.x)) : undefined;
+    const ahead = heads.length !== 1 ? undefined : found.length === 1 ? found[0].x : this.ahead(heads[0], found.map(f => f.x));
     // Real roads get the first keys even when there are more exits than digits.
     const keyed = new Set([...order.filter(o => o.x.main), ...order.filter(o => !o.x.main)].slice(0, 9));
     const out = order.filter(o => keyed.has(o)).map((o, i) => this.follow(o.x.edges, String(i + 1), { straight: o.x === ahead }));

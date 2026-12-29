@@ -47,6 +47,7 @@ export function RouteList({ app }: { app: App }) {
         <label><input type="checkbox" checked={all} disabled={!rows.length} onChange={() => app.checkAll(all ? [] : rows.map(r => r.id))} />{app.checked.size ? `${app.checked.size} selected` : count(rows.length, 'route')}</label>
         <span className="grow" />
         {app.checked.size > 0 && <button onClick={() => app.set({ dialog: { kind: 'bulk' } })}>Edit selected</button>}
+        <button aria-pressed={app.tool === 'pick'} title="See the routes at a stop or road, and start a new one there (N)" onClick={() => app.setTool('pick')}>Pick on map</button>
         <button onClick={() => app.set({ dialog: { kind: 'create' } })}>New route</button>
       </div>
       <div className="rows">

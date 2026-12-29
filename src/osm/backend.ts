@@ -30,6 +30,8 @@ export interface Backend {
   geometry(want: Wanted, signal: AbortSignal, onPart: (els: Incoming[]) => void): Promise<void>;
   stops(b: BBox, signal: AbortSignal): Promise<Incoming[]>;
   roads(b: BBox, mode: string, signal: AbortSignal): Promise<Incoming[]>;
+  /** Everything on a few streets at once, straight from the OSM database, or null when the box is too large for that. */
+  streets?(b: BBox, signal: AbortSignal): Promise<Incoming[]> | null;
   roadsAlong(line: LonLat[], mode: string, signal: AbortSignal): Promise<Incoming[]>;
   findAreas(q: string, signal: AbortSignal): Promise<Area[]>;
   areasAt(p: LonLat, signal: AbortSignal): Promise<{ areas: Area[]; leftHand: boolean | null }>;
@@ -103,6 +105,7 @@ export class LiveBackend implements Backend {
     if (!r.ok) throw new HttpError(r.status, r.status === 400 ? 'This view is too large to read directly from OSM. Zoom in' : `OSM answered ${r.status}`);
     return (await r.json()).elements as Incoming[];
   }
+  streets(b: BBox, signal: AbortSignal) { return (b[2] - b[0]) * (b[3] - b[1]) > SMALL ? null : this.map(b, signal); }
   /** Overpass first; when it is down and the box is small, the OSM database. */
   private async orMap(b: BBox, signal: AbortSignal, ask: () => Promise<Incoming[]>, keep: (e: Incoming) => boolean): Promise<Incoming[]> {
     try { return await ask(); }

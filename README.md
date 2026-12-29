@@ -18,6 +18,23 @@ npm run build && npm run preview &     # then, in the same place:
 npm run e2e                            # the whole app in Chrome, on the sample town
 ```
 
+## Drawing a route from the keyboard
+
+"Pick on map" (or `N`), then click a stop or a road: you see the routes that use it and can start a new one there.
+"Continue by keyboard" goes on from the end of an open route.
+
+| Key | What it does |
+| --- | --- |
+| `1` to `9` | Take the direction with that number on the map, to the closest intersection |
+| `Shift` + number | The same, on to where many existing routes turn |
+| `Space`, `Shift` + `Space` | Straight on, to the closest intersection or the busy turn |
+| `0` | Turn back |
+| `Backspace` | Undo the last step |
+| `Enter`, `Esc` | Finish, or leave without changes |
+
+Every circle on the map can be clicked too. Small ones are yards and service roads, which do not count as intersections
+unless existing routes use them. "Many" means at least a quarter of the routes on that road. Roads are split only when you finish.
+
 ## Sign-in and saving
 
 Without sign-in you can do everything except save; the change file can be downloaded and uploaded with JOSM.

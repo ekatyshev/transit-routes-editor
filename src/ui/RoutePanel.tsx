@@ -28,6 +28,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
         <button aria-pressed={app.tool === 'stop'} onClick={() => app.setTool('stop')}>Pick stops</button>
         <button aria-pressed={app.tool === 'road'} onClick={() => app.setTool('road')}>Pick roads</button>
         <button aria-pressed={app.tool === 'newstop'} onClick={() => app.setTool('newstop')}>New platform</button>
+        <button disabled={!legs.length} title="Lay roads from the end of the route with the keyboard" onClick={() => app.continueRoute()}>Continue by keyboard</button>
         <button disabled={stops.length < 2} title="Route along the roads through all stops in order. Replaces the present ways." onClick={() => app.buildPath()}>Build path from stops</button>
         <button aria-expanded={more} onClick={() => setMore(!more)}>More {more ? '▴' : '▾'}</button>
         {more && <div className="more">

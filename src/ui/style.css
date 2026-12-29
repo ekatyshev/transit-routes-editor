@@ -85,3 +85,11 @@ pre{background:var(--fill);padding:10px;max-height:220px;overflow:auto;font-size
 @media(max-width:1000px){.app,.app.has-route{grid-template:auto 45% 1fr/minmax(0,1fr) minmax(0,1fr)}.top{overflow-x:auto}main{grid-column:1/-1;grid-row:2}.list{grid-row:3;grid-column:1/-1}.has-route .list{grid-column:1}.has-route .panel{grid-row:3;grid-column:2}}
 @media(max-width:640px){.has-route .list{display:none}.has-route .panel{grid-column:1/-1}.top h1{display:none}.top{padding:6px 10px}.top button,.tag{flex:none}}
 @media(prefers-reduced-motion:reduce){.busy i{animation-duration:3s}}
+.card{position:absolute;left:12px;top:12px;width:310px;max-height:calc(100% - 60px);overflow:auto;background:#fff;border-radius:8px;box-shadow:0 6px 24px #14213d40;padding:12px;display:grid;gap:9px;align-content:start}
+.card h2{font-size:17px;line-height:1.25}.card>p{color:var(--soft);font-size:14px}.card label{font-size:14px;font-weight:600;white-space:nowrap}
+.card ul button{width:100%;display:flex;gap:9px;align-items:center;background:none;text-align:left;white-space:normal;padding:5px 4px;font-weight:550}.card ul button:hover{background:var(--fill)}
+.choices li+li{border-top:1px solid var(--line)}
+kbd{display:inline-block;font:inherit;font-size:13px;font-weight:700;line-height:1;background:var(--ink);color:var(--sun);border-radius:4px;padding:5px 6px 3px;min-width:22px;text-align:center;flex:none}
+.main kbd{background:#ffffff2b;color:#fff}.keys kbd,.row button:not(.main) kbd{background:var(--fill);color:var(--ink)}.keys kbd+kbd,.keys kbd:not(:first-child){margin-left:8px}
+.card .warn{background:#fff3cf;color:var(--ink);padding:8px 10px;border-radius:6px}
+@media(max-width:640px){.card{right:12px;width:auto;max-height:60%}}
