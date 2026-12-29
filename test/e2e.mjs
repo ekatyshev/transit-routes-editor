@@ -66,6 +66,45 @@ try {
     const ok = p.getByRole('button', { name: 'Split and continue' }); if (await ok.isVisible()) await ok.click(); await idle();
     await p.waitForFunction(() => app.route.members.some(m => m.type === 'way')); await p.keyboard.press('Escape');
   });
+  const click = async q => { const xy = await p.evaluate(q => window.mapView.map.project(q), q), box = await p.locator('.map').boundingBox(); await p.mouse.click(box.x + xy.x, box.y + xy.y); };
+  const sound = () => st(() => app.listed.filter(i => i > 0).map(i => app.issuesOf(i).some(x => x.code === 'gaps') ? i : 0).filter(Boolean).join());
+  let gapsBefore = '';
+  await step('shows the routes at a road or stop picked on the map', async () => {
+    await p.keyboard.press('Escape'); gapsBefore = await sound();
+    await p.evaluate(() => app.flyTo([-0.009, -0.005, 0.009, 0.008])); await p.waitForTimeout(900);
+    await p.getByRole('button', { name: 'Pick on map' }).click(); await idle(); await p.waitForTimeout(600);
+    const road = await st(() => { const w = [...app.ds.all('way')].find(w => w.tags?.name === 'High Street' && w.nodes.length > 2), a = app.ds.coord(w.nodes[0]), b = app.ds.coord(w.nodes[1]); return { id: w.id, at: [(a[0] * 3 + b[0]) / 4, (a[1] * 3 + b[1]) / 4] }; });
+    await p.evaluate(q => app.flyTo(q), road.at); await p.waitForTimeout(700); await click(road.at);
+    await p.waitForFunction(() => app.picked?.type === 'way' && !app.picked.checking);
+    const stop = await st(() => { const n = app.stopNodes().find(x => x.tags.name === 'Park / West'); return [n.lon, n.lat]; });
+    await p.evaluate(q => app.flyTo(q), stop); await p.waitForTimeout(700); await click(stop);
+    await p.waitForFunction(() => app.picked?.type === 'node' && !app.picked.checking);
+    assert.ok(await p.locator('.card li').count() >= 1); await p.waitForTimeout(300); await shot('14-pick');
+  });
+  await step('lays a route from the keyboard', async () => {
+    await p.keyboard.type('55'); await p.keyboard.press('Enter'); await p.waitForFunction(() => app.drive?.choices.length === 2); await p.waitForTimeout(700); await shot('15-direction');
+    const go = async k => { await p.keyboard.press(k); await p.waitForTimeout(700); };
+    await go('2'); assert.equal(await st(() => app.drive.steps.length), 1); await shot('16-options');
+    await go('Shift+Space'); await shot('17-busy'); await go('Backspace'); assert.equal(await st(() => app.drive.steps.length), 1);
+    await go('Space');
+    const side = await st(() => app.drive.choices.find(c => !c.straight && !c.uturn).key); await go('Digit' + side); await go('1');
+    assert.equal(await st(() => app.drive.steps.length), 4); await shot('18-laid');
+    await go('Escape'); assert.ok(await p.locator('.card .warn').isVisible());
+    const want = await st(() => app.drive.steps.flat().reduce((s, e) => s + e.len, 0));
+    await go('Enter'); const ok = p.getByRole('button', { name: 'Split and continue' }); if (await ok.isVisible()) { await shot('19-split'); await ok.click(); }
+    await p.waitForFunction(() => app.tool === 'none' && app.route?.tags.ref === '55'); assert.ok(!(await gaps()));
+    const got = await st(() => mapView.map.getSource('sel') && app.route.members.filter(m => m.type === 'way').length); assert.ok(got >= 2 && want > 100);
+    assert.equal(await sound(), gapsBefore); await p.waitForTimeout(600); await shot('20-made');
+  });
+  await step('continues a route by clicking a point on the map', async () => {
+    const n = await st(() => app.route.members.length);
+    await p.getByRole('button', { name: 'Continue by keyboard' }).click(); await p.waitForFunction(() => app.drive?.choices.length > 0); await p.waitForTimeout(900);
+    const at = await st(() => { const c = app.drive.choices.find(c => !c.uturn); return c.points.find(x => x.edges === c.near).at; });
+    await click(at); await p.waitForFunction(() => app.drive.steps.length === 1); await p.keyboard.press('Enter'); await p.waitForTimeout(500);
+    const ok = p.getByRole('button', { name: 'Split and continue' }); if (await ok.isVisible()) await ok.click();
+    await p.waitForFunction(n => app.tool === 'none' && app.route.members.length > n, n); assert.ok(!(await gaps())); assert.equal(await sound(), gapsBefore);
+    await p.getByRole('button', { name: 'Undo', exact: true }).click(); assert.equal(await st(() => app.route.members.length), n);
+  });
   await step('edits tags', async () => {
     await p.getByRole('tab', { name: 'Tags' }).click(); await p.getByLabel('Value of ref').fill('100'); await shot('9-tags'); await p.getByRole('button', { name: 'Apply tags' }).click();
     await p.waitForFunction(() => app.route.tags.ref === '100');

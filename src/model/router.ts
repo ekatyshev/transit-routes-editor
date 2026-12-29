@@ -34,7 +34,8 @@ export function wayCost(t: Tags = {}, mode: Mode): number {
   return base;
 }
 
-interface Edge { id: number; way: number; dir: 1 | -1; i: number; j: number; from: number; to: number; len: number; cost: number; bIn: number; bOut: number; coords: LonLat[] }
+/** A piece of road between two junctions, in one direction. */
+export interface Edge { id: number; way: number; dir: 1 | -1; i: number; j: number; from: number; to: number; len: number; cost: number; bIn: number; bOut: number; coords: LonLat[] }
 /** A stretch of one way, as indexes into way.nodes in travel order. */
 export interface Span { way: number; from: number; to: number }
 export interface Path { spans: Span[]; length: number }
@@ -89,8 +90,22 @@ export class Router {
       else if (rule.startsWith('only_')) { const s = this.only.get(k) ?? new Set(); s.add(to.ref); this.only.set(k, s); }
     }
   }
+  leaving(node: number): Edge[] { return this.out.get(node) ?? []; }
+  /** The piece of `way` that ends at position j when travelled in direction dir. */
+  arriving(way: number, dir: 1 | -1, j: number): Edge | undefined { return this.edges.find(e => e.way === way && e.dir === dir && e.j === j); }
+  /** Both directions of the piece nearest to a point: on a given road, or on the road a stop belongs to with its own side first. */
+  startAt(p: LonLat, on: { way?: number; node?: number }, leftHand: boolean): Edge[] {
+    let best: Edge | undefined;
+    if (on.way !== undefined) {
+      let d = Infinity;
+      for (const e of this.edges) if (e.way === on.way) { const x = project(p, e.coords).d; if (x < d) { d = x; best = e; } }
+    } else best = this.seats(p, on.node, leftHand)[0]?.edge;
+    if (!best) return [];
+    const b = best, back = this.leaving(b.to).find(e => e.way === b.way && e.i === b.j && e.j === b.i);
+    return back ? [b, back] : [b];
+  }
   /** Extra metres charged for a turn, or Infinity when it is not possible. */
-  private turnCost(a: Edge, b: Edge): number {
+  turnCost(a: Edge, b: Edge): number {
     const k = a.way + '|' + a.to, angle = turn(a.bOut, b.bIn);
     if (this.banned.has(k + '|' + b.way)) return Infinity;
     const only = this.only.get(k);
@@ -195,7 +210,7 @@ export class Router {
   }
 }
 
-function toPath(list: Edge[]): Path {
+export function toPath(list: Edge[]): Path {
   const spans: (Span & { dir: number })[] = [];
   let length = 0;
   for (const e of list) {

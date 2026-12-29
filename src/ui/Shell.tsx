@@ -6,6 +6,7 @@ import { Dialogs } from './Dialogs';
 import { MapView, type Pick } from './map';
 import { Badge, count, routeTitle, useApp } from './parts';
 import { RouteList } from './RouteList';
+import { DrivePanel, driveKey, PickPanel } from './Start';
 import { RoutePanel } from './RoutePanel';
 
 const HINT = {
@@ -24,6 +25,8 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
     const onPick = (p: Pick) => {
       setPick(null); setPlace(null);
       if (app.tool === 'newstop') return setPlace(p);
+      if (app.tool === 'drive') { if (p.drive) app.driveOn(p.drive.key, p.drive.edges); return; }
+      if (app.tool === 'pick') { if (p.stop && p.member === undefined) { const n = app.ds.node(p.stop.id); app.pick(p.stop.type, p.stop.id, n ? [n.lon, n.lat] : p.lonlat); } else if (p.way) app.pick('way', p.way, p.lonlat); return; }
       if (app.tool === 'road') { if (p.way) app.toggleRoad(p.way, alt.current); return; }
       if (app.tool === 'stop') { if (p.stop) app.toggleStop(p.stop.type, p.stop.id); return; }
       if (p.member !== undefined) return app.set({ member: p.member, range: null });
@@ -36,15 +39,17 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
     const click = (e: MouseEvent) => { alt.current = e.altKey; };
     el.current!.addEventListener('mousedown', click, true);
     const key = (e: KeyboardEvent) => {
+      if (driveKey(app, e)) return;
       if ((e.target as HTMLElement).closest?.('input,textarea,select,dialog')) return;
       const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
       if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? app.redo() : app.undo(); }
       else if (mod && k === 'y') { e.preventDefault(); app.redo(); }
+      else if (e.code === 'KeyN' && !mod && !e.shiftKey && !e.altKey && app.tool === 'none') { e.preventDefault(); app.setTool('pick'); }
       else if (e.key === 'Escape') { setPick(null); setPlace(null); if (app.tool !== 'none') app.setTool('none'); else if (app.member !== null || app.range) app.set({ member: null, range: null }); else app.open(null); }
     };
     const leave = (e: BeforeUnloadEvent) => { if (!demo && app.ds.edits.size) e.preventDefault(); };
-    window.addEventListener('keydown', key); window.addEventListener('beforeunload', leave);
-    return () => { off(); window.removeEventListener('keydown', key); window.removeEventListener('beforeunload', leave); v.map.remove(); };
+    window.addEventListener('keydown', key, true); window.addEventListener('beforeunload', leave);
+    return () => { off(); window.removeEventListener('keydown', key, true); window.removeEventListener('beforeunload', leave); v.map.remove(); };
   }, []);
 
   const n = app.ds.edits.size, stepBack = app.ds.past.at(-1)?.label, stepOn = app.ds.future.at(-1)?.label;
@@ -65,7 +70,9 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
       <RouteList app={app} />
       <main>
         <div className="map" ref={el} />
-        {app.tool !== 'none' && <div className="hint"><span>{low && app.tool !== 'newstop' ? 'Zoom in to load ' + (app.tool === 'road' ? 'roads' : 'stops') : HINT[app.tool]}</span><button onClick={() => app.setTool('none')}>Done</button></div>}
+        {app.tool !== 'none' && app.tool !== 'drive' && app.tool !== 'pick' && <div className="hint"><span>{low && app.tool !== 'newstop' ? 'Zoom in to load ' + (app.tool === 'road' ? 'roads' : 'stops') : HINT[app.tool]}</span><button onClick={() => app.setTool('none')}>Done</button></div>}
+        {app.tool === 'pick' && <PickPanel app={app} />}
+        {app.drive && <DrivePanel app={app} />}
         {app.busy && <div className="busy" role="status"><i />{app.busy}<button className="quiet" onClick={() => app.cancel()}>Cancel</button></div>}
         {pick && (
           <div className="pop" style={popAt(pick.at)}>

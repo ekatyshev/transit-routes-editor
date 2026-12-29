@@ -17,6 +17,10 @@ export class Dataset {
   origins = new Map<Key, OsmElement>();
   /** Elements read from the main OSM API in this session. Overpass can lag, so only these are safe to edit. */
   fresh = new Set<Key>();
+  /** Ways whose complete list of parent relations was read from the OSM API in this session. */
+  parentsKnown = new Set<number>();
+  /** For each split way, the relations known to use it at that time and their versions. */
+  splitSeen = new Map<number, Record<number, number>>();
   past: Step[] = [];
   future: Step[] = [];
   rev = 0;

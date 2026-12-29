@@ -85,6 +85,12 @@ export function applyGap(tx: Tx, id: number, plan: GapPlan) {
   tx.members(id, cur => cur.flatMap(m => (m.role === '\0hole' ? [...between, ...ms] : [m])));
 }
 
+/** Continue a route: the path goes after its last road, whole ways only, cut exactly where it starts and ends. */
+export function appendPath(tx: Tx, id: number, path: Path) {
+  const ms = realisePath(tx, path, false), r = tx.ds.relation(id)!, at = pathEnd(tx.ds, r), last = r.members[at - 1], w = tx.ds.way(ms[0]?.ref);
+  if (w && isRing(w) && last?.type === 'way' && last.ref === w.id) ms.shift(); // already on this roundabout
+  tx.members(id, cur => [...cur.slice(0, at), ...ms, ...cur.slice(at)]);
+}
 export function setPath(tx: Tx, id: number, path: Path) {
   tx.members(id, ms => ms.filter(m => classify(tx.ds, m) !== 'path'));
   const ways = realisePath(tx, path, true);

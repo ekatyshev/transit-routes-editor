@@ -2,7 +2,7 @@ import { MODES } from '../model/modes';
 import { RAIL_FOR, ROAD_CLASSES } from '../model/router';
 import type { Dataset, Incoming } from './dataset';
 import { changesetXml, parseDiff, type DiffRow } from './osc';
-import { keyOf, type BBox, type LonLat, type OsmElement, type OsmRelation, type OsmWay } from './types';
+import { keyOf, type BBox, type LonLat, type OsmElement, type OsmWay } from './types';
 
 export interface Area { id: number; name: string; detail: string; level?: string; bbox?: BBox; outline?: unknown }
 export type Target = { bbox: BBox } | { area: number };
@@ -30,6 +30,8 @@ export interface Backend {
   geometry(want: Wanted, signal: AbortSignal, onPart: (els: Incoming[]) => void): Promise<void>;
   stops(b: BBox, signal: AbortSignal): Promise<Incoming[]>;
   roads(b: BBox, mode: string, signal: AbortSignal): Promise<Incoming[]>;
+  /** Everything on a few streets at once, straight from the OSM database, or null when the box is too large for that. */
+  streets?(b: BBox, signal: AbortSignal): Promise<Incoming[]> | null;
   roadsAlong(line: LonLat[], mode: string, signal: AbortSignal): Promise<Incoming[]>;
   findAreas(q: string, signal: AbortSignal): Promise<Area[]>;
   areasAt(p: LonLat, signal: AbortSignal): Promise<{ areas: Area[]; leftHand: boolean | null }>;
@@ -89,11 +91,21 @@ export class LiveBackend implements Backend {
   }
 
   /** Everything in a box, from the OSM database itself. Only sensible for a few streets at a time. */
-  protected async map(b: BBox, signal: AbortSignal) {
+  protected map(b: BBox, signal: AbortSignal): Promise<Incoming[]> {
+    // Stops, roads and routes of one view are asked for together, and one answer holds them all.
+    const key = b.join(), old = this.lastMap;
+    if (old?.key === key && old.signal === signal) return old.got;
+    const got = this.readMap(b, signal);
+    this.lastMap = { key, signal, got };
+    return got;
+  }
+  private lastMap: { key: string; signal: AbortSignal; got: Promise<Incoming[]> } | null = null;
+  private async readMap(b: BBox, signal: AbortSignal) {
     const r = await fetch(`${this.api}/map.json?bbox=${b.map(v => v.toFixed(6)).join()}`, { signal, headers: { Accept: 'application/json' } });
     if (!r.ok) throw new HttpError(r.status, r.status === 400 ? 'This view is too large to read directly from OSM. Zoom in' : `OSM answered ${r.status}`);
     return (await r.json()).elements as Incoming[];
   }
+  streets(b: BBox, signal: AbortSignal) { return (b[2] - b[0]) * (b[3] - b[1]) > SMALL ? null : this.map(b, signal); }
   /** Overpass first; when it is down and the box is small, the OSM database. */
   private async orMap(b: BBox, signal: AbortSignal, ask: () => Promise<Incoming[]>, keep: (e: Incoming) => boolean): Promise<Incoming[]> {
     try { return await ask(); }
@@ -226,22 +238,37 @@ export class SandboxBackend extends LiveBackend {
  * Returns the ways whose shape turned out to differ from what was loaded, so the caller can plan again.
  */
 export async function prepareSplit(b: Backend, ds: Dataset, wayIds: number[]): Promise<number[]> {
-  const ids = wayIds.filter(i => i > 0 && !ds.edits.has(keyOf('way', i)));
-  if (!ids.length) return [];
-  const before = new Map(ids.map(i => [i, ds.way(i)?.nodes.join()]));
-  ds.load(await b.current({ ways: ids }), 'api');
-  const nodes = ids.flatMap(i => ds.way(i)?.nodes ?? []).filter(n => !ds.base.get(keyOf('node', n))?.version);
+  const known = [...new Set(wayIds)].filter(i => i > 0); // pieces made here are only in relations we already hold
+  const before = new Map(known.map(i => [i, ds.way(i)?.nodes.join()]));
+  if (known.length) ds.load(await b.current({ ways: known }), 'api');
+  await loadParents(b, ds, known);
+  const nodes = wayIds.flatMap(i => ds.way(i)?.nodes ?? []).filter(n => n > 0 && !ds.base.get(keyOf('node', n))?.version);
   if (nodes.length) ds.load(await b.current({ nodes }), 'api');
-  const parents: OsmRelation[] = [];
-  for (const part of chunk(ids, 4)) for (const els of await Promise.all(part.map(i => b.parents('way', i)))) { ds.load(els, 'api'); parents.push(...(els.filter(e => e.type === 'relation') as OsmRelation[])); }
-  // The neighbours in each member list show which way round the pieces go.
-  const need = new Set<number>(), split = new Set(ids);
-  for (const p of parents) {
-    const w = p.members.filter(m => m.type === 'way');
-    w.forEach((m, i) => { if (split.has(m.ref)) for (const o of [w[i - 1], w[i + 1]]) if (o && !ds.base.has(keyOf('way', o.ref))) need.add(o.ref); });
-    if (/^restriction/.test(p.tags?.type ?? '')) w.forEach(m => { if (!ds.base.has(keyOf('way', m.ref))) need.add(m.ref); });
+  await loadNeighbours(b, ds, wayIds);
+  return known.filter(i => ds.way(i)?.nodes.join() !== before.get(i));
+}
+/** Every relation that uses these ways, as OSM has it now. Any failure throws: splitting on partial knowledge would break relations. */
+export async function loadParents(b: Backend, ds: Dataset, ways: number[], again = false) {
+  const ask = ways.filter(i => i > 0 && (again || !ds.parentsKnown.has(i)));
+  for (const part of chunk(ask, 4)) {
+    const got = await Promise.all(part.map(i => b.parents('way', i)));
+    got.forEach((els, k) => { ds.load(els, 'api'); ds.parentsKnown.add(part[k]); });
   }
-  if (need.size) ds.load(await b.current({ ways: [...need] }), 'api');
-  return ids.filter(i => (ds.get(keyOf('way', i)) as OsmWay | undefined)?.nodes.join() !== before.get(i));
+}
+/** The roads listed around a split road show which way round its pieces go; at a turn restriction their shape matters too. */
+export async function loadNeighbours(b: Backend, ds: Dataset, ways: number[]) {
+  const need = new Set<number>(), shape = new Set<number>(), split = new Set(ways);
+  for (const p of new Map(ways.flatMap(i => ds.parents('way', i)).map(r => [r.id, r])).values()) {
+    const w = p.members.filter(m => m.type === 'way'), turn = w.some(m => m.role === 'from' || m.role === 'to');
+    w.forEach((m, i) => {
+      if (turn) { shape.add(m.ref); return; }
+      if (split.has(m.ref)) for (const d of [-3, -2, -1, 1, 2, 3]) if (w[i + d]) need.add(w[i + d].ref);
+    });
+    if (turn) for (const m of p.members) if (m.type === 'node' && !ds.base.has(keyOf('node', m.ref)) && m.ref > 0) need.add(-m.ref);
+  }
+  const lack = [...new Set([...need, ...shape])].filter(i => i > 0 && !ds.base.has(keyOf('way', i)));
+  if (lack.length) ds.load(await b.current({ ways: lack }), 'api');
+  const nodes = [...[...need].filter(i => i < 0).map(i => -i), ...[...shape].flatMap(i => ds.way(i)?.nodes ?? [])].filter(n => n > 0 && !ds.base.has(keyOf('node', n)));
+  if (nodes.length) ds.load(await b.current({ nodes }), 'api');
 }
 export const isOsm = (e: Incoming): e is OsmElement => !!e;
