@@ -4,15 +4,15 @@ import { classify, isPlatformTags, isStopTags, memberPoint, servedStops, stopEnt
 import { colorOf, isRoute, modeOf, MODES } from './model/modes';
 import { applyGap, applySegment, countGaps, cutsFor, moveMember, planGap, planSegment, realisePath, removeMembers, setPath, stopInsertIndex, wayInsertIndex, type SegmentPlan } from './model/paths';
 import { Router, type Path } from './model/router';
-import { splitWay } from './model/split';
+import { piecesOf, repairLate, splitWay } from './model/split';
 import { traceRoute, type Leg } from './model/trace';
 import { apiBlockers, fixSafe, validateRoute, worst, type Issue } from './model/validate';
 import { signedFetch, signIn, signOut, whoAmI } from './osm/auth';
-import { DEFAULT_OVERPASS, HttpError, LiveBackend, prepareSplit, SandboxBackend, type Area, type Backend, type Settings, type Target, type Wanted } from './osm/backend';
+import { DEFAULT_OVERPASS, HttpError, LiveBackend, loadNeighbours, loadParents, prepareSplit, SandboxBackend, type Area, type Backend, type Settings, type Target, type Wanted } from './osm/backend';
 import { Dataset, type Edits, type Tx } from './osm/dataset';
 import { rebase, resolve, type Conflict } from './osm/merge';
 import { commitUpload, toOsc } from './osm/osc';
-import { keyOf, type BBox, type LonLat, type Member, type OsmElement, type OsmNode, type OsmRelation, type Tags } from './osm/types';
+import { keyOf, type BBox, type LonLat, type Member, type OsmElement, type OsmNode, type OsmRelation, type OsmWay, type Tags } from './osm/types';
 import { DemoBackend } from './demo/backend';
 
 export type Tool = 'none' | 'stop' | 'road' | 'newstop';
@@ -476,13 +476,14 @@ export class App {
   // ---- Drafts, sign-in, saving ---------------------------------------------
   private saveDraft() {
     if (this.backend.name === 'demo') return;
-    store.set('draft:' + this.backend.name, this.ds.edits.size ? { edits: [...this.ds.edits], origins: [...this.ds.origins] } : null);
+    store.set('draft:' + this.backend.name, this.ds.edits.size ? { edits: [...this.ds.edits], origins: [...this.ds.origins], splits: [...this.ds.splitSeen] } : null);
   }
   private restoreDraft() {
-    const d = store.get<{ edits: [string, OsmElement | null][]; origins: [string, OsmElement][] }>('draft:' + this.backend.name);
+    const d = store.get<{ edits: [string, OsmElement | null][]; origins: [string, OsmElement][]; splits?: [number, Record<number, number>][] }>('draft:' + this.backend.name);
     if (!d?.edits?.length) return;
     for (const [k, e] of d.origins) this.ds.base.set(k, e);
     this.ds.origins = new Map(d.origins);
+    this.ds.splitSeen = new Map(d.splits ?? []);
     this.ds.edits = new Map(d.edits) as Edits;
     this.ds.reserveIds(); this.ds.geoRev++; this.ds.touch();
     const rel = d.edits.flatMap(([, e]) => (e?.type === 'relation' && isRoute(e.tags) ? [e as OsmRelation] : []));
@@ -519,7 +520,14 @@ export class App {
       const ids = { nodes: [] as number[], ways: [] as number[], relations: [] as number[] };
       for (const k of this.ds.edits.keys()) { const id = Number(k.slice(1)); if (id > 0) (k[0] === 'n' ? ids.nodes : k[0] === 'w' ? ids.ways : ids.relations).push(id); }
       this.ds.load(await this.backend.current(ids), 'api');
+      // Has anyone put a road we split into another relation meanwhile? Then that relation needs the pieces too.
+      const split = [...this.ds.origins.values()].filter((o): o is OsmWay => o.type === 'way' && (piecesOf(this.ds, o)?.length ?? 0) > 1).map(o => o.id);
+      if (split.length) {
+        await loadParents(this.backend, this.ds, split, true);
+        await loadNeighbours(this.backend, this.ds, split);
+      }
       const list = rebase(this.ds);
+      if (!list.length && split.length) this.ds.change('Repair relations changed meanwhile', tx => repairLate(tx));
       if (list.length) { this.dialog = { kind: 'conflicts', list }; return null; }
       this.busy = 'Saving to OSM'; this.emit();
       if (this.backend instanceof DemoBackend) return this.backend.accept(this.ds.edits);

@@ -2,7 +2,7 @@ import { MODES } from '../model/modes';
 import { RAIL_FOR, ROAD_CLASSES } from '../model/router';
 import type { Dataset, Incoming } from './dataset';
 import { changesetXml, parseDiff, type DiffRow } from './osc';
-import { keyOf, type BBox, type LonLat, type OsmElement, type OsmRelation, type OsmWay } from './types';
+import { keyOf, type BBox, type LonLat, type OsmElement, type OsmWay } from './types';
 
 export interface Area { id: number; name: string; detail: string; level?: string; bbox?: BBox; outline?: unknown }
 export type Target = { bbox: BBox } | { area: number };
@@ -226,22 +226,37 @@ export class SandboxBackend extends LiveBackend {
  * Returns the ways whose shape turned out to differ from what was loaded, so the caller can plan again.
  */
 export async function prepareSplit(b: Backend, ds: Dataset, wayIds: number[]): Promise<number[]> {
-  const ids = wayIds.filter(i => i > 0 && !ds.edits.has(keyOf('way', i)));
-  if (!ids.length) return [];
-  const before = new Map(ids.map(i => [i, ds.way(i)?.nodes.join()]));
-  ds.load(await b.current({ ways: ids }), 'api');
-  const nodes = ids.flatMap(i => ds.way(i)?.nodes ?? []).filter(n => !ds.base.get(keyOf('node', n))?.version);
+  const known = [...new Set(wayIds)].filter(i => i > 0); // pieces made here are only in relations we already hold
+  const before = new Map(known.map(i => [i, ds.way(i)?.nodes.join()]));
+  if (known.length) ds.load(await b.current({ ways: known }), 'api');
+  await loadParents(b, ds, known);
+  const nodes = wayIds.flatMap(i => ds.way(i)?.nodes ?? []).filter(n => n > 0 && !ds.base.get(keyOf('node', n))?.version);
   if (nodes.length) ds.load(await b.current({ nodes }), 'api');
-  const parents: OsmRelation[] = [];
-  for (const part of chunk(ids, 4)) for (const els of await Promise.all(part.map(i => b.parents('way', i)))) { ds.load(els, 'api'); parents.push(...(els.filter(e => e.type === 'relation') as OsmRelation[])); }
-  // The neighbours in each member list show which way round the pieces go.
-  const need = new Set<number>(), split = new Set(ids);
-  for (const p of parents) {
-    const w = p.members.filter(m => m.type === 'way');
-    w.forEach((m, i) => { if (split.has(m.ref)) for (const o of [w[i - 1], w[i + 1]]) if (o && !ds.base.has(keyOf('way', o.ref))) need.add(o.ref); });
-    if (/^restriction/.test(p.tags?.type ?? '')) w.forEach(m => { if (!ds.base.has(keyOf('way', m.ref))) need.add(m.ref); });
+  await loadNeighbours(b, ds, wayIds);
+  return known.filter(i => ds.way(i)?.nodes.join() !== before.get(i));
+}
+/** Every relation that uses these ways, as OSM has it now. Any failure throws: splitting on partial knowledge would break relations. */
+export async function loadParents(b: Backend, ds: Dataset, ways: number[], again = false) {
+  const ask = ways.filter(i => i > 0 && (again || !ds.parentsKnown.has(i)));
+  for (const part of chunk(ask, 4)) {
+    const got = await Promise.all(part.map(i => b.parents('way', i)));
+    got.forEach((els, k) => { ds.load(els, 'api'); ds.parentsKnown.add(part[k]); });
   }
-  if (need.size) ds.load(await b.current({ ways: [...need] }), 'api');
-  return ids.filter(i => (ds.get(keyOf('way', i)) as OsmWay | undefined)?.nodes.join() !== before.get(i));
+}
+/** The roads listed around a split road show which way round its pieces go; at a turn restriction their shape matters too. */
+export async function loadNeighbours(b: Backend, ds: Dataset, ways: number[]) {
+  const need = new Set<number>(), shape = new Set<number>(), split = new Set(ways);
+  for (const p of new Map(ways.flatMap(i => ds.parents('way', i)).map(r => [r.id, r])).values()) {
+    const w = p.members.filter(m => m.type === 'way'), turn = w.some(m => m.role === 'from' || m.role === 'to');
+    w.forEach((m, i) => {
+      if (turn) { shape.add(m.ref); return; }
+      if (split.has(m.ref)) for (const d of [-3, -2, -1, 1, 2, 3]) if (w[i + d]) need.add(w[i + d].ref);
+    });
+    if (turn) for (const m of p.members) if (m.type === 'node' && !ds.base.has(keyOf('node', m.ref)) && m.ref > 0) need.add(-m.ref);
+  }
+  const lack = [...new Set([...need, ...shape])].filter(i => i > 0 && !ds.base.has(keyOf('way', i)));
+  if (lack.length) ds.load(await b.current({ ways: lack }), 'api');
+  const nodes = [...[...need].filter(i => i < 0).map(i => -i), ...[...shape].flatMap(i => ds.way(i)?.nodes ?? [])].filter(n => n > 0 && !ds.base.has(keyOf('node', n)));
+  if (nodes.length) ds.load(await b.current({ nodes }), 'api');
 }
 export const isOsm = (e: Incoming): e is OsmElement => !!e;
