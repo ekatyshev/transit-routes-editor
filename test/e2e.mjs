@@ -10,12 +10,13 @@ const shot = async n => shots && p.screenshot({ path: `${shots}/${n}.png` });
 const idle = () => p.waitForFunction(() => !window.app.busy);
 const st = f => p.evaluate(f);
 const step = async (name, f) => { await f(); console.log('ok', name); };
+const expand = async () => { const h = p.locator('.linehead[aria-expanded=false]'); while (await h.count()) await h.first().click(); };
 const row = t => p.locator('.item > button', { hasText: t }).first();
 const gaps = () => st(() => app.issuesOf(app.selected).some(i => i.code === 'gaps'));
 try {
   await p.goto(url);
   await p.waitForFunction(() => window.app?.listed.length > 5, null, { timeout: 20000 });
-  await step('lists the routes in view', async () => { assert.equal(await p.locator('.item').count(), await st(() => app.listed.length)); await p.waitForTimeout(1200); await shot('1-browse'); });
+  await step('lists the routes in view', async () => { assert.equal(await p.locator('.item').count() + await st(() => [...document.querySelectorAll('.linehead small')].reduce((n, e) => n + Number(e.textContent.match(/(\d+) variant/)[1]), 0)), await st(() => app.listed.length)); assert.ok(await p.locator('.linehead').count() >= 2); await p.waitForTimeout(1200); await shot('1-browse'); await expand(); assert.equal(await p.locator('.item').count(), await st(() => app.listed.length)); });
   await step('filters by text and by problems', async () => {
     await p.getByLabel('Filter routes').fill('island vans'); assert.equal(await p.locator('.item').count(), 1);
     await p.getByLabel('Filter routes').fill(''); await p.getByLabel('Only with problems').check();
@@ -105,9 +106,29 @@ try {
     await p.waitForFunction(n => app.tool === 'none' && app.route.members.length > n, n); assert.ok(!(await gaps())); assert.equal(await sound(), gapsBefore);
     await p.getByRole('button', { name: 'Undo', exact: true }).click(); assert.equal(await st(() => app.route.members.length), n);
   });
+  await step('adds and selects roads and stops with no tool on', async () => {
+    const n = await st(() => app.route.members.length); assert.equal(await st(() => app.tool), 'none');
+    const spot = async () => st(() => { const r = app.route, used = new Set(r.members.map(m => m.type[0] + m.ref)), v = app.view().bbox, x = (v[0] + v[2]) / 2, y = (v[1] + v[3]) / 2, near = q => Math.hypot(q[0] - x, q[1] - y);
+      const s = app.stopNodes().filter(s => s.tags.highway === 'bus_stop' && !used.has('n' + s.id)).map(s => [s.lon, s.lat]).sort((a, b) => near(a) - near(b))[0];
+      const w = [...app.ds.all('way')].filter(w => w.tags?.highway && !used.has('w' + w.id)).map(w => { const a = app.ds.coord(w.nodes[0]), b = app.ds.coord(w.nodes[1]); return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; }).sort((a, b) => near(a) - near(b))[0]; return { s, w }; });
+    await p.evaluate(() => mapView.map.setZoom(16)); await p.waitForTimeout(700); const q = await spot();
+    await click(q.s); await p.waitForFunction(n => app.route.members.length === n + 1, n); await p.keyboard.press('Delete'); await p.waitForFunction(n => app.route.members.length === n, n);
+    await click(q.w); await p.waitForFunction(n => app.route.members.length === n + 1, n); await p.waitForTimeout(300); await click(q.w); await p.waitForTimeout(300); assert.equal(await st(() => app.route.members.length), n + 1); await shot('21-touch');
+    await p.keyboard.press('Delete'); await p.waitForFunction(n => app.route.members.length === n, n);
+  });
+  await step('shows the line of travel, downloads members and splits a road by hand', async () => {
+    await p.getByRole('tab', { name: /^Ways/ }).click(); const rows = await p.locator('.ways li').count(); assert.equal(await p.locator('.ways .rail').count(), rows); assert.equal(await p.locator('.ways .rail.brk').count(), 0);
+    await p.getByRole('button', { name: 'Download all members' }).click(); await idle(); assert.ok(await p.getByText('All members downloaded').isVisible());
+    const i = await st(() => [...document.querySelectorAll('.ways li')].findIndex((_, k) => { const w = app.route.members.filter(m => m.type === 'way')[k]; return app.ds.way(w.ref).nodes.length > 3; })); assert.ok(i >= 0);
+    await p.locator('.ways .text').nth(i).click(); await p.waitForTimeout(700); await p.getByRole('button', { name: 'Split…' }).click(); await p.waitForTimeout(900); await shot('22-split');
+    await click(await st(() => app.splitPoints().find(q => q.junction).at)); const ok = p.getByRole('button', { name: 'Split and continue' }); await ok.waitFor(); await shot('23-confirm'); await ok.click();
+    await p.waitForFunction(n => document.querySelectorAll('.ways li').length === n, rows + 1); assert.ok(!(await gaps())); assert.equal(await sound(), gapsBefore);
+    await p.locator('.ways .text').nth(1).click(); await p.keyboard.press('Delete'); await p.waitForTimeout(300); await shot('24-gap'); assert.equal(await p.locator('.ways .rail.brk').count(), await st(() => app.issuesOf(app.selected).find(i => i.code === 'gaps')?.members.length ?? 0));
+    await p.getByRole('button', { name: 'Undo', exact: true }).click();
+  });
   await step('edits tags', async () => {
-    await p.getByRole('tab', { name: 'Tags' }).click(); await p.getByLabel('Value of ref').fill('100'); await shot('9-tags'); await p.getByRole('button', { name: 'Apply tags' }).click();
-    await p.waitForFunction(() => app.route.tags.ref === '100');
+    await p.getByRole('tab', { name: 'Info' }).click(); await p.getByLabel('Number', { exact: true }).fill('100'); await p.getByLabel('Operator', { exact: true }).fill('Test Buses'); await p.getByRole('button', { name: 'Add tag' }).click(); await p.locator('.tagedit [aria-label=Key]').last().fill('interval'); await p.locator('.tagedit [aria-label^="Value of"]').last().fill('15'); await p.waitForTimeout(200); await shot('9-info'); await p.getByRole('button', { name: 'Apply', exact: true }).click();
+    await p.waitForFunction(() => app.route.tags.ref === '100' && app.route.tags.operator === 'Test Buses' && app.route.tags.interval === '15');
   });
   await step('edits many routes at once', async () => {
     await p.getByLabel('Filter routes').fill('town'); await p.locator('.head input').check(); await p.getByRole('button', { name: 'Edit selected' }).click();
@@ -122,7 +143,7 @@ try {
     await p.getByRole('button', { name: 'Apply to other routes' }).click(); await shot('11-segment'); await p.getByRole('button', { name: 'Cancel' }).last().click(); assert.ok(id);
   });
   await step('saves', async () => {
-    await p.getByRole('button', { name: /^Review/ }).click(); await p.getByLabel('What did you change').fill('Test'); await p.waitForTimeout(300); await shot('12-save');
+    await p.getByRole('button', { name: /^Review/ }).click(); { const t = await p.getByLabel('What did you change').inputValue(); assert.match(t, /^Add .*bus/i); console.log('  comment:', t); } await p.waitForTimeout(300); await shot('12-save');
     await p.getByRole('button', { name: 'Save to the sample' }).click(); await p.waitForFunction(() => app.ds.edits.size === 0);
     assert.ok(await st(() => app.listed.every(i => i > 0)));
   });

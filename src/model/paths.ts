@@ -75,6 +75,34 @@ export function planGap(ds: Dataset, r: OsmRelation, legIndex: number, makeRoute
   const link = router.between(a.nodes[a.nodes.length - 1], b.nodes[0], a.way);
   return link && { path: link, first: a.index + 1, last: b.index - 1 };
 }
+/**
+ * The two sides of a gap meet somewhere other than at the ends of their roads: the route turns off partway.
+ * Cut there and keep only what is driven. `legal` is false when that would go against one-way.
+ */
+export function planTurn(ds: Dataset, r: OsmRelation, legIndex: number): (GapPlan & { legal: boolean; node: number }) | null {
+  const legs = traceRoute(ds, r), a = legs[legIndex - 1], b = legs[legIndex];
+  if (!a || !b || a.missing || b.missing || !b.gapBefore || a.way === b.way) return null;
+  const wa = ds.way(a.way)!, wb = ds.way(b.way)!;
+  if (isClosed(wa) || isClosed(wb)) return null;
+  const rail = modeOf(r.tags).rail, stops = servedStops(ds, r).filter(s => s.at);
+  const outer = (l: Leg, w: OsmWay, o: Leg | undefined, gap: boolean, node: number) => (!o || o.missing || gap ? [w.nodes[0], w.nodes[w.nodes.length - 1]] : [node]);
+  const starts = outer(a, wa, legs[legIndex - 2], a.gapBefore, a.nodes[0]);
+  const ends = outer(b, wb, legs[legIndex + 1], !!legs[legIndex + 1]?.gapBefore, b.nodes[b.nodes.length - 1]);
+  const cost = (w: OsmWay, from: number, to: number, stop?: LonLat) => {
+    const c = w.nodes.slice(Math.min(from, to), Math.max(from, to) + 1).map(n => ds.coord(n)).filter(Boolean) as LonLat[], one = onewayFor(w.tags, rail);
+    const bad = one !== 0 && one !== (to > from ? 1 : -1), len = lineLength(c);
+    // When either half could be meant, the one with the terminus is, or else the longer one.
+    return { bad, len, score: (bad ? 1e6 : 0) + (stop && c.length > 1 ? project(stop, c).d : 0) - len / 1000 };
+  };
+  let best: (GapPlan & { legal: boolean; node: number; score: number }) | null = null;
+  for (const x of wa.nodes) for (const p of starts) for (const q of ends) {
+    if (x === p || x === q || !wb.nodes.includes(x)) continue;
+    const s1 = { way: wa.id, from: wa.nodes.indexOf(p), to: wa.nodes.indexOf(x) }, s2 = { way: wb.id, from: wb.nodes.indexOf(x), to: wb.nodes.lastIndexOf(q) };
+    const c1 = cost(wa, s1.from, s1.to, legIndex === 1 ? stops[0]?.at : undefined), c2 = cost(wb, s2.from, s2.to, legIndex === legs.length - 1 ? stops.at(-1)?.at : undefined), score = c1.score + c2.score;
+    if (!best || score < best.score) best = { path: { spans: [s1, s2], length: c1.len + c2.len }, first: a.index, last: b.index, legal: !c1.bad && !c2.bad, node: x, score };
+  }
+  return best;
+}
 export function applyGap(tx: Tx, id: number, plan: GapPlan) {
   const r = tx.ds.relation(id)!, marks = r.members.map((_, i) => i);
   const head = r.members.slice(0, plan.first), tail = r.members.slice(plan.last + 1);

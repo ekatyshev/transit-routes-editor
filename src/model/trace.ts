@@ -1,6 +1,7 @@
 import type { Dataset } from '../osm/dataset';
 import type { LonLat, OsmRelation, OsmWay, Tags } from '../osm/types';
 import { lineLength } from './geo';
+import { modeOf } from './modes';
 import { guessSchema, pathIndexes } from './members';
 
 /** One way of the route in the order and direction it is travelled. */
@@ -113,6 +114,28 @@ export function traceRoute(ds: Dataset, r: OsmRelation): Leg[] {
     at = s.nodes[s.nodes.length - 1];
   }
   return legs;
+}
+
+/** How one row of the list of ways continues the row above, on each line of travel. */
+export interface Link { rail: 0 | 1; dir: 1 | -1; ring: boolean; first: boolean; last: boolean; gap: boolean; missing: boolean; against: boolean }
+/**
+ * The line drawn beside the ways. Relations that mark ways as forward and backward get two lines,
+ * each checked by itself; all others get one that follows the order of travel.
+ */
+export function linksOf(ds: Dataset, r: OsmRelation, legs = traceRoute(ds, r)): Link[][] {
+  const role = (l: Leg) => r.members[l.index].role, two = legs.some(l => /^(forward|backward)/.test(role(l)));
+  const out: Link[][] = legs.map(() => []);
+  const rail = modeOf(r.tags).rail;
+  for (const side of two ? ([0, 1] as const) : ([0] as const)) {
+    const on = legs.flatMap((l, i) => (two && (side ? /^forward/ : /^backward/).test(role(l)) ? [] : [i]));
+    on.forEach((i, k) => {
+      const l = legs[i], w = ds.way(l.way), p = k ? legs[on[k - 1]] : undefined, pw = p && ds.way(p.way), one = onewayFor(w?.tags, rail);
+      const gap = !p || !w || !pw || l.missing || p.missing ? false : two ? !ends(pw).some(n => ends(w).includes(n)) : l.gapBefore;
+      const dir = two && /^backward/.test(role(l)) ? -1 : two ? 1 : l.dir;
+      out[i].push({ rail: side, dir, ring: !!w && isRing(w), first: !k, last: k === on.length - 1, gap, missing: l.missing, against: !two && one !== 0 && one !== dir });
+    });
+  }
+  return out;
 }
 
 export const legCoords = (ds: Dataset, l: Leg) => l.nodes.map(n => ds.coord(n)).filter(Boolean) as LonLat[];

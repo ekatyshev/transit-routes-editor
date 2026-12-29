@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { App, Dialog } from '../app';
 import type { TagOp } from '../model/bulk';
 import { autoName, type Match } from '../model/create';
@@ -8,8 +8,10 @@ import { dist } from '../model/geo';
 import { redirectUri } from '../osm/auth';
 import { DEFAULT_OVERPASS, type Settings } from '../osm/backend';
 import { sameMembers } from '../osm/dataset';
+import { describeChanges } from '../osm/describe';
 import { summarise } from '../osm/osc';
 import { elKey, type OsmElement, type Tags } from '../osm/types';
+import { label } from './lang';
 import { Badge, count, Modal, routeTitle } from './parts';
 
 export function Dialogs({ app }: { app: App }) {
@@ -25,8 +27,8 @@ export function Dialogs({ app }: { app: App }) {
     case 'conflicts': return <Conflicts app={app} d={d} close={close} />;
     case 'split': return (
       <Modal title={`Split ${count(d.roads.length, 'road')}?`} onClose={() => d.answer(false)} foot={<><button onClick={() => d.answer(false)}>Cancel</button><button className="main" onClick={() => d.answer(true)}>Split and continue</button></>}>
-        <p>The route turns off partway along {d.roads.length === 1 ? 'this road' : 'these roads'}. Splitting lets it use only the part it needs. Every other relation on the road is updated to keep both parts.</p>
-        <ul className="plain">{d.roads.map((r, i) => <li key={i}><b>{r.name}</b> <small>{r.relations ? `used by ${count(r.relations, 'relation')}` : 'not used by any relation'}</small></li>)}</ul>
+        <p>{d.turns && `The route turns off partway along ${d.roads.length === 1 ? 'this road' : 'these roads'}. Splitting lets it use only the part it needs. `}Routes, areas and boundaries on the road keep both parts, and a turn restriction keeps the part at its junction.</p>
+        <ul className="plain">{d.roads.map((r, i) => <li key={i}><b>{r.name}</b> <small>{r.uses ? `used by ${r.uses}` : 'not used by any relation'}</small></li>)}</ul>
       </Modal>
     );
   }
@@ -35,9 +37,10 @@ export function Dialogs({ app }: { app: App }) {
 function diffTags(a: Tags = {}, b: Tags = {}) {
   return [...new Set([...Object.keys(a), ...Object.keys(b)])].sort().filter(k => a[k] !== b[k]).map(k => <li key={k}><code>{k}</code> {a[k] !== undefined && <del>{a[k]}</del>} {b[k] !== undefined && <ins>{b[k]}</ins>}</li>);
 }
-const title = (e: OsmElement) => (e.type === 'relation' && e.tags?.type === 'route' ? `Route ${e.tags.ref ?? ''} ${routeTitle(e)}` : `${e.type === 'node' ? 'Point' : e.type === 'way' ? 'Road' : 'Relation'} ${e.tags?.name ?? e.tags?.ref ?? (e.id > 0 ? e.id : '')}`);
+const title = (e: OsmElement) => (e.type === 'relation' && e.tags?.type === 'route' ? `Route ${e.tags.ref ?? ''} ${routeTitle(e)}` : `${e.type === 'node' ? 'Point' : e.type === 'way' ? 'Road' : 'Relation'} ${label(e.tags) ?? (e.id > 0 ? e.id : '')}`);
 function Save({ app, close }: { app: App; close: () => void }) {
-  const [comment, setComment] = useState(''), [source, setSource] = useState(''), [osc, setOsc] = useState<string | null>(null);
+  const [typed, setTyped] = useState<string | null>(null), [source, setSource] = useState(''), [osc, setOsc] = useState<string | null>(null);
+  const auto = useMemo(() => describeChanges(app.ds), [app.ds.rev]), comment = typed ?? auto;
   const s = summarise(app.ds), bad = app.blockers(), demo = app.backend.name === 'demo', ready = demo || !!app.user;
   const file = () => { const u = URL.createObjectURL(new Blob([app.osc()], { type: 'application/xml' })), a = document.createElement('a'); a.href = u; a.download = 'transit-routes.osc'; a.click(); setTimeout(() => URL.revokeObjectURL(u), 1000); };
   const members = (e: OsmElement) => {
@@ -60,7 +63,8 @@ function Save({ app, close }: { app: App; close: () => void }) {
       ))}
       {osc && <pre>{osc.replace(/></g, '>\n<').slice(0, 20000)}</pre>}
       <label htmlFor="comment">What did you change, and why?</label>
-      <textarea id="comment" rows={2} maxLength={255} value={comment} onChange={e => setComment(e.target.value)} placeholder="Update route 21 after the detour on Mill Lane" />
+      <textarea id="comment" rows={3} maxLength={255} value={comment} onChange={e => setTyped(e.target.value)} placeholder="Update route 21 after the detour on Mill Lane" />
+      {typed !== null && typed !== auto ? <button className="link" onClick={() => setTyped(null)}>Use the automatic description</button> : <small>Written from your changes. Add the reason if it is not obvious.</small>}
       <label htmlFor="source">Source</label>
       <input id="source" maxLength={255} value={source} onChange={e => setSource(e.target.value)} placeholder="survey, operator website, local knowledge" />
     </Modal>
@@ -107,7 +111,7 @@ function Opposite({ app, d, close }: { app: App; d: Extract<Dialog, { kind: 'opp
         const at = m.stop.at, own = m.stop.entries[0].member, cur = m.platform ? m.platform.type[0] + m.platform.ref : '';
         const opts = at ? nodes.map(n => ({ n, d: dist(at, [n.lon, n.lat]) })).filter(x => x.d < 300 && x.n.id !== own.ref).sort((a, b) => a.d - b.d).slice(0, 8) : [];
         return <li key={i} className={m.platform ? '' : 'none'}><span>{m.stop.name || 'Unnamed stop'}</span><select aria-label={`Platform for ${m.stop.name}`} value={cur} onChange={e => set(i, e.target.value)}>
-          <option value="">Skip</option><option value={own.type[0] + own.ref}>Same platform</option>{opts.map(o => <option key={o.n.id} value={'n' + o.n.id}>{o.n.tags?.name ?? 'Unnamed'}, {Math.round(o.d)} m</option>)}
+          <option value="">Skip</option><option value={own.type[0] + own.ref}>Same platform</option>{opts.map(o => <option key={o.n.id} value={'n' + o.n.id}>{label(o.n.tags) ?? 'Unnamed'}, {Math.round(o.d)} m</option>)}
         </select></li>;
       })}</ol>
     </Modal>

@@ -12,6 +12,7 @@ import { RoutePanel } from './RoutePanel';
 const HINT = {
   stop: 'Click stops to add them, or click one already in the route to remove it',
   road: 'Click roads to add or remove them. Alt-click adds a road a second time',
+  split: 'Click the point where the road should be split. Yellow points are intersections',
   newstop: 'Click where the new platform should be',
 };
 
@@ -27,10 +28,14 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
       if (app.tool === 'newstop') return setPlace(p);
       if (app.tool === 'drive') { if (p.drive) app.driveOn(p.drive.key, p.drive.edges); return; }
       if (app.tool === 'pick') { if (p.stop && p.member === undefined) { const n = app.ds.node(p.stop.id); app.pick(p.stop.type, p.stop.id, n ? [n.lon, n.lat] : p.lonlat); } else if (p.way) app.pick('way', p.way, p.lonlat); return; }
+      if (app.tool === 'split') { if (p.split !== undefined) app.splitAt(p.split); return; }
       if (app.tool === 'road') { if (p.way) app.toggleRoad(p.way, alt.current); return; }
       if (app.tool === 'stop') { if (p.stop) app.toggleStop(p.stop.type, p.stop.id); return; }
       if (p.member !== undefined) return app.set({ member: p.member, range: null });
-      if (p.routes.length === 1 && !p.stop) { app.open(p.routes[0]); return; }
+      if (p.stop) { const n = app.ds.node(p.stop.id); app.touch(p.stop.type, p.stop.id, n ? [n.lon, n.lat] : p.lonlat, alt.current); return; }
+      if (p.way) { app.touch('way', p.way, p.lonlat, alt.current); return; }
+      if (app.picked) app.unpick();
+      if (p.routes.length === 1) { app.open(p.routes[0]); return; }
       if (p.routes.length) setPick(p); else if (app.member !== null || app.range) app.set({ member: null, range: null });
     };
     const v = (view.current = (window as any).mapView = new MapView(el.current!, app, onPick, demo ? { center: [0, 0], zoom: 14 } : { center: [44.7995, 41.7151], zoom: 12.5 }, demo));
@@ -45,7 +50,8 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
       if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? app.redo() : app.undo(); }
       else if (mod && k === 'y') { e.preventDefault(); app.redo(); }
       else if (e.code === 'KeyN' && !mod && !e.shiftKey && !e.altKey && app.tool === 'none') { e.preventDefault(); app.setTool('pick'); }
-      else if (e.key === 'Escape') { setPick(null); setPlace(null); if (app.tool !== 'none') app.setTool('none'); else if (app.member !== null || app.range) app.set({ member: null, range: null }); else app.open(null); }
+      else if ((e.key === 'Delete' || e.key === 'Backspace') && app.route && !app.dialog && (app.member !== null || app.range)) { e.preventDefault(); const [a, b] = app.range ?? [app.member!, app.member!]; app.removeRange(a, b); }
+      else if (e.key === 'Escape') { setPick(null); setPlace(null); if (app.tool !== 'none') app.setTool('none'); else if (app.picked) app.unpick(); else if (app.member !== null || app.range) app.set({ member: null, range: null }); else app.open(null); }
     };
     const leave = (e: BeforeUnloadEvent) => { if (!demo && app.ds.edits.size) e.preventDefault(); };
     window.addEventListener('keydown', key, true); window.addEventListener('beforeunload', leave);
@@ -70,9 +76,10 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
       <RouteList app={app} />
       <main>
         <div className="map" ref={el} />
-        {app.tool !== 'none' && app.tool !== 'drive' && app.tool !== 'pick' && <div className="hint"><span>{low && app.tool !== 'newstop' ? 'Zoom in to load ' + (app.tool === 'road' ? 'roads' : 'stops') : HINT[app.tool]}</span><button onClick={() => app.setTool('none')}>Done</button></div>}
-        {app.tool === 'pick' && <PickPanel app={app} />}
+        {app.tool !== 'none' && app.tool !== 'drive' && app.tool !== 'pick' && <div className="hint"><span>{low && app.tool !== 'newstop' && app.tool !== 'split' ? 'Zoom in to load ' + (app.tool === 'road' ? 'roads' : 'stops') : HINT[app.tool]}</span><button onClick={() => app.setTool('none')}>Done</button></div>}
+        {(app.tool === 'pick' || app.picked) && <PickPanel app={app} />}
         {app.drive && <DrivePanel app={app} />}
+        {app.reading && !app.busy && <div className="reading" role="status">Reading streets…</div>}
         {app.busy && <div className="busy" role="status"><i />{app.busy}<button className="quiet" onClick={() => app.cancel()}>Cancel</button></div>}
         {pick && (
           <div className="pop" style={popAt(pick.at)}>

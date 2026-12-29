@@ -3,10 +3,10 @@ import { buildFlow, Driver, drivenPath, type Choice } from './model/drive';
 import { applyV2, createMaster, createOpposite, duplicateRoute, masterOf, matchOpposite, planV2, type Match } from './model/create';
 import { classify, isPlatformTags, isStopTags, memberPoint, servedStops, stopEntries } from './model/members';
 import { colorOf, isRoute, modeOf, MODES } from './model/modes';
-import { appendPath, applyGap, applySegment, countGaps, cutsFor, moveMember, planGap, planSegment, realisePath, removeMembers, setPath, stopInsertIndex, wayInsertIndex, type SegmentPlan } from './model/paths';
+import { appendPath, applyGap, applySegment, countGaps, cutsFor, moveMember, planGap, planSegment, planTurn, realisePath, removeMembers, setPath, stopInsertIndex, wayInsertIndex, type SegmentPlan } from './model/paths';
 import { Router, type Edge, type Path } from './model/router';
 import { piecesOf, repairLate, splitWay } from './model/split';
-import { traceRoute, type Leg } from './model/trace';
+import { isClosed, traceRoute, type Leg } from './model/trace';
 import { apiBlockers, fixSafe, validateRoute, worst, type Issue } from './model/validate';
 import { signedFetch, signIn, signOut, whoAmI } from './osm/auth';
 import { DEFAULT_OVERPASS, HttpError, LiveBackend, loadNeighbours, loadParents, prepareSplit, SandboxBackend, type Area, type Backend, type Settings, type Target, type Wanted } from './osm/backend';
@@ -14,9 +14,10 @@ import { Dataset, type Edits, type Tx } from './osm/dataset';
 import { rebase, resolve, type Conflict } from './osm/merge';
 import { commitUpload, toOsc } from './osm/osc';
 import { keyOf, type BBox, type LonLat, type Member, type OsmElement, type OsmNode, type OsmRelation, type OsmWay, type Tags } from './osm/types';
+import { label, languages, setLang } from './ui/lang';
 import { DemoBackend } from './demo/backend';
 
-export type Tool = 'none' | 'stop' | 'road' | 'newstop' | 'pick' | 'drive';
+export type Tool = 'none' | 'stop' | 'road' | 'newstop' | 'pick' | 'drive' | 'split';
 /** A stop or road chosen on the map, with the routes that use it. */
 export interface Picked { type: OsmElement['type']; id: number; at: LonLat; routes: number[]; checking: boolean }
 /** A route being laid from the keyboard. Nothing is written to the route until it is finished. */
@@ -25,10 +26,11 @@ export type Dialog =
   | { kind: 'save' } | { kind: 'settings' } | { kind: 'bulk' } | { kind: 'create' }
   | { kind: 'opposite'; route: number; matches: Match[] }
   | { kind: 'segment'; route: number }
-  | { kind: 'split'; roads: { name: string; relations: number }[]; answer: (ok: boolean) => void }
+  | { kind: 'split'; roads: { name: string; uses: string }[]; turns: boolean; answer: (ok: boolean) => void }
   | { kind: 'conflicts'; list: Conflict[] };
 export interface Toast { id: number; text: string; tone: 'info' | 'error' }
 
+const ANY = '*'; // roads of every kind are loaded
 const env = (import.meta as any).env ?? {};
 const defaults = (): Settings => ({
   server: env.VITE_OSM_SERVER === 'sandbox' ? 'sandbox' : 'live', overpass: DEFAULT_OVERPASS,
@@ -50,6 +52,8 @@ export class App {
   onlyIssues = false;
   area: Area | null = null;
   leftHand = false;
+  /** Language of the names shown, '' for the local one. */
+  lang = '';
   selected: number | null = null;
   member: number | null = null;       // highlighted position in the selected route
   range: [number, number] | null = null; // chosen stretch of ways, as positions in relation.members
@@ -60,6 +64,10 @@ export class App {
   startMode = 'bus';
   picked: Picked | null = null;
   drive: Drive | null = null;
+  /** The road being split by hand. */
+  splitting: number | null = null;
+  /** Streets are being read in the background, without holding anything up. */
+  reading = false;
   busy: string | null = null;
   toasts: Toast[] = [];
   dialog: Dialog | null = null;
@@ -74,6 +82,8 @@ export class App {
   private roadsHave: { bbox: BBox; mode: string }[] = [];
   private stopsHave: BBox[] = [];
   private routesHave: BBox[] = [];
+  private quiet: AbortController | null = null;
+  private quietFail = 0;
   private driver: { key: string; router: Router; d: Driver } | null = null;
   private issues = new Map<number, { rev: string; r: OsmRelation; list: Issue[] }>();
   private toastId = 0;
@@ -84,12 +94,13 @@ export class App {
     const d = defaults().clientId, own = saved?.clientId;
     // An ID left empty in Settings must not hide the one built into the site.
     this.settings = { ...defaults(), ...saved, clientId: { live: own?.live || d.live, sandbox: own?.sandbox || d.sandbox } };
+    this.setLanguage(store.get<string>('lang') ?? '');
     this.useBackend(demo);
   }
   private useBackend(b?: Backend) {
     this.backend = b ?? (this.settings.server === 'sandbox' ? new SandboxBackend(this.settings) : new LiveBackend(this.settings));
     this.ds = new Dataset();
-    this.listed = []; this.selected = null; this.member = null; this.range = null; this.checked.clear(); this.area = null; this.roadsHave = []; this.stopsHave = []; this.routesHave = []; this.driver = null; this.picked = null; this.drive = null; this.issues.clear(); this.loadedView = null; this.tool = 'none';
+    this.listed = []; this.selected = null; this.member = null; this.range = null; this.checked.clear(); this.area = null; this.roadsHave = []; this.stopsHave = []; this.routesHave = []; this.driver = null; this.picked = null; this.drive = null; this.splitting = null; this.quiet?.abort(); this.issues.clear(); this.loadedView = null; this.tool = 'none';
     if (this.backend.name !== 'demo') {
       this.restoreDraft();
       whoAmI(this.settings).then(u => { this.user = u; this.emit(); }).catch(() => {});
@@ -102,7 +113,8 @@ export class App {
 
   say(text: string, tone: Toast['tone'] = 'info') {
     const id = ++this.toastId;
-    this.toasts = [...this.toasts.slice(-2), { id, text, tone }];
+    // A new note replaces the last one; errors stay until read.
+    this.toasts = [...this.toasts.filter(t => t.tone === 'error').slice(-2), { id, text, tone }];
     this.emit();
     setTimeout(() => this.dismiss(id), tone === 'error' ? 12000 : 5000);
   }
@@ -115,11 +127,18 @@ export class App {
     this.busy = label; this.emit();
     try { return await fn(a.signal); }
     catch (e) { if (!a.signal.aborted) this.say((e as Error).message, 'error'); return undefined; }
-    finally { if (this.abort === a) { this.busy = null; this.abort = null; } this.emit(); }
+    finally { if (this.abort === a) { this.busy = null; this.abort = null; if (this.tool === 'none') setTimeout(() => { if (this.tool === 'none') this.readStreets(); }); } this.emit(); }
   }
   cancel() { this.abort?.abort(); this.busy = null; this.emit(); }
 
   // ---- Browsing ----------------------------------------------------------
+  setLanguage(l: string) { this.lang = l; setLang(l); store.set('lang', l || null); this.emit(); }
+  private langs = { rev: -1, list: [] as string[] };
+  /** Languages in which the listed routes have names. */
+  languages(): string[] {
+    if (this.langs.rev !== this.ds.rev) this.langs = { rev: this.ds.rev, list: languages(this.listed.flatMap(i => [this.ds.relation(i)?.tags, masterOf(this.ds, i)?.tags])) };
+    return this.langs.list;
+  }
   toggleMode(id: string) { this.modes.has(id) ? this.modes.delete(id) : this.modes.add(id); this.modes = new Set(this.modes); this.emit(); }
   async loadView() {
     const { bbox } = this.view();
@@ -178,7 +197,7 @@ export class App {
     const q = this.query.trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean);
     return this.listed.map(i => this.ds.relation(i)).filter((r): r is OsmRelation => !!r)
       .filter(r => { const m = modeOf(r.tags).id; return m === 'other' || this.modes.has(m); })
-      .filter(r => { if (!words.length) return true; const t = r.tags ?? {}, s = [t.ref, t.name, t.from, t.to, t.operator, t.network, r.id].join(' ').toLowerCase(); return words.every(w => s.includes(w)); })
+      .filter(r => { if (!words.length) return true; const t = r.tags ?? {}, s = [t.ref, r.id, ...Object.entries(t).flatMap(([k, v]) => (/^(name|from|to|operator|network)(:|$)/.test(k) ? [v] : []))].join(' ').toLowerCase(); return words.every(w => s.includes(w)); })
       .filter(r => !this.onlyIssues || ['warning', 'blocker'].includes(worst(this.issuesOf(r.id))))
       .sort((a, b) => (a.tags?.ref ?? '\uffff').localeCompare(b.tags?.ref ?? '\uffff', undefined, { numeric: true }) || (a.tags?.name ?? '').localeCompare(b.tags?.name ?? ''));
   }
@@ -199,11 +218,14 @@ export class App {
   isFresh(id: number) { return id < 0 || this.ds.fresh.has('r' + id) || this.ds.edits.has('r' + id); }
   async open(id: number | null, zoom = false) {
     this.selected = id; this.member = null; this.range = null; this.hover = null;
-    if (this.tool === 'pick' || this.tool === 'drive' || id === null) this.leaveTool();
+    if (['pick', 'drive', 'split'].includes(this.tool) || id === null) this.leaveTool();
+    this.picked = null;
     if (id === null) return this.emit();
     this.emit();
     if (zoom) this.zoomTo(id);
     if (!this.isFresh(id)) await this.refresh([id]);
+    // A route met through one of its stops or roads is known, but most of its members may not be.
+    else if (id > 0 && this.lacking(id).length) await this.job('Reading the whole route from OSM', async () => { this.ds.load(await this.backend.full(id), 'api'); });
   }
   zoomTo(id: number) {
     const r = this.ds.relation(id);
@@ -250,6 +272,9 @@ export class App {
   fix(i: Issue) { const id = this.selected!; return this.edit([id], i.fix!.label, tx => { const now = validateRoute(tx.ds, tx.ds.relation(id)!).find(x => x.code === i.code && x.fix); now?.fix!.run(tx); }); }
   setRole(i: number, role: string) { const id = this.selected!; return this.edit([id], 'Change role', tx => tx.members(id, ms => ms.map((m, k) => (k === i ? { ...m, role } : m)))); }
   remove(ix: number[]) { const id = this.selected!; this.member = null; this.range = null; return this.edit([id], ix.length > 1 ? `Remove ${ix.length} members` : 'Remove member', tx => removeMembers(tx, id, new Set(ix))); }
+  /** From the list of ways a stretch means its ways; stops between them stay. */
+  removeRange(a: number, b: number) { const r = this.route!; return this.remove(r.members.flatMap((m, i) => (i >= a && i <= b && (a === b || classify(this.ds, m) === 'path') ? [i] : []))); }
+  unpick() { this.picked = null; this.emit(); }
   move(from: number, to: number) { if (from === to) return; const id = this.selected!; this.member = to; return this.edit([id], 'Move member', tx => moveMember(tx, id, from, to)); }
 
   setTool(t: Tool) {
@@ -260,20 +285,20 @@ export class App {
     this.emit();
     this.loadForTool();
   }
-  private leaveTool() { this.tool = 'none'; this.drive = null; this.picked = null; }
+  private leaveTool() { this.tool = 'none'; this.drive = null; this.picked = null; this.splitting = null; }
   setStartMode(id: string) { this.startMode = id; this.picked = null; this.emit(); this.loadForTool(); }
   /** The route type whose roads the current tool works with. */
-  get toolMode() { const m = this.drive ? modeOf(this.drive.tags).id : this.tool === 'pick' ? this.startMode : modeOf(this.route?.tags).id; return m === 'other' ? 'bus' : m; }
+  get toolMode() { const m = this.drive ? modeOf(this.drive.tags).id : this.tool === 'pick' || !this.route ? this.startMode : modeOf(this.route.tags).id; return m === 'other' ? 'bus' : m; }
   /** Stops and roads are fetched only while a tool needs them and the view is close enough. */
   async loadForTool() {
-    if (this.tool === 'none') return;
+    if (this.tool === 'none' || this.tool === 'split') return this.readStreets();
     const { bbox, zoom } = this.view(), inside = (h: BBox) => h[0] <= bbox[0] && h[1] <= bbox[1] && h[2] >= bbox[2] && h[3] >= bbox[3];
     if (zoom < 13 || this.busy) return;
     const grow = (k: number): BBox => { const x = (bbox[2] - bbox[0]) * k, y = (bbox[3] - bbox[1]) * k; return [bbox[0] - x, bbox[1] - y, bbox[2] + x, bbox[3] + y]; };
     const wide = grow(0.3);
     const mode = this.toolMode, map = this.tool === 'pick' || this.tool === 'drive', ds = this.ds;
     const jobs: ((s: AbortSignal) => Promise<void>)[] = [], what: string[] = [];
-    if ((this.tool === 'road' || map) && !this.roadsHave.some(h => h.mode === mode && inside(h.bbox))) {
+    if ((this.tool === 'road' || map) && !this.roadsHave.some(h => (h.mode === mode || h.mode === ANY) && inside(h.bbox))) {
       what.push('roads'); jobs.push(async s => { ds.load(await this.backend.roads(wide, mode, s), 'overpass'); this.roadsHave.push({ bbox: wide, mode }); });
     }
     if ((this.tool === 'stop' || this.tool === 'newstop' || this.tool === 'pick') && !this.stopsHave.some(inside)) {
@@ -295,7 +320,7 @@ export class App {
         const els = await ask.catch(e => { if (s.aborted) throw e; return null; });
         if (!els) break;
         ds.load(els, 'overpass');
-        this.roadsHave.push({ bbox: b, mode }); this.stopsHave.push(b); this.routesHave.push(b);
+        this.roadsHave.push({ bbox: b, mode: ANY }); this.stopsHave.push(b); this.routesHave.push(b);
         this.list(els.filter(e => e.type === 'relation' && isRoute(e.tags)).map(e => e.id));
         return this.replan();
       }
@@ -305,10 +330,35 @@ export class App {
       if (bad) throw bad.reason;
     });
   }
+  /** Close enough for single stops and roads to be clicked without choosing a tool first. */
+  get closeUp() { return this.view().zoom >= 15.5; }
+  /** With no tool on, the streets in view are read quietly so that they can be clicked. */
+  private async readStreets() {
+    const { bbox: v } = this.view(), has = (h: BBox) => h[0] <= v[0] && h[1] <= v[1] && h[2] >= v[2] && h[3] >= v[3];
+    if (!this.closeUp || this.roadsHave.some(h => h.mode === ANY && has(h.bbox)) || Date.now() < this.quietFail + 20000) return;
+    this.quiet?.abort();
+    const a = (this.quiet = new AbortController()), ds = this.ds;
+    try {
+      for (const k of [0.3, 0.12, 0.02]) {
+        const x = (v[2] - v[0]) * k, y = (v[3] - v[1]) * k, b: BBox = [v[0] - x, v[1] - y, v[2] + x, v[3] + y], ask = this.backend.streets?.(b, a.signal);
+        if (!ask) continue;
+        this.reading = true; this.emit();
+        const els = await ask;
+        if (a.signal.aborted || ds !== this.ds) return;
+        ds.load(els, 'overpass');
+        this.roadsHave.push({ bbox: b, mode: ANY }); this.stopsHave.push(b); this.routesHave.push(b);
+        break;
+      }
+    } catch { if (!a.signal.aborted) this.quietFail = Date.now(); } // the tools report failures; this is only a convenience
+    finally { if (this.quiet === a) { this.quiet = null; this.reading = false; this.emit(); } }
+  }
   private list(ids: number[]) { this.listed = [...new Set([...this.listed, ...ids])]; }
 
   // ---- Starting from the map, laying a route from the keyboard --------------
   async pick(type: OsmElement['type'], id: number, at: LonLat) {
+    const rail = this.ds.get(keyOf(type, id))?.tags?.railway;
+    // A new route starting here has to suit the road or track that was clicked.
+    if (type === 'way' && !!rail !== modeOf({ route: this.startMode }).rail) this.startMode = !rail ? 'bus' : MODES.some(m => m.id === rail) ? rail : 'train';
     const p: Picked = (this.picked = { type, id, at, routes: [], checking: true });
     const using = () => { p.routes = this.ds.parents(type, id).filter(r => isRoute(r.tags)).map(r => r.id); this.list(p.routes); };
     using(); this.emit();
@@ -317,10 +367,72 @@ export class App {
     catch (e) { this.say(`Could not check which routes use it: ${(e as Error).message}`, 'error'); }
     p.checking = false; this.emit();
   }
+  /** A click on a stop or road with no tool on: to the open route, or else a look at what uses it. */
+  touch(type: OsmElement['type'], id: number, at: LonLat, again: boolean) {
+    const r = this.route;
+    if (!r) return this.pick(type, id, at);
+    const has = r.members.flatMap((m, i) => (m.type === type && m.ref === id ? [i] : []));
+    // Another click on a road the route passes twice goes on to the next pass.
+    if (has.length && !again) return this.set({ member: has[(has.indexOf(this.member ?? -1) + 1) % has.length], range: null });
+    const t = this.ds.get(keyOf(type, id))?.tags;
+    return (type === 'way' && !isPlatformTags(t) ? this.toggleRoad(id, again) : this.toggleStop(type, id))?.then(() => {
+      if (this.route?.members.some(m => m.type === type && m.ref === id)) this.say(`Added ${label(t) ?? (type === 'way' ? 'an unnamed road' : 'an unnamed stop')}. Press Delete to take it out again`);
+    });
+  }
+
+  // ---- Splitting a road by hand --------------------------------------------
+  startSplit(way: number) {
+    const w = this.ds.way(way);
+    if (!w) return;
+    if (isClosed(w)) return this.say('A closed loop cannot be split here');
+    if (w.nodes.length < 3) return this.say('This road has no point in the middle to split at');
+    this.leaveTool(); this.tool = 'split'; this.splitting = way;
+    const c = w.nodes.map(n => this.ds.coord(n)).filter(Boolean) as LonLat[], { bbox: b } = this.view();
+    if (!this.closeUp || !c.some(p => p[0] > b[0] && p[0] < b[2] && p[1] > b[1] && p[1] < b[3])) this.flyTo(c[c.length >> 1]);
+    this.emit(); this.loadForTool();
+  }
+  /** Points inside the road, those where another road meets it first of all. */
+  splitPoints(): { node: number; at: LonLat; junction: boolean }[] {
+    const w = this.splitting === null ? undefined : this.ds.way(this.splitting);
+    if (!w) return [];
+    const inner = new Set(w.nodes.slice(1, -1)), met = new Set<number>();
+    for (const o of this.ds.all('way') as Generator<OsmWay>) if (o.id !== w.id && (o.tags?.highway || o.tags?.railway)) for (const n of o.nodes) if (inner.has(n)) met.add(n);
+    return [...inner].flatMap(node => { const at = this.ds.coord(node); return at ? [{ node, at, junction: met.has(node) }] : []; });
+  }
+  async splitAt(node: number) {
+    const way = this.splitting!, index = () => this.ds.way(way)?.nodes.indexOf(node) ?? -1;
+    const plan = await this.confirmSplits(() => { const i = index(); return i > 0 && i < this.ds.way(way)!.nodes.length - 1 ? { plan: true, cuts: new Map([[way, [i]]]) } : null; }, false);
+    if (!plan) return;
+    const ids = await this.edit(this.selected === null ? [] : [this.selected], 'Split road', tx => splitWay(tx, way, [index()]));
+    if (!ids) return;
+    this.leaveTool();
+    const used = this.route?.members.some(m => m.type === 'way' && ids.includes(m.ref));
+    this.say(used ? 'Road split. Both parts are still in the route: click the one it does not use and press Delete' : 'Road split. Every relation on it now has both parts');
+  }
+  private lacking(id: number) { return this.ds.relation(id)?.members.filter(m => m.type !== 'relation' && !this.ds.base.has(keyOf(m.type, m.ref)) && !this.ds.edits.has(keyOf(m.type, m.ref))) ?? []; }
+  /** Read the route and everything in it from OSM again. */
+  async downloadMembers() {
+    const r = this.route;
+    if (!r) return;
+    const lack = () => this.ds.relation(r.id)?.members.filter(m => !this.ds.base.has(keyOf(m.type, m.ref)) && !this.ds.edits.has(keyOf(m.type, m.ref))) ?? [];
+    const ok = await this.job(`Downloading ${r.members.length} members`, async () => {
+      if (r.id > 0) this.ds.load(await this.backend.full(r.id), 'api');
+      const now = this.ds.relation(r.id)?.members ?? [], refs = (t: Member['type']) => now.filter(m => m.type === t && m.ref > 0).map(m => m.ref);
+      // Members added here, and stop areas, are not part of what OSM returns for the route.
+      const rest = lack();
+      this.ds.load(await this.backend.current({ ways: rest.filter(m => m.type === 'way').map(m => m.ref), relations: refs('relation') }), 'api');
+      const nodes = [...rest.filter(m => m.type === 'node').map(m => m.ref), ...refs('way').flatMap(w => this.ds.way(w)?.nodes ?? []).filter(n => n > 0 && !this.ds.node(n))];
+      if (nodes.length) this.ds.load(await this.backend.current({ nodes }), 'api');
+      return true;
+    });
+    if (!ok) return;
+    const gone = this.ds.relation(r.id)?.members.filter(m => this.ds.isDeleted(keyOf(m.type, m.ref))).length ?? 0, left = lack().length;
+    this.say(left ? `${left} members could not be read` : gone ? `All members downloaded. ${gone} no longer exist in OSM` : 'All members downloaded');
+  }
   private driving() {
     const mode = this.toolMode, key = `${this.ds.geoRev}|${this.ds.rev}|${mode}`;
     if (this.driver?.key === key) return this.driver;
-    const m = modeOf({ route: mode }), router = new Router(this.ds, m), have = this.roadsHave.filter(h => h.mode === mode).map(h => h.bbox);
+    const m = modeOf({ route: mode }), router = new Router(this.ds, m), have = this.roadsHave.filter(h => h.mode === mode || h.mode === ANY).map(h => h.bbox);
     const d = new Driver(this.ds, router, buildFlow(this.ds, m), p => have.some(b => b[0] <= p[0] && b[1] <= p[1] && b[2] >= p[0] && b[3] >= p[1]));
     return (this.driver = { key, router, d });
   }
@@ -448,7 +560,7 @@ export class App {
    * Check the roads a plan would split against the OSM database and ask the user.
    * `plan` runs again whenever a road turns out to have changed.
    */
-  private async confirmSplits<P>(plan: () => { plan: P; cuts: Map<number, number[]> } | null): Promise<P | null> {
+  private async confirmSplits<P>(plan: () => { plan: P; cuts: Map<number, number[]> } | null, turns = true): Promise<P | null> {
     for (let round = 0; round < 4; round++) {
       const p = plan();
       if (!p) return null;
@@ -456,8 +568,8 @@ export class App {
       const changed = await this.job('Checking the roads to split', () => prepareSplit(this.backend, this.ds, [...p.cuts.keys()]));
       if (!changed) return null;
       if (changed.length) continue;
-      const roads = [...p.cuts.keys()].map(w => ({ name: this.ds.way(w)?.tags?.name ?? this.ds.way(w)?.tags?.ref ?? `Unnamed road (${w})`, relations: this.ds.parents('way', w).length }));
-      const ok = await new Promise<boolean>(answer => { this.dialog = { kind: 'split', roads, answer }; this.emit(); });
+      const roads = [...p.cuts.keys()].map(w => ({ name: label(this.ds.way(w)?.tags) ?? `Unnamed road (${w})`, uses: usesOf(this.ds.parents('way', w)) }));
+      const ok = await new Promise<boolean>(answer => { this.dialog = { kind: 'split', roads, turns, answer }; this.emit(); });
       this.dialog = null; this.emit();
       return ok ? p.plan : null;
     }
@@ -490,10 +602,12 @@ export class App {
     const { r, legs, i } = find();
     if (i < 1 || !legs[i].gapBefore) return;
     const ends = [legs[i - 1], legs[i]].flatMap(l => [l.nodes[0], l.nodes.at(-1)!]).map(n => this.ds.coord(n)).filter(Boolean) as LonLat[];
-    if (!(await this.roadsFor(r, ends, 'Loading roads around the gap'))) return;
+    // Where the two roads cross, nothing is missing: the route just turns off partway.
+    const turn = () => { const f = find(), t = planTurn(this.ds, f.r, f.i); return t?.legal ? t : null; };
+    if (!turn() && !(await this.roadsFor(r, ends, 'Loading roads around the gap'))) return;
     let failed = false;
     const plan = await this.confirmSplits(() => {
-      const f = find(), p = planGap(this.ds, f.r, f.i, prefer => this.router(f.r, prefer));
+      const f = find(), p = turn() ?? planGap(this.ds, f.r, f.i, prefer => this.router(f.r, prefer)) ?? planTurn(this.ds, f.r, f.i);
       if (!p) { failed = true; return null; }
       return { plan: p, cuts: cutsFor(this.ds, p.path, false) };
     });
@@ -698,5 +812,11 @@ export class App {
     this.clampSelection(); this.saveDraft(); this.emit();
   }
   stopNodes(): OsmNode[] { return ([...this.ds.all('node')] as OsmNode[]).filter(n => n.tags && (isPlatformTags(n.tags) || isStopTags(n.tags))); }
+}
+/** "3 routes, 1 turn restriction, 1 boundary": what else a road belongs to. */
+function usesOf(rs: OsmRelation[]): string {
+  const names: Record<string, string> = { restriction: 'turn restriction', multipolygon: 'area', route: 'route', boundary: 'boundary' }, n = new Map<string, number>();
+  for (const r of rs) { const t = r.tags?.type ?? 'other', k = names[t] ?? (t === 'other' ? 'other relation' : `“${t}” relation`); n.set(k, (n.get(k) ?? 0) + 1); }
+  return [...n].map(([k, c]) => `${c} ${c === 1 ? k : k.endsWith('y') ? k.slice(0, -1) + 'ies' : k + 's'}`).join(', ');
 }
 export { colorOf, masterOf };

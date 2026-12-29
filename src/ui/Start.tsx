@@ -3,6 +3,7 @@ import type { App } from '../app';
 import type { Choice } from '../model/drive';
 import { MODES } from '../model/modes';
 import { keyOf } from '../osm/types';
+import { label } from './lang';
 import { Badge, count, routeTitle } from './parts';
 
 /** Keys while laying a route. They go by position on the keyboard, so any layout works. Returns true when the key was used. */
@@ -26,17 +27,19 @@ export function driveKey(app: App, e: KeyboardEvent): boolean {
 export function PickPanel({ app }: { app: App }) {
   const p = app.picked, [ref, setRef] = useState('');
   useEffect(() => setRef(''), [p?.type, p?.id]);
+  const close = () => (app.tool === 'pick' ? app.setTool('none') : app.unpick());
   const t = p && app.ds.get(keyOf(p.type, p.id))?.tags;
   return (
-    <section className="card" aria-label="Start on the map">
+    <section className="card" aria-label="Start on the map" onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } }}>
       {!p && <p>{app.view().zoom < 13 ? 'Zoom in to load roads and stops.' : 'Click a stop or a road to see its routes, and to start a new one there.'}</p>}
-      <div className="row"><label className="row grow">Route type<select value={app.startMode} onChange={e => app.setStartMode(e.target.value)}>{MODES.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</select></label><button className="quiet" onClick={() => app.setTool('none')} aria-label="Close">✕</button></div>
+      <div className="row"><label className="row grow">Route type<select value={app.startMode} onChange={e => app.setStartMode(e.target.value)}>{MODES.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</select></label><button className="quiet" onClick={close} aria-label="Close">✕</button></div>
       {p && <>
-        <h2>{t?.name ?? t?.ref ?? (p.type === 'way' ? 'Unnamed road' : 'Unnamed stop')}</h2>
+        <h2>{label(t ?? undefined) ?? (p.type === 'way' ? 'Unnamed road' : 'Unnamed stop')}</h2>
         <form className="row" onSubmit={e => { e.preventDefault(); app.startNew(ref); }}>
           <input autoFocus key={p.type + p.id} aria-label="Number of the new route" placeholder="Number of a new route" value={ref} onChange={e => setRef(e.target.value)} />
           <button className="main">Start here</button>
         </form>
+        {p.type === 'way' && <button onClick={() => app.startSplit(p.id)}>Split this road</button>}
         <p>{p.routes.length ? `${count(p.routes.length, 'route')} ${p.routes.length === 1 ? 'uses' : 'use'} this ${p.type === 'way' ? 'road' : 'stop'}` : p.checking ? '' : `No routes use this ${p.type === 'way' ? 'road' : 'stop'} yet`}{p.checking && ' Checking with OSM…'}</p>
         <ul>{p.routes.map(id => { const r = app.ds.relation(id); return r && <li key={id}><button onMouseEnter={() => app.set({ hover: id })} onMouseLeave={() => app.set({ hover: null })} onClick={() => app.open(id)}><Badge r={r} /><span>{routeTitle(r)}</span></button></li>; })}</ul>
       </>}
@@ -47,7 +50,7 @@ export function PickPanel({ app }: { app: App }) {
 export function DrivePanel({ app }: { app: App }) {
   const v = app.drive!, laid = v.steps.flat(), km = laid.reduce((s, e) => s + e.len, 0) / 1000;
   useEffect(() => { (document.activeElement as HTMLElement | null)?.blur?.(); }, []); // the keys belong to the map now
-  const name = (w: number) => app.ds.way(w)?.tags?.name ?? app.ds.way(w)?.tags?.ref ?? 'Unnamed road';
+  const name = (w: number) => label(app.ds.way(w)?.tags) ?? 'Unnamed road';
   const where = (c: Choice, edges: number) => {
     const p = c.points.find(x => x.edges === edges), own = new Set(c.edges.slice(0, edges).map(e => name(e.way))), x = p && [...new Set(p.cross.map(name))].filter(n => !own.has(n) && n !== 'Unnamed road');
     return c.open && edges === c.edges.length ? 'end of the loaded roads' : x?.length ? x.slice(0, 2).join(', ') : p && !p.cross.length ? 'end of the road' : 'next intersection';

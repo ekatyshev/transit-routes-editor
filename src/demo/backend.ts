@@ -38,6 +38,9 @@ export class DemoBackend implements Backend {
     const m = modeOf({ route: mode });
     return [...this.withNodes(([...this.ds.all('way')] as OsmWay[]).filter(w => wayCost(w.tags, m) > 0 && this.inside(w, b))), ...this.copy(([...this.ds.all('relation')] as OsmRelation[]).filter(r => r.tags?.type === 'restriction'))];
   }
+  async streets(b: BBox) {
+    return [...this.withNodes(([...this.ds.all('way')] as OsmWay[]).filter(w => this.inside(w, b))), ...await this.stops(b), ...this.copy(([...this.ds.all('relation')] as OsmRelation[]).filter(r => this.inside(r, b)))];
+  }
   async roadsAlong(_l: LonLat[], mode: string) { return this.roads(this.world, mode); }
   private area(): Area {
     const n = [...this.ds.all('node')] as OsmNode[], x = n.map(i => i.lon), y = n.map(i => i.lat), p = 0.001;

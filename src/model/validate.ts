@@ -3,7 +3,7 @@ import { keyOf, type OsmElement, type OsmRelation, type Tags } from '../osm/type
 import { autoName, createMaster, masterOf } from './create';
 import { canonicalRole, classify, guessSchema, servedStops } from './members';
 import { FALLBACK, modeOf } from './modes';
-import { countGaps, repairOrder, stopPositions, stopsFirst } from './paths';
+import { countGaps, planTurn, repairOrder, stopPositions, stopsFirst } from './paths';
 import { onewayFor, traceLine, traceRoute } from './trace';
 
 /** `blocker` is only for things the OSM API itself refuses. Everything else is advice and never stops an upload. */
@@ -54,7 +54,7 @@ export function validateRoute(ds: Dataset, r: OsmRelation): Issue[] {
       const repair = repairOrder(ds, r);
       out.push({
         code: 'gaps', severity: 'warning', title: plural(gaps.length, 'gap') + ' in the path', members: gaps.map(l => l.index),
-        detail: gaps.some(l => l.joinsMidway) ? 'At least one road is joined in the middle, so it has to be split.' : undefined,
+        detail: legs.some((l, i) => l.gapBefore && planTurn(ds, r, i)) ? 'The route turns off partway along a road, so the road has to be split there.' : undefined,
         ...(repair && { bulk: repair.complete, fix: { label: repair.label, run: tx => tx.members(r.id, ms => stopsFirst(ds, ms, repair.ways)) } }),
       });
     }

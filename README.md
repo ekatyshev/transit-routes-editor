@@ -18,6 +18,17 @@ npm run build && npm run preview &     # then, in the same place:
 npm run e2e                            # the whole app in Chrome, on the sample town
 ```
 
+## Clicking on the map
+
+Zoomed in to a few streets, stops and roads can be clicked without choosing a tool. With no route open, a click shows the routes
+that use it. With a route open, a click adds it, or selects it when it is already there; `Delete` takes the selected member out.
+
+## Splitting roads
+
+Where a route turns off partway along a road, the Ways tab offers "Split there", which keeps only the part that is driven.
+"Split…" on any way lets you choose the point yourself. Routes, areas and boundaries keep all parts in order;
+turn restrictions and similar relations keep the part at their junction.
+
 ## Drawing a route from the keyboard
 
 "Pick on map" (or `N`), then click a stop or a road: you see the routes that use it and can start a new one there.

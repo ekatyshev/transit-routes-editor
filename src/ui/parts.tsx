@@ -1,6 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import type { App } from '../app';
 import { colorOf, modeOf } from '../model/modes';
+import { ends, shown } from './lang';
 import type { OsmRelation } from '../osm/types';
 
 export const useApp = (app: App) => useSyncExternalStore(app.subscribe, app.snapshot);
@@ -17,7 +18,7 @@ export function Badge({ r }: { r: OsmRelation }) {
 }
 export const routeTitle = (r: OsmRelation) => {
   const t = r.tags ?? {};
-  return t.from && t.to ? `${t.from} – ${t.to}` : t.name || `Relation ${r.id > 0 ? r.id : '(new)'}`;
+  return ends(t) ?? (shown(t, 'name') || `Relation ${r.id > 0 ? r.id : '(new)'}`);
 };
 export function Modal({ title, onClose, children, foot, wide }: { title: string; onClose: () => void; children: ReactNode; foot?: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
