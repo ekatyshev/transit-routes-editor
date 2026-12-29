@@ -223,7 +223,7 @@ export class SandboxBackend extends LiveBackend {
     return (await this.map(t.bbox, signal)).filter(e => isWanted(e, modes));
   }
   override async geometry(want: Wanted, _s: AbortSignal, onPart: (e: Incoming[]) => void) {
-    for (const id of want.routes) onPart(await this.full(id));
+    for (const part of chunk(want.routes, 4)) await Promise.all(part.map(async id => onPart(await this.full(id))));
   }
   override async stops(b: BBox, signal: AbortSignal) { return this.map(b, signal); }
   override async roads(b: BBox, _m: string, signal: AbortSignal) { return this.map(b, signal); }

@@ -90,7 +90,7 @@ function Line({ app, master, items, open, toggle }: { app: App; master: OsmRelat
     <div className="top-row">
       <input type="checkbox" aria-label={`Select all variants of ${name}`} checked={on === items.length} ref={e => { if (e) e.indeterminate = on > 0 && on < items.length; }} onChange={check} />
       <button className="linehead" aria-expanded={open} onClick={toggle}>
-        <Badge r={master} />
+        <Badge r={modeOf(master.tags).id === 'other' ? { ...master, tags: { ...master.tags, route_master: items[0].tags?.route ?? '' } } : master} />
         <span className="t" title={title}>{name}</span><span className="more-of" aria-label={count(total, 'variant')}>{open ? '▾' : '▸'} {total}</span><span className="grow" />
         {bad > 0 && <span className="flag" title={`${count(bad, 'variant')} with problems`}>{bad}</span>}
       </button>
