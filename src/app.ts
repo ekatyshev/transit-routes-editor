@@ -143,7 +143,18 @@ export class App {
     if (this.langs.rev !== this.ds.rev) this.langs = { rev: this.ds.rev, list: languages(([...this.ds.all('relation')] as OsmRelation[]).map(r => (/^route(_master)?$/.test(r.tags?.type ?? '') ? r.tags : undefined))) };
     return this.langs.list;
   }
-  toggleMode(id: string) { this.modes.has(id) ? this.modes.delete(id) : this.modes.add(id); this.modes = new Set(this.modes); this.emit(); }
+  /** Route types among the listed routes, with the number of routes of each. */
+  foundModes() {
+    const n = new Map<string, number>();
+    for (const i of this.listed) { const r = this.ds.relation(i); if (r) { const m = modeOf(r.tags).id; n.set(m, (n.get(m) ?? 0) + 1); } }
+    return MODES.flatMap(m => (n.has(m.id) ? [{ ...m, routes: n.get(m.id)! }] : []));
+  }
+  private shows(r: OsmRelation) { const m = modeOf(r.tags).id; return m === 'other' || this.modes.has(m); }
+  toggleMode(id: string) {
+    this.modes = new Set(this.modes); this.modes.has(id) ? this.modes.delete(id) : this.modes.add(id); this.emit();
+    // Routes of a type that was off were listed but not drawn. A drawing under way takes them in by itself.
+    if (this.modes.has(id) && !this.busy && this.undrawn().length) this.job('Drawing routes', s => this.draw(s));
+  }
   async loadView() {
     const { bbox } = this.view();
     this.area = null;
@@ -159,9 +170,9 @@ export class App {
   }
   clearArea() { this.area = null; this.emit(); }
   private async loadRoutes(t: Target, label: string): Promise<boolean> {
-    if (!this.modes.size) { this.say('Choose at least one route type first'); return false; }
     return !!(await this.job(label, async signal => {
-      const els = await this.backend.routes(t, [...this.modes], signal);
+      // Every type is asked for, so that the filter can offer those that exist here.
+      const els = await this.backend.routes(t, MODES.map(m => m.id), signal);
       this.ds.load(els, 'overpass');
       const ids = els.filter(e => e.type === 'relation' && e.tags?.type === 'route').map(e => e.id);
       const edited = [...this.ds.edits].flatMap(([k, e]) => (e?.type === 'relation' && isRoute(e.tags) ? [e.id] : []));
@@ -169,24 +180,27 @@ export class App {
       this.checked = new Set([...this.checked].filter(i => this.listed.includes(i)));
       this.emit();
       if (!ids.length) { this.say('No routes of these types here'); return true; }
-      const want: Wanted = { routes: [], node: [], way: [], relation: [] }, asked = new Set<string>();
-      for (const id of ids) {
-        const lack = (this.ds.relation(id)?.members ?? []).filter(m => !this.ds.base.has(keyOf(m.type, m.ref)));
-        if (lack.length) want.routes.push(id);
-        for (const m of lack) { const k = keyOf(m.type, m.ref); if (!asked.has(k)) { asked.add(k); want[m.type].push(m.ref); } }
-      }
-      if (asked.size) {
-        let got = 0;
-        this.busy = `Drawing ${want.routes.length} routes`; this.emit();
-        const draw = this.backend.geometry(want, signal, part => {
-          this.ds.load(part, 'overpass'); got += part.length;
-          this.busy = `Drawing ${want.routes.length} routes, ${Math.min(99, Math.round((100 * got) / asked.size))}%`; this.emit();
-        });
-        // Without the rest the list still works, and opening a route reads it in full from OSM.
-        await draw.catch(e => { if (signal.aborted) throw e; this.say('The routes are listed, but not all could be drawn in full. Open a route to read it from OSM', 'error'); });
-      }
+      await this.draw(signal);
       return true;
     }));
+  }
+  /** Routes shown in the list of which some members have not been read. */
+  private undrawn() { return this.listed.filter(i => { const r = this.ds.relation(i); return i > 0 && r && this.shows(r) && this.lacking(i).length; }); }
+  private async draw(signal: AbortSignal) {
+    const tried = new Set<number>();
+    // Again while types are switched on in the filter meanwhile.
+    for (let ids; (ids = this.undrawn().filter(i => !tried.has(i))).length; ) {
+      const want: Wanted = { routes: ids, node: [], way: [], relation: [] }, asked = new Set<string>();
+      for (const id of ids) { tried.add(id); for (const m of this.lacking(id)) { const k = keyOf(m.type, m.ref); if (!asked.has(k)) { asked.add(k); want[m.type].push(m.ref); } } }
+      let got = 0;
+      this.busy = `Drawing ${ids.length} routes`; this.emit();
+      const draw = this.backend.geometry(want, signal, part => {
+        this.ds.load(part, 'overpass'); got += part.length;
+        this.busy = `Drawing ${ids.length} routes, ${Math.min(99, Math.round((100 * got) / asked.size))}%`; this.emit();
+      });
+      // Without the rest the list still works, and opening a route reads it in full from OSM.
+      try { await draw; } catch (e) { if (signal.aborted) throw e; this.say('The routes are listed, but not all could be drawn in full. Open a route to read it from OSM', 'error'); return; }
+    }
   }
   findAreas(q: string) { return this.job('Searching areas', s => this.backend.findAreas(q, s)); }
   async areasHere() {
@@ -200,7 +214,7 @@ export class App {
   routes(): OsmRelation[] {
     const q = this.query.trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean);
     return this.listed.map(i => this.ds.relation(i)).filter((r): r is OsmRelation => !!r)
-      .filter(r => { const m = modeOf(r.tags).id; return m === 'other' || this.modes.has(m); })
+      .filter(r => this.shows(r))
       .filter(r => { if (!words.length) return true; const t = r.tags ?? {}, s = [t.ref, r.id, ...[t, masterOf(this.ds, r.id)?.tags ?? {}].flatMap(t => Object.entries(t)).flatMap(([k, v]) => (/^(name|from|to|operator|network)(:|$)/.test(k) ? [v] : []))].join(' ').toLowerCase(); return words.every(w => s.includes(w)); })
       .filter(r => !this.onlyIssues || ['warning', 'blocker'].includes(worst(this.issuesOf(r.id))))
       .sort((a, b) => (a.tags?.ref ?? '\uffff').localeCompare(b.tags?.ref ?? '\uffff', undefined, { numeric: true }) || (a.tags?.name ?? '').localeCompare(b.tags?.name ?? ''));

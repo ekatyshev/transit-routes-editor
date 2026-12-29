@@ -22,6 +22,15 @@ try {
     await p.getByLabel('Filter routes').fill(''); await p.getByLabel('Only with problems').check();
     assert.ok(await p.locator('.rows .item').count() < await st(() => app.listed.length)); await p.getByLabel('Only with problems').uncheck();
   });
+  await step('offers the route types found here, with icons', async () => {
+    const want = await st(() => [...new Set(app.listed.map(i => app.ds.relation(i).tags.route))].sort()); assert.ok(want.length >= 3 && want.length < 13);
+    await p.getByRole('button', { name: 'All route types' }).click(); const chips = p.locator('.modes button'); assert.equal(await chips.count(), want.length); assert.equal(await p.locator('.modes button .mode-icon').count(), want.length); await shot('1d-types');
+    await chips.filter({ hasText: 'Tram' }).click(); assert.equal(await p.locator('.rows [data-mode=tram]').count(), 0); assert.equal(await chips.count(), want.length);
+    // A type that is off stays on offer after reading an area again, and its routes are drawn once it is on.
+    await p.getByRole('button', { name: /^Show routes in/ }).click(); await idle(); assert.equal(await chips.count(), want.length); assert.equal(await p.locator('.rows [data-mode=tram]').count(), 0);
+    await chips.filter({ hasText: 'Tram' }).click(); await idle(); assert.equal(await p.locator('.rows [data-mode=tram]').count(), 1);
+    assert.ok(await st(() => { const r = app.routes().find(r => r.tags.route === 'tram'); return r.members.every(m => app.ds.get(m.type[0] + m.ref)); })); await p.getByRole('button', { name: 'All route types' }).click();
+  });
   await step('shows the variants of a line on the right', async () => {
     await row('Bus 2').click(); await idle(); const v = p.locator('.panel nav .item'); assert.equal(await v.count(), 2); assert.equal(await p.locator('.panel nav .item.on').count(), 1);
     const a = await st(() => app.selected); await p.locator('.panel nav .item:not(.on) > button').click(); await idle(); const b = await st(() => app.selected); assert.notEqual(a, b);

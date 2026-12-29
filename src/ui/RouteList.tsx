@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import type { App } from '../app';
 import { masterOf } from '../model/create';
-import { modeOf, MODES } from '../model/modes';
+import { modeOf } from '../model/modes';
 import { worst } from '../model/validate';
 import type { Area } from '../osm/backend';
 import type { OsmRelation } from '../osm/types';
 import { shown } from './lang';
+import { ModeIcon } from './ModeIcon';
 import { Badge, count } from './parts';
 import { RouteItem } from './RouteItem';
 
@@ -13,6 +14,7 @@ import { RouteItem } from './RouteItem';
 export function RouteList({ app, covered }: { app: App; covered: boolean }) {
   const [q, setQ] = useState(''), [found, setFound] = useState<Area[] | null>(null), [showModes, setShowModes] = useState(false);
   const rows = app.routes(), all = rows.length > 0 && rows.every(r => app.checked.has(r.id));
+  const types = app.foundModes(), on = types.filter(m => app.modes.has(m.id)).length;
   const b = app.view().bbox, l = app.loadedView;
   const moved = !!l && (b[0] < l[0] - 1e-9 || b[1] < l[1] - 1e-9 || b[2] > l[2] + 1e-9 || b[3] > l[3] + 1e-9);
   const choose = (a: Area) => { setFound(null); setQ(a.name); app.loadArea(a); };
@@ -41,10 +43,10 @@ export function RouteList({ app, covered }: { app: App; covered: boolean }) {
       <section className="filter">
         <input aria-label="Filter routes" placeholder="Filter by number, name, operator" value={app.query} onChange={e => app.set({ query: e.target.value })} />
         <div className="row">
-          <button className="link" aria-expanded={showModes} onClick={() => setShowModes(!showModes)}>{app.modes.size === MODES.length ? 'All route types' : `${app.modes.size} of ${MODES.length} types`} {showModes ? '▴' : '▾'}</button>
+          {types.length > 0 ? <button className="link" aria-expanded={showModes} onClick={() => setShowModes(!showModes)}>{on === types.length ? 'All route types' : `${on} of ${count(types.length, 'type')}`} {showModes ? '▴' : '▾'}</button> : <span />}
           <label><input type="checkbox" checked={app.onlyIssues} onChange={e => app.set({ onlyIssues: e.target.checked })} />Only with problems</label>
         </div>
-        {showModes && <div className="modes">{MODES.map(m => <button key={m.id} aria-pressed={app.modes.has(m.id)} style={{ '--c': m.color } as any} onClick={() => app.toggleMode(m.id)}>{m.label}</button>)}</div>}
+        {showModes && types.length > 0 && <div className="modes">{types.map(m => <button key={m.id} aria-pressed={app.modes.has(m.id)} title={count(m.routes, 'route')} style={{ '--c': m.color } as any} onClick={() => app.toggleMode(m.id)}><ModeIcon mode={m.id} />{m.label}</button>)}</div>}
       </section>
       <div className="row head">
         <label><input type="checkbox" checked={all} disabled={!rows.length} onChange={() => app.checkAll(all ? [] : rows.map(r => r.id))} />{app.checked.size ? `${app.checked.size} selected` : count(groups.length, 'route')}</label>
