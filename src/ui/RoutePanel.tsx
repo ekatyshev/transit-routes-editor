@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { App } from '../app';
 import { masterOf } from '../model/create';
-import { guessSchema, memberPoint, stopEntries, type StopEntry } from '../model/members';
+import { guessSchema, memberPoint, servedStops, stopEntries, type StopEntry } from '../model/members';
 import { colorOf, modeOf, MODES } from '../model/modes';
 import { planTurn, routeLength } from '../model/paths';
 import { legCoords, linksOf, traceRoute, type Link } from '../model/trace';
@@ -49,7 +49,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
         {([['stops', `Stops ${stops.length}`], ['ways', `Ways ${legs.length}`], ['info', 'Info']] as const).map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{t}</button>)}
       </div>
       <div className="scroll">
-        {tab === 'stops' && <Stops app={app} stops={stops} />}
+        {tab === 'stops' && <Stops app={app} r={r} stops={stops} />}
         {tab === 'ways' && <Ways app={app} r={r} />}
         {tab === 'info' && <TagEditor key={r.id + JSON.stringify(r.tags)} lang={app.lang} tags={r.tags ?? {}} onSave={t => app.setTags(t)} />}
       </div>
@@ -75,18 +75,20 @@ function Issues({ app, list }: { app: App; list: Issue[] }) {
   );
 }
 
-function Stops({ app, stops }: { app: App; stops: StopEntry[] }) {
+function Stops({ app, r, stops }: { app: App; r: OsmRelation; stops: StopEntry[] }) {
   const drag = useRef<number | null>(null), [over, setOver] = useState<number | null>(null), on = useRef<HTMLLIElement>(null);
   useEffect(() => { on.current?.scrollIntoView({ block: 'nearest' }); }, [app.member]);
   if (!stops.length) return <p className="empty">Zoom in and click the platforms on the map in travel order. The path can then be built for you.</p>;
+  // Numbered as on the map: a stop position and its platform are one stop, so the second of them gets a plain dot.
+  const number = new Map(servedStops(app.ds, r).map((s, i) => [s.entries[0].index, i + 1]));
   return (
     <ol className="stops">
       {stops.map((s, k) => (
-        <li key={s.index + ':' + s.member.ref} ref={app.member === s.index ? on : undefined} className={(app.member === s.index ? 'on ' : '') + (over === s.index ? 'over ' : '') + s.cls}
+        <li key={s.index + ':' + s.member.ref} ref={app.member === s.index ? on : undefined} className={(app.member === s.index ? 'on ' : '') + (over === s.index ? 'over ' : '')}
           draggable onDragStart={() => { drag.current = s.index; }} onDragOver={e => { e.preventDefault(); setOver(s.index); }} onDragEnd={() => setOver(null)} onDrop={() => { setOver(null); if (drag.current !== null) app.move(drag.current, s.index); drag.current = null; }}>
-          <button className="text" onClick={() => { app.set({ member: s.index, range: null }); if (s.at) app.flyTo(s.at); }}>
+          {number.has(s.index) ? <span className="num">{number.get(s.index)}</span> : <span className="num dot" />}
+          <button className="text" title={s.member.role || 'no role'} onClick={() => { app.set({ member: s.index, range: null }); if (s.at) app.flyTo(s.at); }}>
             {shown(app.ds.get(keyOf(s.member.type, s.member.ref))?.tags, 'name') || s.name || (app.ds.get(keyOf(s.member.type, s.member.ref)) ? 'Unnamed stop' : app.ds.isDeleted(keyOf(s.member.type, s.member.ref)) ? 'Deleted in OSM' : 'Not downloaded')}
-            <small>{s.member.role || 'no role'}</small>
           </button>
           {app.member === s.index && <span className="acts">
             <button title="Move up" disabled={!k} onClick={() => app.move(s.index, stops[k - 1].index)}>↑</button>

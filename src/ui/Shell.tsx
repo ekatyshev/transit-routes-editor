@@ -11,8 +11,10 @@ import { RouteList } from './RouteList';
 import { DrivePanel, driveKey, PickPanel } from './Start';
 import { RoutePanel } from './RoutePanel';
 
-const icon = (d: string) => <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
+const icon = (d: string, size = 20) => <svg viewBox={`0 0 ${size} ${size}`} width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
 const UNDO = icon('M7.500 4 3.500 8l4 4M3.500 8h8.500a4.300 4.300 0 0 1 0 8.600H8'), REDO = icon('M12.500 4l4 4-4 4M16.500 8H8a4.300 4.300 0 0 0 0 8.600h4');
+// "language" from Heroicons (MIT)
+const LANGUAGE = icon('m10.500 21 5.250-11.250L21 21m-9-3h7.500M3 5.621a48.474 48.474 0 0 1 6-.371m0 0c1.120 0 2.233.038 3.334.114M9 5.250V3m3.334 2.364C11.176 10.658 7.690 15.080 3 17.502m9.334-12.138c.896.061 1.785.147 2.666.257m-4.589 8.495a18.023 18.023 0 0 1-3.827-5.802', 24);
 const GEAR = (() => { // eight teeth around a hub
   const p: string[] = []; for (let i = 0; i < 8; i++) for (const [a, r] of [[-15, 6], [-9, 8], [9, 8], [15, 6]] as const) { const t = (i * 45 + a) * Math.PI / 180; p.push(`${(10 + r * Math.sin(t)).toFixed(2)} ${(10 - r * Math.cos(t)).toFixed(2)}`); }
   return icon(`M${p.join('L')}ZM12.600 10a2.600 2.600 0 1 1-5.200 0 2.600 2.600 0 0 1 5.200 0Z`);
@@ -83,7 +85,9 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
         {app.backend.name === 'sandbox' && <span className="tag">Practice server</span>}
         {!app.canSave && <span className="tag" title="Saving to OpenStreetMap is switched off for now. Choose the practice server in Settings to save">Saving is off</span>}
         <span className="grow" />
-        {langs.length > 0 && <label className="lang">Names in<select value={app.lang} onChange={e => app.setLanguage(e.target.value)}><option value="">local language</option>{langs.map(l => <option key={l} value={l}>{languageName(l)}</option>)}</select></label>}
+        <label className={'lang' + (app.lang ? ' set' : '')} title={!langs.length ? 'The listed routes have names in one language only' : app.lang ? `Names in ${languageName(app.lang)}` : 'Language of names: local'}>
+          {LANGUAGE}<select aria-label="Language of names" disabled={!langs.length} value={app.lang} onChange={e => app.setLanguage(e.target.value)}><option value="">Local language</option>{langs.map(l => <option key={l} value={l}>{languageName(l)}</option>)}</select>
+        </label>
         <button className="quiet icon" disabled={!stepBack} onClick={() => app.undo()} aria-label="Undo" title={stepBack ? `Undo: ${stepBack}` : 'Undo'}>{UNDO}</button>
         <button className="quiet icon" disabled={!stepOn} onClick={() => app.redo()} aria-label="Redo" title={stepOn ? `Redo: ${stepOn}` : 'Redo'}>{REDO}</button>
         {!demo && <button className="quiet icon" onClick={() => app.set({ dialog: { kind: 'settings' } })} aria-label="Settings" title="Settings">{GEAR}</button>}

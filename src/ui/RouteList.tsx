@@ -74,7 +74,7 @@ function Line({ app, master, items }: { app: App; master: OsmRelation; items: Os
       <input type="checkbox" aria-label={`Select all variants of ${name}`} checked={on === items.length} ref={e => { if (e) e.indeterminate = on > 0 && on < items.length; }} onChange={check} />
       <button aria-current={!!current || undefined} onClick={() => app.open((current ?? items[0]).id, true)}>
         <Badge r={modeOf(master.tags).id === 'other' ? { ...master, tags: { ...master.tags, route_master: items[0].tags?.route ?? '' } } : master} />
-        <span className="t" title={title}>{name}</span><span className="more-of" aria-label={count(total, 'variant')}>{total}</span>
+        <span className="t" title={title}>{name}</span>
         {edited && <span className="edited" role="img" aria-label="Edited" title="Edited, not saved yet" />}<span className="grow" />
         {bad.length > 0 && <span className={'flag' + (bad.includes('blocker') ? ' stop' : '')} title={`${count(bad.length, 'variant')} with problems`}>{bad.length}</span>}
       </button>

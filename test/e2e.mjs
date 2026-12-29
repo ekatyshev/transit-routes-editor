@@ -30,6 +30,11 @@ try {
     await p.evaluate(([a, b]) => { app.open(null); app.listed = app.listed.filter(i => i !== a); app.ds.base.delete('r' + a); app.ds.touch(); app.open(b); }, [a, b]);
     await p.waitForFunction(() => document.querySelectorAll('.panel nav .item').length === 2); await p.waitForTimeout(500); await shot('1b-variants'); await p.evaluate(a => { app.listed = [...app.listed, a]; app.emit(); }, a); await p.keyboard.press('Escape');
   });
+  await step('numbers the stops as on the map', async () => {
+    await row('Bus 2').click(); await idle(); const list = await p.locator('.stops .num:not(.dot)').allTextContents(), n = list.length; assert.deepEqual(list, Array.from({ length: n }, (_, i) => String(i + 1))); assert.ok(n > 5);
+    const off = await st(() => { const li = document.querySelector('.stops li:nth-child(2)'), c = li.querySelector('.num').getBoundingClientRect(), s = getComputedStyle(li, '::before'); return c.x + c.width / 2 - (li.getBoundingClientRect().x + parseFloat(s.left) + parseFloat(s.width) / 2); }); assert.ok(Math.abs(off) < 0.1);
+    await p.locator('.stops .text').nth(2).click(); await p.waitForTimeout(700); await shot('1c-stops'); await p.keyboard.press('Escape'); await p.keyboard.press('Escape');
+  });
   await step('fills a gap, asking before roads are split', async () => {
     await p.locator('.rows .item > button', { hasText: 'West Gate 1' }).first().click(); await idle(); assert.ok(await gaps());
     await p.waitForTimeout(1200); await shot('2-gap');
@@ -41,7 +46,7 @@ try {
   });
   await step('undo and redo', async () => { await p.getByRole('button', { name: 'Undo', exact: true }).click(); assert.ok(await gaps()); await p.getByRole('button', { name: 'Redo', exact: true }).click(); assert.ok(!(await gaps())); });
   await step('switches the language of names in the header', async () => {
-    const s = p.locator('header').getByLabel('Names in'); const l = await st(() => app.languages()[0]); assert.ok(l);
+    const s = p.locator('header').getByLabel('Language of names'); const l = await st(() => app.languages()[0]); assert.ok(l);
     await s.selectOption(l); assert.equal(await st(() => app.lang), l); assert.ok(await p.locator('.rows .line', { hasText: 'Buslinie' }).count()); await shot('2b-german'); await s.selectOption(''); assert.equal(await st(() => app.lang), '');
   });
   await step('builds a path from stops', async () => {
