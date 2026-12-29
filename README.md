@@ -32,8 +32,8 @@ The practice server (master.apis.dev.openstreetmap.org) needs its own account, a
 
 ## Fill the practice server
 
-`sandbox.html` uploads a prepared extract to the practice server with your sign-in there. It only adds objects, waits when the
-hourly limit is reached, and continues after a pause or a closed tab in the same browser. It never contacts the real OSM.
+`sandbox.html` uploads a prepared extract to the practice server with your sign-in there. A file with a
+`clear` box empties that area first, after showing what would be deleted. The page waits when the hourly limit is reached, and continues after a pause or a closed tab in the same browser. It never contacts the real OSM.
 The file is JSON, optionally gzipped; `CopyFile` in `src/sandbox/copy.ts` describes it.
 
 ## Publish on GitHub Pages
