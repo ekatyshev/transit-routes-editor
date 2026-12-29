@@ -1,6 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import type { App } from '../app';
 import { colorOf, modeOf } from '../model/modes';
+import { ModeIcon } from './ModeIcon';
 import { ends, shown } from './lang';
 import type { OsmRelation } from '../osm/types';
 
@@ -14,7 +15,7 @@ const lum = (hex: string) => {
 export const inkOn = (hex: string) => (lum(hex) > 0.3 ? '#14213d' : '#fff');
 export function Badge({ r }: { r: OsmRelation }) {
   const c = colorOf(r.tags);
-  return <span className="badge" style={{ background: c, color: inkOn(c) }} title={modeOf(r.tags).label}>{r.tags?.ref || '–'}</span>;
+  return <span className="badge" style={{ background: c, color: inkOn(c) }} title={modeOf(r.tags).label} data-mode={modeOf(r.tags).id}><ModeIcon mode={modeOf(r.tags).id} /><span>{r.tags?.ref || '–'}</span></span>;
 }
 export const routeTitle = (r: OsmRelation) => {
   const t = r.tags ?? {};

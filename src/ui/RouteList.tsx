@@ -66,7 +66,8 @@ export function RouteList({ app }: { app: App }) {
                   <input type="checkbox" aria-label={`Select ${r.tags?.ref ?? r.id}`} checked={app.checked.has(r.id)} onChange={() => app.toggleCheck(r.id)} />
                   <button onClick={() => app.open(r.id, true)}>
                     <Badge r={r} />
-                    <span className="t">{routeTitle(r)}<small>{modeOf(r.tags).label}{r.tags?.operator ? ` · ${shown(r.tags, 'operator')}` : ''}{app.ds.edits.has(k) ? ' · edited' : ''}</small></span>
+                    <span className="t" title={[routeTitle(r), [modeOf(r.tags).label, shown(r.tags, 'operator')].filter(Boolean).join(' · ')].join('\n')}>{routeTitle(r)}</span>
+                    {app.ds.edits.has(k) && <span className="edited" role="img" aria-label="Edited" title="Edited, not saved yet" />}<span className="grow" />
                     {w === 'warning' && <span className="flag" title={is.filter(i => i.severity === 'warning').map(i => i.title).join('\n')}>{is.filter(i => i.severity === 'warning').length}</span>}
                     {w === 'blocker' && <span className="flag stop" title={is[0].title}>!</span>}
                   </button>
@@ -82,14 +83,15 @@ export function RouteList({ app }: { app: App }) {
 
 function Line({ app, master, items, open, toggle }: { app: App; master: OsmRelation; items: OsmRelation[]; open: boolean; toggle: () => void }) {
   const on = items.filter(r => app.checked.has(r.id)).length, bad = items.filter(r => ['warning', 'blocker'].includes(worst(app.issuesOf(r.id)))).length, name = shown(master.tags, 'name') ?? `Line ${master.tags?.ref ?? ''}`;
-  const total = master.members.filter(m => m.type === 'relation').length;
+  const total = Math.max(items.length, master.members.filter(m => m.type === 'relation').length);
   const check = () => { const c = new Set(app.checked); for (const r of items) on === items.length ? c.delete(r.id) : c.add(r.id); app.checkAll([...c]); };
+  const title = [name, `${total > items.length ? `${items.length} of ${total} variants listed` : count(total, 'variant')}`].join('\n');
   return (
     <div className="top-row">
       <input type="checkbox" aria-label={`Select all variants of ${name}`} checked={on === items.length} ref={e => { if (e) e.indeterminate = on > 0 && on < items.length; }} onChange={check} />
-      <button className="linehead" style={{ paddingLeft: 3 }} aria-expanded={open} onClick={toggle}>
-        <span>{open ? '▾' : '▸'}</span><Badge r={master} />
-        <span className="t">{name}<small>{modeOf(master.tags).label} · {total > items.length ? `${items.length} of ${total} variants` : count(items.length, 'variant')}</small></span>
+      <button className="linehead" aria-expanded={open} onClick={toggle}>
+        <Badge r={master} />
+        <span className="t" title={title}>{name}</span><span className="more-of" aria-label={count(total, 'variant')}>{open ? '▾' : '▸'} {total}</span><span className="grow" />
         {bad > 0 && <span className="flag" title={`${count(bad, 'variant')} with problems`}>{bad}</span>}
       </button>
     </div>

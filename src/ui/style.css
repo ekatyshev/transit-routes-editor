@@ -32,12 +32,9 @@ a{color:inherit}small{display:block;color:var(--soft);font-size:13px;font-weight
 .head{padding:12px 14px 9px;border-bottom:1px solid var(--line);font-weight:600}.head button{padding:4px 7px 3px;font-size:14px}
 .rows{overflow:auto;flex:1}
 .empty{padding:18px;color:var(--soft)}
-.group{border-bottom:1px solid var(--line);padding-block:6px}.group>p{padding:2px 14px;font-size:13px;color:var(--soft);font-weight:600}
-.item{display:flex;align-items:center;padding-left:14px;content-visibility:auto;contain-intrinsic-size:auto 48px}
-.item>button{flex:1;display:flex;gap:9px;align-items:center;background:none;border-radius:0;text-align:left;padding:6px 14px 6px 3px}
+.item{content-visibility:auto;contain-intrinsic-size:auto 23px}
 .item:hover,.item:hover>button{background:var(--fill)}.item.on,.item.on>button{background:#fff3cf}
-.item .t{flex:1;overflow:hidden;text-overflow:ellipsis}.item small{overflow:hidden;text-overflow:ellipsis}
-.badge{display:inline-block;min-width:38px;max-width:76px;overflow:hidden;text-overflow:ellipsis;text-align:center;padding:4px 6px 2px;border-radius:4px;font-weight:750;font-size:14px;line-height:1.2;flex:none;white-space:nowrap}
+.badge{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:38px;max-width:92px;padding:4px 6px 2px;border-radius:4px;font-weight:750;font-size:14px;line-height:1.2;flex:none;white-space:nowrap}
 .flag{min-width:20px;height:20px;border-radius:10px;background:#ffe1d6;color:#8f2600;font-size:12px;font-weight:700;display:grid;place-items:center;padding-top:1px}.flag.stop{background:var(--red);color:#fff}
 main{position:relative}.map{position:absolute;inset:0}
 .hint,.busy{position:absolute;left:50%;translate:-50% 0;display:flex;gap:12px;align-items:center;background:var(--ink);color:#fff;padding:7px 8px 6px 14px;border-radius:7px;max-width:calc(100% - 24px)}
@@ -94,8 +91,13 @@ kbd{display:inline-block;font:inherit;font-size:13px;font-weight:700;line-height
 .card .warn{background:#fff3cf;color:var(--ink);padding:8px 10px;border-radius:6px}
 @media(max-width:640px){.card{right:12px;width:auto;max-height:60%}}
 .card>button{justify-self:start}.reading{position:absolute;bottom:44px;left:50%;translate:-50% 0;background:#ffffffe6;border-radius:6px;padding:4px 10px 3px;font-size:13px;color:var(--soft)}
-.linehead{display:flex;width:100%;align-items:center;gap:9px;padding:6px 14px;background:none;border-radius:0;text-align:left}.linehead>span:first-child{width:12px;color:var(--soft)}
-.group{padding-block:0}.group>.top-row{display:flex;align-items:center;padding-left:14px}.group>.top-row:hover,.group>.top-row:hover>button{background:var(--fill)}.group .item{padding-left:34px}.linehead .t{flex:1;overflow:hidden;text-overflow:ellipsis}
+.linehead,.item>button{flex:1;display:flex;align-items:center;gap:6px;background:none;border-radius:0;text-align:left;font-size:13px;font-weight:400;line-height:1.25;padding:3px 14px 2px 2px}
+.top-row,.item{display:flex;align-items:center;padding-left:14px}.group .item{padding-left:34px}.top-row:hover,.top-row:hover>button{background:var(--fill)}
+.rows .t{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rows .more-of{flex:none;color:var(--soft)}
+.rows .badge,.rows .flag{font-size:11px}.rows .badge{min-width:43px;padding:2px 4px 1px;gap:3px;border-radius:3px;font-weight:600}.rows .flag{min-width:16px;height:16px;flex:none}
+.rows input[type=checkbox]{width:12px;height:12px;margin-right:5px}
+.badge>span{overflow:hidden;text-overflow:ellipsis}.mode-icon{width:12px;height:12px;flex:none;margin-top:-2px}.rows .mode-icon{width:10px;height:10px;margin-top:-1px}
+.edited{width:6px;height:6px;border-radius:50%;background:var(--ink);flex:none}
 .ways li{position:relative;padding-right:52px}.ways .gap{margin-right:-52px;padding-right:52px}
 .rail{position:absolute;top:0;bottom:0;width:20px;pointer-events:none}.rail::before{content:"";position:absolute;left:8px;width:4px;top:0;bottom:0;background:var(--c)}
 .rail.first::before{top:50%}.rail.last::before{bottom:50%}.rail.first.last::before{display:none}.rail.missing::before{background:repeating-linear-gradient(var(--line) 0 4px,transparent 4px 8px)}

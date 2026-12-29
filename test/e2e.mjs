@@ -16,14 +16,14 @@ const gaps = () => st(() => app.issuesOf(app.selected).some(i => i.code === 'gap
 try {
   await p.goto(url);
   await p.waitForFunction(() => window.app?.listed.length > 5, null, { timeout: 20000 });
-  await step('lists the routes in view', async () => { assert.equal(await p.locator('.item').count() + await st(() => [...document.querySelectorAll('.linehead small')].reduce((n, e) => n + Number(e.textContent.match(/(\d+) variant/)[1]), 0)), await st(() => app.listed.length)); assert.ok(await p.locator('.linehead').count() >= 2); await p.waitForTimeout(1200); await shot('1-browse'); await expand(); assert.equal(await p.locator('.item').count(), await st(() => app.listed.length)); });
+  await step('lists the routes in view', async () => { assert.equal(await p.locator('.item').count() + await st(() => [...document.querySelectorAll('.linehead .more-of')].reduce((n, e) => n + Number(e.textContent.match(/\d+/)[0]), 0)), await st(() => app.listed.length)); assert.ok(await p.locator('.linehead').count() >= 2); await p.waitForTimeout(1200); await shot('1-browse'); await expand(); assert.equal(await p.locator('.item').count(), await st(() => app.listed.length)); });
   await step('filters by text and by problems', async () => {
     await p.getByLabel('Filter routes').fill('island vans'); assert.equal(await p.locator('.item').count(), 1);
     await p.getByLabel('Filter routes').fill(''); await p.getByLabel('Only with problems').check();
     assert.ok(await p.locator('.item').count() < await st(() => app.listed.length)); await p.getByLabel('Only with problems').uncheck();
   });
   await step('fills a gap, asking before roads are split', async () => {
-    await p.locator('.item > button', { hasText: /Town transit/ }).first().click(); await idle(); assert.ok(await gaps());
+    await p.locator('.item > button', { hasText: 'West Gate 1' }).first().click(); await idle(); assert.ok(await gaps());
     await p.waitForTimeout(1200); await shot('2-gap');
     await p.locator('.issues').getByRole('button', { name: /^Fill/ }).click();
     const ok = p.getByRole('button', { name: 'Split and continue' });
@@ -48,7 +48,7 @@ try {
     assert.deepEqual(await st(() => app.issuesOf(app.selected).filter(i => i.severity !== 'hint')), []); await shot('5-v2');
   });
   await step('creates the opposite direction', async () => {
-    await p.locator('.item > button', { hasText: 'Trolleybus' }).first().click(); await idle(); const n = await st(() => app.listed.length);
+    await p.locator('.item > button', { has: p.locator('[data-mode=trolleybus]') }).first().click(); await idle(); const n = await st(() => app.listed.length);
     await p.getByRole('button', { name: /^More/ }).click(); await p.getByRole('button', { name: 'Create the opposite direction' }).click();
     await p.getByRole('button', { name: /^Create with/ }).waitFor(); await shot('6-opposite'); await p.getByRole('button', { name: /^Create with/ }).click();
     await p.waitForFunction(n => app.listed.length === n + 1, n); await p.waitForTimeout(800);
