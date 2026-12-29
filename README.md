@@ -53,6 +53,14 @@ The practice server (master.apis.dev.openstreetmap.org) needs its own account, a
 `clear` box empties that area first, after showing what would be deleted. The page waits when the hourly limit is reached, and continues after a pause or a closed tab in the same browser. It never contacts the real OSM.
 The file is JSON, optionally gzipped; `CopyFile` in `src/sandbox/copy.ts` describes it.
 
+For all of Tbilisi there is also `scripts/tbilisi_to_sandbox.py`, which downloads the current data itself, empties the area
+on the practice server after asking, and shows its progress. Start it again to continue after a stop.
+
+```sh
+pip install osm-to-sandbox
+python scripts/tbilisi_to_sandbox.py
+```
+
 ## Publish on GitHub Pages
 
 In the repository settings, under Pages, set the source to "GitHub Actions". Every push to `main` then publishes the site.
