@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import type { App } from '../app';
 import { MODES } from '../model/modes';
 import { fillTemplate, ruleFor, STYLES, type NameRule } from '../model/names';
@@ -45,7 +46,8 @@ function Routes({ app, s, set, left, setLeft }: { app: App; s: Settings; set: Se
     const { i, el } = at.current ?? {};
     if (i === undefined || !el || !rules?.[i]) return;
     const a = el.selectionStart ?? el.value.length, b = el.selectionEnd ?? a, v = `${el.value.slice(0, a)}{${k}}${el.value.slice(b)}`, c = a + k.length + 2;
-    edit(i, { template: v }); requestAnimationFrame(() => { el.focus(); el.setSelectionRange(c, c); });
+    flushSync(() => edit(i, { template: v })); // at once, so that typing goes on right after the field
+    el.focus(); el.setSelectionRange(c, c);
   };
   // Shown with a route from the list that this line would name; with made-up fields when there is none.
   const preview = (r: NameRule): string => {

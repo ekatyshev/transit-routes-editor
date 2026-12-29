@@ -17,7 +17,8 @@ const rule = (route: string, template: string, tag = ''): NameRule => ({ route, 
 export const STYLES: NameStyle[] = [
   { id: 'tbilisi', label: 'Tbilisi', example: { ref: '337', from: 'სადგურის მოედანი', to: 'აეროპორტი', via: '', operator: 'თბილისის სატრანსპორტო კომპანია', line: 'საბურთალოს ხაზი' }, rules: [
     rule('bus', 'მიკროავტობუსი #{ref}: {from} → {to}', 'colour=blue'),
-    rule('bus', 'ავტობუსი #{ref}: {from} → {to}'),
+    rule('bus', 'ავტობუსი #{ref}: {from} → {to}', 'ref'),
+    rule('bus', 'საქალაქთაშორისო ავტობუსი: {from} → {to}'), // intercity ones have no number
     rule('subway', '{line}: {from} → {to}'),
     rule('train', 'მატარებელი #{ref}: {from} → {to}'),
   ] },
