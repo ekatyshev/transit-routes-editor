@@ -30,6 +30,12 @@ To save directly, register an OAuth 2 application on openstreetmap.org (My Setti
 Enter the client ID in Settings, or set `VITE_OSM_CLIENT_ID` in `.env` for all visitors. It is not a secret.
 The practice server (master.apis.dev.openstreetmap.org) needs its own account, application and `VITE_OSM_SANDBOX_CLIENT_ID`.
 
+## Fill the practice server
+
+`sandbox.html` uploads a prepared extract to the practice server with your sign-in there. It only adds objects, waits when the
+hourly limit is reached, and continues after a pause or a closed tab in the same browser. It never contacts the real OSM.
+The file is JSON, optionally gzipped; `CopyFile` in `src/sandbox/copy.ts` describes it.
+
 ## Publish on GitHub Pages
 
 In the repository settings, under Pages, set the source to "GitHub Actions". Every push to `main` then publishes the site.
@@ -48,6 +54,7 @@ A private repository needs a paid GitHub plan for this, and the variable `PUBLIS
 | `src/osm` | Data store with undo, OSM and Overpass access, conflict merging, change files |
 | `src/model` | Member classification, route tracing, checks and fixes, routing, splitting, creating routes |
 | `src/ui` | Map and panels |
+| `src/sandbox` | Copying data to the practice server |
 | `src/demo` | The sample town |
 
 ## Not there yet
