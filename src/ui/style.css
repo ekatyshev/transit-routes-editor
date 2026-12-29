@@ -107,9 +107,9 @@ kbd{display:inline-block;font:inherit;font-size:13px;font-weight:700;line-height
 .rail.brk::after{content:"";position:absolute;left:0;top:0;width:20px;height:16px;background:linear-gradient(#0000 0 4px,var(--red) 4px 7px,#fff 7px 9px,var(--red) 9px 12px,#0000 12px)}
 .rail.brk::before{background:linear-gradient(var(--red) 0 4px,#fff 4px 12px,var(--red) 12px 26px,var(--c) 26px)}
 .main-tags{display:grid;gap:5px}.main-tags>div{display:grid;grid-template-columns:104px 1fr;gap:8px;align-items:center}.main-tags>div:has([type=color]){grid-template-columns:104px 1fr 38px}.main-tags label{font-size:14px;font-weight:600}.main-tags input[type=color]{padding:2px;height:30px}.main-tags select{font-size:14px;padding:4px 6px 3px}.tagedit h3{font-size:14px;margin-top:10px}
-.lang{position:relative;display:grid;place-items:center;flex:none;padding:6px 8px;border-radius:5px}.lang:hover{background:var(--fill)}.lang.set{background:var(--sun)}.lang:has(:disabled){opacity:.45}.lang:has(:focus-visible){outline:2px solid var(--ink)}
-/* The native list, opened by the icon it lies over. */
-.lang select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}.lang select:disabled{cursor:default}
+.icon.set{background:var(--sun)!important}
+.menu{position:fixed;inset:54px 12px auto auto;margin:0;border:0;width:230px;max-width:calc(100vw - 24px);max-height:min(70vh,460px);overflow:auto;background:#fff;color:inherit;box-shadow:0 6px 24px #14213d40;border-radius:7px;padding:6px}.menu p{padding:4px 10px 5px;font-size:13px;color:var(--soft)}
+.menu button{display:flex;width:100%;gap:10px;justify-content:space-between;align-items:center;background:none;text-align:left;font-weight:500;padding:8px 10px 7px}.menu button[aria-pressed=true]{background:var(--sun)}.menu small{color:var(--soft);font-weight:400}
 .icon{display:grid;place-items:center;padding:6px 8px}
 /* The same route line outside the left list: menus on the map and dialogs. */
 .pop .item{padding-left:4px}div.pop{gap:0}.item{min-width:0}.item>button{min-width:0}

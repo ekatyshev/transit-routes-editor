@@ -137,10 +137,10 @@ export class App {
 
   // ---- Browsing ----------------------------------------------------------
   setLanguage(l: string) { this.lang = l; setLang(l); store.set('lang', l || null); this.emit(); }
-  private langs = { rev: -1, of: [] as number[], list: [] as string[] };
-  /** Languages in which the listed routes have names. */
+  private langs = { rev: -1, list: [] as string[] };
+  /** Languages in which the routes read so far have names, listed on the left or only met on the map. */
   languages(): string[] {
-    if (this.langs.rev !== this.ds.rev || this.langs.of !== this.listed) this.langs = { rev: this.ds.rev, of: this.listed, list: languages(this.listed.flatMap(i => [this.ds.relation(i)?.tags, masterOf(this.ds, i)?.tags])) };
+    if (this.langs.rev !== this.ds.rev) this.langs = { rev: this.ds.rev, list: languages(([...this.ds.all('relation')] as OsmRelation[]).map(r => (/^route(_master)?$/.test(r.tags?.type ?? '') ? r.tags : undefined))) };
     return this.langs.list;
   }
   toggleMode(id: string) { this.modes.has(id) ? this.modes.delete(id) : this.modes.add(id); this.modes = new Set(this.modes); this.emit(); }

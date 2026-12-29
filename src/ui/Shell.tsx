@@ -24,6 +24,20 @@ const HINT = {
   newstop: 'Click where the new platform should be',
 };
 
+/** Always usable: before any route is read it offers English and the languages of the browser. */
+function LanguageMenu({ app }: { app: App }) {
+  const menu = useRef<HTMLDivElement>(null), own = navigator.languages.map(l => l.split('-')[0]);
+  const found = app.languages(), all = ['', ...new Set([...found, ...(app.lang ? [app.lang] : []), 'en', ...own])];
+  const name = (l: string) => (l ? languageName(l) : 'Local language');
+  return <>
+    <button className={'quiet icon' + (app.lang ? ' set' : '')} popoverTarget="languages" aria-label="Language of names" title={`Names in: ${name(app.lang)}`}>{LANGUAGE}</button>
+    <div id="languages" className="menu" popover="auto" ref={menu}>
+      <p>Show names in</p>
+      {all.map(l => <button key={l} aria-pressed={app.lang === l} onClick={() => { app.setLanguage(l); menu.current?.hidePopover(); }}>{name(l)}{l && !found.includes(l) && <small>no names here yet</small>}</button>)}
+    </div>
+  </>;
+}
+
 export function Shell({ app, demo }: { app: App; demo: boolean }) {
   useApp(app);
   const el = useRef<HTMLDivElement>(null), view = useRef<MapView | null>(null), keys = useRef({ alt: false, shift: false });
@@ -60,6 +74,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
     const click = (e: MouseEvent) => { keys.current = { alt: e.altKey, shift: e.shiftKey }; };
     el.current!.addEventListener('mousedown', click, true);
     const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && document.querySelector('.menu:popover-open')) return; // closes the menu only
       if (driveKey(app, e)) return;
       if ((e.target as HTMLElement).closest?.('input,textarea,select,dialog')) return;
       const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
@@ -74,7 +89,6 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
     return () => { off(); window.removeEventListener('keydown', key, true); window.removeEventListener('beforeunload', leave); v.map.remove(); };
   }, []);
 
-  const langs = [...new Set([...app.languages(), app.lang])].filter(Boolean);
   const picking = app.tool === 'pick' || !!app.picked;
   const n = app.ds.edits.size, stepBack = app.ds.past.at(-1)?.label, stepOn = app.ds.future.at(-1)?.label;
   return (
@@ -85,9 +99,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
         {app.backend.name === 'sandbox' && <span className="tag">Practice server</span>}
         {!app.canSave && <span className="tag" title="Saving to OpenStreetMap is switched off for now. Choose the practice server in Settings to save">Saving is off</span>}
         <span className="grow" />
-        <label className={'lang' + (app.lang ? ' set' : '')} title={!langs.length ? 'The listed routes have names in one language only' : app.lang ? `Names in ${languageName(app.lang)}` : 'Language of names: local'}>
-          {LANGUAGE}<select aria-label="Language of names" disabled={!langs.length} value={app.lang} onChange={e => app.setLanguage(e.target.value)}><option value="">Local language</option>{langs.map(l => <option key={l} value={l}>{languageName(l)}</option>)}</select>
-        </label>
+        <LanguageMenu app={app} />
         <button className="quiet icon" disabled={!stepBack} onClick={() => app.undo()} aria-label="Undo" title={stepBack ? `Undo: ${stepBack}` : 'Undo'}>{UNDO}</button>
         <button className="quiet icon" disabled={!stepOn} onClick={() => app.redo()} aria-label="Redo" title={stepOn ? `Redo: ${stepOn}` : 'Redo'}>{REDO}</button>
         {!demo && <button className="quiet icon" onClick={() => app.set({ dialog: { kind: 'settings' } })} aria-label="Settings" title="Settings">{GEAR}</button>}

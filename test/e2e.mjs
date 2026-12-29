@@ -46,8 +46,8 @@ try {
   });
   await step('undo and redo', async () => { await p.getByRole('button', { name: 'Undo', exact: true }).click(); assert.ok(await gaps()); await p.getByRole('button', { name: 'Redo', exact: true }).click(); assert.ok(!(await gaps())); });
   await step('switches the language of names in the header', async () => {
-    const s = p.locator('header').getByLabel('Language of names'); const l = await st(() => app.languages()[0]); assert.ok(l);
-    await s.selectOption(l); assert.equal(await st(() => app.lang), l); assert.ok(await p.locator('.rows .line', { hasText: 'Buslinie' }).count()); await shot('2b-german'); await s.selectOption(''); assert.equal(await st(() => app.lang), '');
+    const l = await st(() => app.languages()[0]), pick = async n => { await p.getByRole('button', { name: 'Language of names' }).click(); await p.locator('.menu').getByRole('button', { name: n }).click(); assert.ok(!(await p.locator('.menu').isVisible())); }; assert.equal(l, 'de');
+    await pick('German'); assert.equal(await st(() => app.lang), l); assert.ok(await p.locator('.rows .line', { hasText: 'Buslinie' }).count()); await shot('2b-german'); await pick('Local language'); assert.equal(await st(() => app.lang), '');
   });
   await step('builds a path from stops', async () => {
     await row('Harbour / West').click(); await idle();
@@ -174,6 +174,11 @@ try {
     assert.ok(await st(() => app.listed.every(i => i > 0)));
   });
   await step('works on a phone-sized screen', async () => { await p.setViewportSize({ width: 390, height: 800 }); await p.waitForTimeout(600); await shot('13-phone'); assert.ok(await st(() => document.documentElement.scrollWidth <= innerWidth)); });
+  await step('switches the language by touch before any route is listed', async () => {
+    const c = await b.newContext({ viewport: { width: 412, height: 839 }, hasTouch: true, isMobile: true }), q = await c.newPage(); await q.goto(url); await q.waitForFunction(() => window.app);
+    await q.evaluate(() => { app.listed = []; app.emit(); }); await q.getByRole('button', { name: 'Language of names' }).tap(); const g = q.locator('.menu').getByRole('button', { name: 'English' }); assert.ok(await g.isVisible());
+    if (shots) await q.screenshot({ path: `${shots}/26-phone-language.png` }); await g.tap(); assert.equal(await q.evaluate(() => app.lang), 'en'); await c.close();
+  });
   assert.deepEqual(errors, []);
 } catch (e) { await shot('fail'); console.error(e.message, errors); process.exitCode = 1; }
 await b.close();
