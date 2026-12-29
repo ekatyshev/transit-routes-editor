@@ -5,7 +5,7 @@ import { modeOf, MODES } from '../model/modes';
 import { worst } from '../model/validate';
 import type { Area } from '../osm/backend';
 import type { OsmRelation } from '../osm/types';
-import { languageName, shown } from './lang';
+import { shown } from './lang';
 import { Badge, count, routeTitle } from './parts';
 
 export function RouteList({ app }: { app: App }) {
@@ -44,7 +44,6 @@ export function RouteList({ app }: { app: App }) {
           <button className="link" aria-expanded={showModes} onClick={() => setShowModes(!showModes)}>{app.modes.size === MODES.length ? 'All route types' : `${app.modes.size} of ${MODES.length} types`} {showModes ? '▴' : '▾'}</button>
           <label><input type="checkbox" checked={app.onlyIssues} onChange={e => app.set({ onlyIssues: e.target.checked })} />Only with problems</label>
         </div>
-        {app.languages().length > 0 && <label className="row lang">Names in<select value={app.lang} onChange={e => app.setLanguage(e.target.value)}><option value="">local language</option>{[...new Set([...app.languages(), app.lang])].filter(Boolean).map(l => <option key={l} value={l}>{languageName(l)}</option>)}</select></label>}
         {showModes && <div className="modes">{MODES.map(m => <button key={m.id} aria-pressed={app.modes.has(m.id)} style={{ '--c': m.color } as any} onClick={() => app.toggleMode(m.id)}>{m.label}</button>)}</div>}
       </section>
       <div className="row head">

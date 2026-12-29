@@ -32,6 +32,10 @@ try {
     await p.waitForFunction(() => !app.issuesOf(app.selected).some(i => i.code === 'gaps'));
   });
   await step('undo and redo', async () => { await p.getByRole('button', { name: 'Undo', exact: true }).click(); assert.ok(await gaps()); await p.getByRole('button', { name: 'Redo', exact: true }).click(); assert.ok(!(await gaps())); });
+  await step('switches the language of names in the header', async () => {
+    const s = p.locator('header').getByLabel('Names in'); const l = await st(() => app.languages()[0]); assert.ok(l);
+    await s.selectOption(l); assert.equal(await st(() => app.lang), l); assert.ok(await p.locator('.linehead', { hasText: 'Buslinie' }).count()); await shot('2b-german'); await s.selectOption(''); assert.equal(await st(() => app.lang), '');
+  });
   await step('builds a path from stops', async () => {
     await row('Harbour / West').click(); await idle();
     const id = await st(() => app.selected);

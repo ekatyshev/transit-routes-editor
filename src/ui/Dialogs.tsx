@@ -6,7 +6,7 @@ import { isPlatformTags } from '../model/members';
 import { MODES } from '../model/modes';
 import { dist } from '../model/geo';
 import { redirectUri } from '../osm/auth';
-import { DEFAULT_OVERPASS, type Settings } from '../osm/backend';
+import { canSave, DEFAULT_OVERPASS, type Settings } from '../osm/backend';
 import { sameMembers } from '../osm/dataset';
 import { describeChanges } from '../osm/describe';
 import { summarise } from '../osm/osc';
@@ -54,9 +54,10 @@ function Save({ app, close }: { app: App; close: () => void }) {
     <Modal wide title="Review changes" onClose={close} foot={<>
       <button className="danger" onClick={() => app.discardAll()}>Discard all</button><span className="grow" />
       {demo ? <button onClick={() => setOsc(osc ? null : app.osc())}>{osc ? 'Hide' : 'Show'} change file</button> : <button onClick={file}>Download .osc</button>}
-      {ready ? <button className="main" disabled={!!bad.length || !comment.trim() || !!app.busy} onClick={() => app.save(comment.trim(), source.trim())}>{app.busy ?? (demo ? 'Save to the sample' : app.backend.name === 'sandbox' ? 'Save to practice server' : 'Save to OpenStreetMap')}</button>
+      {!app.canSave ? <button className="main" disabled>Saving is off</button> : ready ? <button className="main" disabled={!!bad.length || !comment.trim() || !!app.busy} onClick={() => app.save(comment.trim(), source.trim())}>{app.busy ?? (demo ? 'Save to the sample' : app.backend.name === 'sandbox' ? 'Save to practice server' : 'Save to OpenStreetMap')}</button>
         : <button className="main" onClick={() => (app.canSignIn ? app.login() : app.set({ dialog: { kind: 'settings' } }))}>Sign in to save</button>}
     </>}>
+      {!app.canSave && <div className="note">Saving to OpenStreetMap is switched off for now. To try saving, choose the practice server in Settings.</div>}
       {bad.length > 0 && <div className="note bad"><b>OSM would refuse this:</b><ul>{bad.map((b, i) => <li key={i}>{b.name}: {b.text}</li>)}</ul></div>}
       {([['Added', s.created], ['Changed', s.modified], ['Deleted', s.deleted]] as const).map(([t, els]) => els.length > 0 && (
         <details key={t} open><summary>{t} <b>{els.length}</b></summary><ul className="changes">{els.slice(0, 200).map(e => { const b = app.ds.base.get(elKey(e)); return <li key={elKey(e)}>{title(e)}{t === 'Changed' && <ul>{diffTags(b?.tags, e.tags)}{members(e)}{e.type === 'way' && b?.type === 'way' && b.nodes.length !== e.nodes.length && <li>shortened by a split</li>}</ul>}</li>; })}</ul></details>
@@ -168,10 +169,10 @@ function SettingsForm({ app, close }: { app: App; close: () => void }) {
   return (
     <Modal wide title="Settings" onClose={close} foot={<><button onClick={close}>Cancel</button><button className="main" onClick={() => { app.set({ leftHand: left }); app.saveSettings({ ...s, overpass: s.overpass.map(x => x.trim()).filter(Boolean) }); }}>Save settings</button></>}>
       <label htmlFor="server">Server</label>
-      <select id="server" value={s.server} onChange={e => set({ ...s, server: e.target.value as any })}><option value="live">OpenStreetMap</option><option value="sandbox">Practice server (separate test data)</option></select>
-      <label htmlFor="cid">OAuth client ID for this server</label>
+      <select id="server" value={s.server} onChange={e => set({ ...s, server: e.target.value as any })}><option value="live">OpenStreetMap{canSave('live') ? '' : ' (saving is off for now)'}</option><option value="sandbox">Practice server (separate test data)</option></select>
+      {canSave(s.server) && <><label htmlFor="cid">OAuth client ID for this server</label>
       <input id="cid" value={s.clientId[s.server]} onChange={e => set({ ...s, clientId: { ...s.clientId, [s.server]: e.target.value.trim() } })} />
-      <p><small>Register an application at <a href={`${web}/oauth2/applications/new`} target="_blank" rel="noreferrer">{web.replace('https://', '')}</a> with redirect address <code>{redirectUri()}</code>, the permissions “Read user preferences” and “Modify the map”, and “Confidential application” unticked. Without it you can still edit and download the change file.</small></p>
+      <p><small>Register an application at <a href={`${web}/oauth2/applications/new`} target="_blank" rel="noreferrer">{web.replace('https://', '')}</a> with redirect address <code>{redirectUri()}</code>, the permissions “Read user preferences” and “Modify the map”, and “Confidential application” unticked. Without it you can still edit and download the change file.</small></p></>}
       <label htmlFor="ovp">Overpass servers, tried in order</label>
       <textarea id="ovp" rows={3} value={s.overpass.join('\n')} onChange={e => set({ ...s, overpass: e.target.value.split('\n') })} />
       <p><button className="link" onClick={() => set({ ...s, overpass: DEFAULT_OVERPASS })}>Use the default servers</button></p>

@@ -9,7 +9,7 @@ import { piecesOf, repairLate, splitWay } from './model/split';
 import { isClosed, traceRoute, type Leg } from './model/trace';
 import { apiBlockers, fixSafe, validateRoute, worst, type Issue } from './model/validate';
 import { signedFetch, signIn, signOut, whoAmI } from './osm/auth';
-import { DEFAULT_OVERPASS, SMALL, HttpError, LiveBackend, loadNeighbours, loadParents, prepareSplit, SandboxBackend, type Area, type Backend, type Settings, type Target, type Wanted } from './osm/backend';
+import { canSave, DEFAULT_OVERPASS, OLD_OVERPASS, SMALL, HttpError, LiveBackend, loadNeighbours, loadParents, prepareSplit, SandboxBackend, type Area, type Backend, type Settings, type Target, type Wanted } from './osm/backend';
 import { Dataset, type Edits, type Tx } from './osm/dataset';
 import { rebase, resolve, type Conflict } from './osm/merge';
 import { commitUpload, toOsc } from './osm/osc';
@@ -94,6 +94,7 @@ export class App {
     const d = defaults().clientId, own = saved?.clientId;
     // An ID left empty in Settings must not hide the one built into the site.
     this.settings = { ...defaults(), ...saved, clientId: { live: own?.live || d.live, sandbox: own?.sandbox || d.sandbox } };
+    if (OLD_OVERPASS.some(o => o.join() === this.settings.overpass.join())) this.settings.overpass = DEFAULT_OVERPASS;
     this.setLanguage(store.get<string>('lang') ?? '');
     this.useBackend(demo);
   }
@@ -133,10 +134,10 @@ export class App {
 
   // ---- Browsing ----------------------------------------------------------
   setLanguage(l: string) { this.lang = l; setLang(l); store.set('lang', l || null); this.emit(); }
-  private langs = { rev: -1, list: [] as string[] };
+  private langs = { rev: -1, of: [] as number[], list: [] as string[] };
   /** Languages in which the listed routes have names. */
   languages(): string[] {
-    if (this.langs.rev !== this.ds.rev) this.langs = { rev: this.ds.rev, list: languages(this.listed.flatMap(i => [this.ds.relation(i)?.tags, masterOf(this.ds, i)?.tags])) };
+    if (this.langs.rev !== this.ds.rev || this.langs.of !== this.listed) this.langs = { rev: this.ds.rev, of: this.listed, list: languages(this.listed.flatMap(i => [this.ds.relation(i)?.tags, masterOf(this.ds, i)?.tags])) };
     return this.langs.list;
   }
   toggleMode(id: string) { this.modes.has(id) ? this.modes.delete(id) : this.modes.add(id); this.modes = new Set(this.modes); this.emit(); }
@@ -777,6 +778,8 @@ export class App {
     this.emit();
   }
   logout() { signOut(this.settings); this.user = null; this.emit(); }
+  /** False while the server is for viewing only. */
+  get canSave() { return this.backend.name === 'demo' || canSave(this.settings.server); }
   get canSignIn() { return !!this.settings.clientId[this.settings.server]; }
   saveSettings(s: Settings) {
     const moved = s.server !== this.settings.server;
@@ -788,7 +791,7 @@ export class App {
   get lastSaved() { return this.lastChangeset; }
 
   async save(comment: string, source: string) {
-    if (this.blockers().length) return;
+    if (this.blockers().length || !this.canSave) return;
     const result = await this.job('Checking for changes by others', async () => {
       const ids = { nodes: [] as number[], ways: [] as number[], relations: [] as number[] };
       for (const k of this.ds.edits.keys()) { const id = Number(k.slice(1)); if (id > 0) (k[0] === 'n' ? ids.nodes : k[0] === 'w' ? ids.ways : ids.relations).push(id); }

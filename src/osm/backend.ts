@@ -11,7 +11,12 @@ export interface Settings {
   overpass: string[];
   clientId: { live: string; sandbox: string };
 }
-export const DEFAULT_OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
+export const DEFAULT_OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
+/** Lists that were the default before. Someone who never changed theirs gets the new one. */
+export const OLD_OVERPASS = [DEFAULT_OVERPASS.slice(0, 2)];
+/** Saving to the real OSM database is switched off for now: its data can be viewed and edited, but only the practice server takes changes. */
+export const LIVE_SAVING: boolean = false;
+export const canSave = (server: Settings['server']) => server !== 'live' || LIVE_SAVING;
 export const SERVERS = {
   live: { api: 'https://api.openstreetmap.org', web: 'https://www.openstreetmap.org' },
   sandbox: { api: 'https://master.apis.dev.openstreetmap.org', web: 'https://master.apis.dev.openstreetmap.org' },
@@ -191,6 +196,7 @@ export class LiveBackend implements Backend {
   async parents(type: 'way' | 'relation' | 'node', id: number) { return id < 0 ? [] : ((await this.get(`/${type}/${id}/relations.json`)).elements as Incoming[]); }
 
   async upload(osc: (c: number) => string, tags: Record<string, string>, signed: SignedFetch) {
+    if (!canSave(this.s.server)) throw new Error('Saving to OpenStreetMap is switched off for now');
     const send = async (path: string, method: string, body?: string) => {
       const r = await signed(this.api + path, { method, body }), text = await r.text();
       if (!r.ok) throw new HttpError(r.status, text.slice(0, 300) || `OSM answered ${r.status}`);

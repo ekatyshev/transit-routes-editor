@@ -61,7 +61,7 @@ export function buildTown(): Incoming[] {
     spoilers.push(() => ds.change('spoil', tx => tx.members(id, spoil)));
     return id;
   };
-  const master = (ref: string, ids: number[], extra: Tags = {}) => add({ type: 'relation', id: rid++, tags: { type: 'route_master', route_master: 'bus', ref, name: `Bus ${ref}`, operator: 'Town Transit', network: 'Null Island', ...extra }, members: ids.map(ref => ({ type: 'relation', ref, role: '' })) });
+  const master = (ref: string, ids: number[], extra: Tags = {}) => add({ type: 'relation', id: rid++, tags: { type: 'route_master', route_master: 'bus', ref, name: `Bus ${ref}`, 'name:de': `Buslinie ${ref}`, operator: 'Town Transit', network: 'Null Island', ...extra }, members: ids.map(ref => ({ type: 'relation', ref, role: '' })) });
   const E = (j: number, a: number, b: number) => Array.from({ length: b - a + 1 }, (_, k) => `h${j}.${a + k}E`).join(' ');
   const Wst = (j: number, a: number, b: number) => Array.from({ length: a - b + 1 }, (_, k) => `h${j}.${a - k}W`).join(' ');
   master('1', [route('1', E(4, 0, 9), { colour: '#d1495b' }), route('1', Wst(4, 9, 0), { colour: '#d1495b' })], { colour: '#d1495b' });

@@ -5,10 +5,17 @@ import type { LonLat, Tags } from '../osm/types';
 import { Dialogs } from './Dialogs';
 import { MapView, type Pick } from './map';
 import { Badge, count, routeTitle, useApp } from './parts';
+import { languageName } from './lang';
 import { RouteList } from './RouteList';
 import { DrivePanel, driveKey, PickPanel } from './Start';
 import { RoutePanel } from './RoutePanel';
 
+const icon = (d: string) => <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
+const UNDO = icon('M7.500 4 3.500 8l4 4M3.500 8h8.500a4.300 4.300 0 0 1 0 8.600H8'), REDO = icon('M12.500 4l4 4-4 4M16.500 8H8a4.300 4.300 0 0 0 0 8.600h4');
+const GEAR = (() => { // eight teeth around a hub
+  const p: string[] = []; for (let i = 0; i < 8; i++) for (const [a, r] of [[-15, 6], [-9, 8], [9, 8], [15, 6]] as const) { const t = (i * 45 + a) * Math.PI / 180; p.push(`${(10 + r * Math.sin(t)).toFixed(2)} ${(10 - r * Math.cos(t)).toFixed(2)}`); }
+  return icon(`M${p.join('L')}ZM12.600 10a2.600 2.600 0 1 1-5.200 0 2.600 2.600 0 0 1 5.200 0Z`);
+})();
 const HINT = {
   split: 'Click the point where the road should be split. Yellow points are intersections',
   newstop: 'Click where the new platform should be',
@@ -64,6 +71,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
     return () => { off(); window.removeEventListener('keydown', key, true); window.removeEventListener('beforeunload', leave); v.map.remove(); };
   }, []);
 
+  const langs = [...new Set([...app.languages(), app.lang])].filter(Boolean);
   const n = app.ds.edits.size, stepBack = app.ds.past.at(-1)?.label, stepOn = app.ds.future.at(-1)?.label;
   return (
     <div className={'app' + (app.route ? ' has-route' : '')}>
@@ -71,11 +79,13 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
         <h1>Transit Routes Editor</h1>
         {demo && <span className="tag">Sample town, not real data</span>}
         {app.backend.name === 'sandbox' && <span className="tag">Practice server</span>}
+        {!app.canSave && <span className="tag" title="Saving to OpenStreetMap is switched off for now. Choose the practice server in Settings to save">Saving is off</span>}
         <span className="grow" />
-        <button className="quiet" disabled={!stepBack} onClick={() => app.undo()} title={stepBack && `Undo: ${stepBack}`}>Undo</button>
-        <button className="quiet" disabled={!stepOn} onClick={() => app.redo()} title={stepOn && `Redo: ${stepOn}`}>Redo</button>
-        {!demo && <button className="quiet" onClick={() => app.set({ dialog: { kind: 'settings' } })}>Settings</button>}
-        {!demo && (app.user ? <button className="quiet" onClick={() => app.logout()} title="Sign out">{app.user}</button> : <button className="quiet" onClick={() => (app.canSignIn ? app.login() : app.set({ dialog: { kind: 'settings' } }))}>Sign in</button>)}
+        {langs.length > 0 && <label className="lang">Names in<select value={app.lang} onChange={e => app.setLanguage(e.target.value)}><option value="">local language</option>{langs.map(l => <option key={l} value={l}>{languageName(l)}</option>)}</select></label>}
+        <button className="quiet icon" disabled={!stepBack} onClick={() => app.undo()} aria-label="Undo" title={stepBack ? `Undo: ${stepBack}` : 'Undo'}>{UNDO}</button>
+        <button className="quiet icon" disabled={!stepOn} onClick={() => app.redo()} aria-label="Redo" title={stepOn ? `Redo: ${stepOn}` : 'Redo'}>{REDO}</button>
+        {!demo && <button className="quiet icon" onClick={() => app.set({ dialog: { kind: 'settings' } })} aria-label="Settings" title="Settings">{GEAR}</button>}
+        {!demo && app.canSave && (app.user ? <button className="quiet" onClick={() => app.logout()} title="Sign out">{app.user}</button> : <button className="quiet" onClick={() => (app.canSignIn ? app.login() : app.set({ dialog: { kind: 'settings' } }))}>Sign in</button>)}
         <button className="main" disabled={!n} onClick={() => app.set({ dialog: { kind: 'save' } })}>{n ? `Review ${count(n, 'change')}` : 'No changes'}</button>
       </header>
       <RouteList app={app} />

@@ -105,5 +105,6 @@ kbd{display:inline-block;font:inherit;font-size:13px;font-weight:700;line-height
 .rail.brk::after{content:"";position:absolute;left:0;top:0;width:20px;height:16px;background:linear-gradient(#0000 0 4px,var(--red) 4px 7px,#fff 7px 9px,var(--red) 9px 12px,#0000 12px)}
 .rail.brk::before{background:linear-gradient(var(--red) 0 4px,#fff 4px 12px,var(--red) 12px 26px,var(--c) 26px)}
 .main-tags{display:grid;gap:5px}.main-tags>div{display:grid;grid-template-columns:104px 1fr;gap:8px;align-items:center}.main-tags>div:has([type=color]){grid-template-columns:104px 1fr 38px}.main-tags label{font-size:14px;font-weight:600}.main-tags input[type=color]{padding:2px;height:30px}.main-tags select{font-size:14px;padding:4px 6px 3px}.tagedit h3{font-size:14px;margin-top:10px}
-.lang{font-size:14px;white-space:nowrap}.lang select{padding:3px 6px 2px}
+.lang{display:flex;align-items:center;gap:6px;margin-right:8px;font-size:14px;white-space:nowrap}.lang select{padding:3px 6px 2px;max-width:160px}
+.icon{display:grid;place-items:center;padding:6px 8px}
 .card form button{flex:none}
