@@ -67,7 +67,9 @@ try {
     const ok = p.getByRole('button', { name: 'Split and continue' }); if (await ok.isVisible()) await ok.click(); await idle();
     await p.waitForFunction(() => app.route.members.some(m => m.type === 'way')); await p.keyboard.press('Escape');
   });
-  const click = async q => { const xy = await p.evaluate(q => window.mapView.map.project(q), q), box = await p.locator('.map').boundingBox(); await p.mouse.click(box.x + xy.x, box.y + xy.y); };
+  // A slow machine may still be drawing the last change.
+  const settled = async () => { for (let i = 0; i < 2; i++) { await p.waitForTimeout(80); await p.waitForFunction(() => !app.busy && !app.reading && !mapView.map.isMoving() && mapView.map.loaded()); } };
+  const click = async q => { await settled(); const xy = await p.evaluate(q => window.mapView.map.project(q), q), box = await p.locator('.map').boundingBox(); await p.mouse.click(box.x + xy.x, box.y + xy.y); };
   const sound = () => st(() => app.listed.filter(i => i > 0).map(i => app.issuesOf(i).some(x => x.code === 'gaps') ? i : 0).filter(Boolean).join());
   let gapsBefore = '';
   await step('shows the routes at a road or stop picked on the map', async () => {

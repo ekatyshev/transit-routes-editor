@@ -29,8 +29,12 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
       if (app.tool === 'split') { if (p.split !== undefined) app.splitAt(p.split); return; }
       if (keys.current.shift && app.route) {
         // Only what is in the route counts here, so a stop beside its road does not get in the way.
-        if (p.member !== undefined && p.stop) app.touchOff(p.stop.type, p.stop.id, p.member);
-        else { const o = p.own.find(x => x.way === p.way) ?? p.own[0]; if (o) app.touchOff('way', o.way, o.index); else if (p.stop || p.way) app.say('That is not in this route'); }
+        // The route itself is asked as well as the picture, which may lag a moment behind the last click.
+        const has = (type: string, id?: number) => app.route!.members.some(m => m.type === type && m.ref === id), o = p.own.find(x => x.way === p.way) ?? p.own[0];
+        if (p.stop && (p.member !== undefined || has(p.stop.type, p.stop.id))) app.touchOff(p.stop.type, p.stop.id, p.member);
+        else if (o && has('way', o.way)) app.touchOff('way', o.way, o.index);
+        else if (has('way', p.way)) app.touchOff('way', p.way!);
+        else if (p.stop || p.way) app.say('That is not in this route');
         return;
       }
       if (p.member !== undefined) return app.set({ member: p.member, range: null });
