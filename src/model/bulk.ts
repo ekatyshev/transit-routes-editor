@@ -3,10 +3,11 @@ export type TagOp =
   | { kind: 'set'; key: string; value: string; onlyMissing: boolean }
   | { kind: 'remove'; key: string }
   | { kind: 'rename'; key: string; to: string }
+  | { kind: 'name'; onlyMissing: boolean }
   | { kind: 'replace'; key: string; find: string; value: string; regex: boolean };
 
 /** Returns new tags, or null when the operation changes nothing for this route. Throws on a bad pattern. */
-export function applyTagOp(t: Tags, op: TagOp): Tags | null {
+export function applyTagOp(t: Tags, op: Exclude<TagOp, { kind: 'name' }>): Tags | null {
   const out = { ...t }, key = op.key.trim();
   if (!key) return null;
   if (op.kind === 'set') {

@@ -180,7 +180,7 @@ try {
     await p.keyboard.press('Delete'); await p.waitForFunction(n => app.route.members.length === n, n);
   });
   await step('shows the line of travel, downloads members and splits a road by hand', async () => {
-    await p.getByRole('tab', { name: /^Ways/ }).click(); const rows = await p.locator('.ways li').count(); assert.equal(await p.locator('.ways .rail').count(), rows); assert.equal(await p.locator('.ways .rail.brk').count(), 0);
+    await p.getByRole('tab', { name: /^Ways/ }).click(); await shot('21-ways'); assert.equal(await p.locator('.ways .rail path').count(), 0); const rows = await p.locator('.ways li').count(); assert.equal(await p.locator('.ways .rail').count(), rows); assert.equal(await p.locator('.ways .rail.brk').count(), 0);
     await p.getByRole('button', { name: 'Download all members' }).click(); await idle(); assert.ok(await p.getByText('All members downloaded').isVisible());
     const i = await st(() => [...document.querySelectorAll('.ways li')].findIndex((_, k) => { const w = app.route.members.filter(m => m.type === 'way')[k]; return app.ds.way(w.ref).nodes.length > 3; })); assert.ok(i >= 0);
     await p.locator('.ways .text').nth(i).click(); await p.waitForTimeout(700); await p.getByRole('button', { name: 'Split…' }).click(); await p.waitForTimeout(900); await shot('22-split');
@@ -190,7 +190,7 @@ try {
     await p.getByRole('button', { name: 'Undo', exact: true }).click();
   });
   await step('edits tags', async () => {
-    await p.getByRole('tab', { name: 'Info' }).click(); await p.getByLabel('Number', { exact: true }).fill('100'); await p.getByLabel('Operator', { exact: true }).fill('Test Buses'); await p.getByRole('button', { name: 'Add tag' }).click(); await p.locator('.tagedit [aria-label=Key]').last().fill('interval'); await p.locator('.tagedit [aria-label^="Value of"]').last().fill('15'); await p.waitForTimeout(200); await shot('9-info'); await p.getByRole('button', { name: 'Apply', exact: true }).click();
+    await p.getByRole('tab', { name: 'Info' }).click(); await p.getByLabel('Number', { exact: true }).fill('100'); await p.getByLabel('Operator', { exact: true }).fill('Test Buses'); await p.getByLabel('Colour', { exact: true }).fill('green'); assert.equal(await p.getByLabel('Choose the colour').inputValue(), '#008000'); { const a = 'Alpha', b = 'Beta'; await p.getByLabel('From', { exact: true }).fill(a); await p.getByLabel('To', { exact: true }).fill(b); await p.getByRole('button', { name: 'Generate' }).click(); const n = await p.getByLabel('Name', { exact: true }).inputValue(); assert.ok(n.includes('100') && n.includes(a) && n.endsWith(b), n); } await p.getByRole('button', { name: 'Add tag' }).click(); await p.locator('.tagedit [aria-label=Key]').last().fill('interval'); await p.locator('.tagedit [aria-label^="Value of"]').last().fill('15'); await p.waitForTimeout(200); await shot('9-info'); await p.getByRole('button', { name: 'Apply', exact: true }).click();
     await p.waitForFunction(() => app.route.tags.ref === '100' && app.route.tags.operator === 'Test Buses' && app.route.tags.interval === '15');
   });
   await step('edits many routes at once', async () => {
@@ -201,8 +201,15 @@ try {
     await p.getByRole('button', { name: 'Apply fixes' }).click(); await idle(); await p.getByRole('button', { name: 'Close', exact: true }).click(); await p.getByLabel('Filter routes').fill('');
   });
   await step('applies a stretch to other routes', async () => {
+    await p.getByRole('button', { name: 'Settings' }).click(); await p.waitForTimeout(200); await shot('31-settings'); await p.getByRole('tab', { name: 'Routes' }).click(); await shot('32-names-auto');
+    for (const c of ['Tbilisi', 'Moscow', 'Munich']) { await p.getByRole('button', { name: c, exact: true }).click(); await p.waitForTimeout(150); await shot('33-' + c); }
+    const tpl = p.getByLabel('Template').nth(1); await tpl.fill('Line '); await p.getByRole('button', { name: 'Number', exact: true }).click(); await tpl.press('End'); await tpl.pressSequentially(' - '); await p.getByRole('button', { name: 'To', exact: true }).click(); assert.equal(await tpl.inputValue(), 'Line {ref} - {to}'); assert.equal(await p.getByRole('button', { name: 'Own', exact: true }).getAttribute('aria-pressed'), 'true');
+    await p.getByRole('button', { name: 'Save settings' }).click(); assert.equal(await st(() => app.suggestName({ route: 'bus', ref: '5', from: 'A', to: 'B' })), 'Line 5 - B');
+    await p.locator('.head input').first().check(); await p.getByRole('button', { name: 'Edit selected' }).click(); await p.getByLabel('Do this').selectOption('name'); await p.waitForTimeout(100); await shot('34-bulk-names'); assert.ok(await p.locator('.preview tr').count() > 2); await p.getByRole('button', { name: 'Close', exact: true }).click(); await p.locator('.head input').first().uncheck();
+    await p.evaluate(() => app.saveSettings({ ...app.settings, names: null }));
     const id = await st(() => { const r = app.routes().find(r => r.tags.ref === '1'); app.open(r.id); return r.id; }); await idle(); await edit();
-    await p.getByRole('tab', { name: /^Ways/ }).click(); await p.locator('.ways .text').first().click(); await p.locator('.ways .text').nth(1).click({ modifiers: ['Shift'] });
+    await p.getByRole('tab', { name: /^Ways/ }).click(); await p.locator('.ways .text').first().click(); await p.locator('.ways .text').nth(1).click({ modifiers: ['Shift'] }); assert.equal(await st(() => app.chosen.size), 2);
+    { const c = p.locator('.ways li'), y = (await c.first().boundingBox()).y; await shot('11a-ways-bulk'); await c.nth(1).locator('input').uncheck(); assert.equal(await st(() => app.chosen.size), 1); await c.first().locator('input').uncheck(); assert.equal((await c.first().boundingBox()).y, y); assert.ok(await p.getByRole('button', { name: 'Download all members' }).isVisible()); await c.first().locator('input').click(); await c.nth(1).locator('input').click({ modifiers: ['Shift'] }); assert.equal(await st(() => app.chosen.size), 2); }
     await p.getByRole('button', { name: 'Apply to other routes' }).click(); await shot('11-segment'); await p.getByRole('button', { name: 'Cancel' }).last().click(); assert.ok(id);
   });
   await step('saves', async () => {

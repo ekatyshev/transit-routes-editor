@@ -167,7 +167,7 @@ export class MapView {
       this.last.stops = sk;
       this.put('stops', !wantStops ? [] : app.stopNodes().map(n => point([n.lon, n.lat], { type: 'node', ref: n.id, platform: n.tags!.public_transport !== 'stop_position' })));
     }
-    const k2 = `${ds.rev}|${app.selected}|${app.member}|${app.range}|${app.leftHand}|${app.picked?.type}${app.picked?.id}|${app.splitting}`;
+    const k2 = `${ds.rev}|${app.selected}|${app.member}|${[...app.chosen]}|${app.leftHand}|${app.picked?.type}${app.picked?.id}|${app.splitting}`;
     if (k2 !== this.last.sel) { this.last.sel = k2; this.renderSelected(); }
     this.renderDrive();
     const pk = app.splitting === null ? '' : `${ds.rev}|${app.splitting}`;
@@ -222,9 +222,8 @@ export class MapView {
     });
     this.put('sel', legs.filter(l => !l.missing).map(l => { const off = side * (0.8 + l.lane * 1.6); return line(legCoords(ds, l), { way: l.way, index: l.index, color, off, s14: [0, (off * 3) / SIZE], s18: [0, (off * 7) / SIZE] }); }));
     this.put('gaps', gaps);
-    const [a, b] = app.range ?? (app.member !== null ? [app.member, app.member] : [-1, -1]);
     const cutting = app.splitting !== null ? wayCoords(ds, app.splitting) : [];
-    this.put('range', cutting.length > 1 ? [line(cutting, {})] : legs.filter(l => !l.missing && l.index >= a && l.index <= b).map(l => line(legCoords(ds, l), {})));
+    this.put('range', cutting.length > 1 ? [line(cutting, {})] : legs.filter(l => !l.missing && (app.chosen.size ? app.chosen.has(l.index) : l.index === app.member)).map(l => line(legCoords(ds, l), {})));
     this.put('selstops', servedStops(ds, r).flatMap((s, i) => (s.at ? [point(s.at, { n: String(i + 1), color, index: s.entries[0].index, type: s.entries[0].member.type, ref: s.entries[0].member.ref, active: s.entries.some(e => e.index === app.member) })] : [])));
   }
 }

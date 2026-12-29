@@ -1,12 +1,10 @@
 import { useMemo, useState } from 'react';
 import type { App, Dialog } from '../app';
 import type { TagOp } from '../model/bulk';
-import { autoName, type Match } from '../model/create';
+import type { Match } from '../model/create';
 import { isPlatformTags } from '../model/members';
 import { MODES } from '../model/modes';
 import { dist } from '../model/geo';
-import { redirectUri } from '../osm/auth';
-import { canSave, DEFAULT_OVERPASS, type Settings } from '../osm/backend';
 import { sameMembers } from '../osm/dataset';
 import { describeChanges } from '../osm/describe';
 import { summarise } from '../osm/osc';
@@ -14,6 +12,7 @@ import { elKey, type OsmElement, type Tags } from '../osm/types';
 import { label } from './lang';
 import { count, Modal } from './parts';
 import { RouteLabel } from './RouteItem';
+import { SettingsForm } from './Settings';
 
 export function Dialogs({ app }: { app: App }) {
   const d = app.dialog, close = () => app.set({ dialog: null });
@@ -89,7 +88,7 @@ function Create({ app, close }: { app: App; close: () => void }) {
   const f = (k: string, label: string, hint = '') => <div key={k}><label htmlFor={'new-' + k}>{label}</label><input id={'new-' + k} value={t[k]} placeholder={hint} onChange={e => set({ ...t, [k]: e.target.value })} /></div>;
   const [own, setOwn] = useState<string | null>(null);
   const clean = Object.fromEntries(Object.entries(t).map(([k, v]) => [k, v.trim()]).filter(([, v]) => v));
-  const name = (own ?? (clean.from && clean.to ? autoName(clean, app.nameModel(t.route)) : '')).trim();
+  const name = (own ?? (clean.from && clean.to ? app.suggestName(clean) : '')).trim();
   return (
     <Modal title="New route" onClose={close} foot={<><button onClick={close}>Cancel</button><button className="main" onClick={() => app.createRoute(name ? { ...clean, name } : clean)}>Create</button></>}>
       <p>Only the type is needed now. Next, click the platforms in travel order and the path is built along the roads.</p>
@@ -139,7 +138,7 @@ function Segment({ app, route, close }: { app: App; route: number; close: () => 
 
 function Bulk({ app, close }: { app: App; close: () => void }) {
   const [kind, setKind] = useState<TagOp['kind']>('set'), [key, setKey] = useState('operator'), [a, setA] = useState(''), [b, setB] = useState(''), [flag, setFlag] = useState(false);
-  const op: TagOp = kind === 'set' ? { kind, key, value: a, onlyMissing: flag } : kind === 'remove' ? { kind, key } : kind === 'rename' ? { kind, key, to: a } : { kind, key, find: a, value: b, regex: flag };
+  const op: TagOp = kind === 'name' ? { kind, onlyMissing: flag } : kind === 'set' ? { kind, key, value: a, onlyMissing: flag } : kind === 'remove' ? { kind, key } : kind === 'rename' ? { kind, key, to: a } : { kind, key, find: a, value: b, regex: flag };
   let prev: ReturnType<App['previewTags']> = [], err = '';
   try { prev = app.previewTags(op); } catch { err = 'This pattern is not valid'; }
   const fixes = app.bulkFixes(), [on, setOn] = useState(() => new Set<string>()), ids = [...app.checked];
@@ -149,12 +148,13 @@ function Bulk({ app, close }: { app: App; close: () => void }) {
     <Modal wide title={`Edit ${count(ids.length, 'route')}`} onClose={close}>
       <h3>Tags</h3>
       <div className="fields">
-        <div><label htmlFor="op">Do this</label><select id="op" value={kind} onChange={e => { setKind(e.target.value as any); setFlag(false); }}><option value="set">Set a value</option><option value="replace">Find and replace in a value</option><option value="rename">Rename a key</option><option value="remove">Remove a tag</option></select></div>
-        <div><label htmlFor="bk">Key</label><input id="bk" list="keys-all" value={key} onChange={e => setKey(e.target.value)} /><datalist id="keys-all">{[...new Set(ids.flatMap(i => Object.keys(app.ds.relation(i)?.tags ?? {})))].sort().map(k => <option key={k} value={k} />)}</datalist></div>
-        {kind !== 'remove' && <div><label htmlFor="ba">{kind === 'set' ? 'New value' : kind === 'rename' ? 'New key' : 'Find'}</label><input id="ba" list="vals" value={a} onChange={e => setA(e.target.value)} />{kind !== 'rename' && <datalist id="vals">{values.map(v => <option key={v} value={v} />)}</datalist>}</div>}
+        <div><label htmlFor="op">Do this</label><select id="op" value={kind} onChange={e => { setKind(e.target.value as any); setFlag(false); }}><option value="set">Set a value</option><option value="replace">Find and replace in a value</option><option value="rename">Rename a key</option><option value="remove">Remove a tag</option><option value="name">Generate the name from other fields</option></select></div>
+        {kind !== 'name' && <div><label htmlFor="bk">Key</label><input id="bk" list="keys-all" value={key} onChange={e => setKey(e.target.value)} /><datalist id="keys-all">{[...new Set(ids.flatMap(i => Object.keys(app.ds.relation(i)?.tags ?? {})))].sort().map(k => <option key={k} value={k} />)}</datalist></div>}
+        {kind !== 'remove' && kind !== 'name' && <div><label htmlFor="ba">{kind === 'set' ? 'New value' : kind === 'rename' ? 'New key' : 'Find'}</label><input id="ba" list="vals" value={a} onChange={e => setA(e.target.value)} />{kind !== 'rename' && <datalist id="vals">{values.map(v => <option key={v} value={v} />)}</datalist>}</div>}
         {kind === 'replace' && <div><label htmlFor="bb">Replace with</label><input id="bb" value={b} onChange={e => setB(e.target.value)} /></div>}
       </div>
-      {(kind === 'set' || kind === 'replace') && <label className="check"><input type="checkbox" checked={flag} onChange={e => setFlag(e.target.checked)} />{kind === 'set' ? 'Only where the tag is missing' : 'Use a regular expression'}</label>}
+      {kind === 'name' && <small>The wording is set under Settings, Routes. Routes without From and To are left as they are.</small>}
+      {(kind === 'set' || kind === 'replace' || kind === 'name') && <label className="check"><input type="checkbox" checked={flag} onChange={e => setFlag(e.target.checked)} />{kind === 'set' ? 'Only where the tag is missing' : kind === 'name' ? 'Only where the name is missing' : 'Use a regular expression'}</label>}
       <div className="preview">{err || (prev.length ? <table><tbody>{prev.slice(0, 100).map(p => { const r = app.ds.relation(p.id)!; return <tr key={p.id}><td><div className="item"><RouteLabel r={r} /></div></td><td><ul>{diffTags(p.before, p.after)}</ul></td></tr>; })}</tbody></table> : 'Nothing would change yet')}</div>
       <button className="main" disabled={!prev.length} onClick={() => app.bulkTags(op)}>Change {count(prev.length, 'route')}</button>
       <h3>Safe fixes</h3>
@@ -164,20 +164,3 @@ function Bulk({ app, close }: { app: App; close: () => void }) {
   );
 }
 
-function SettingsForm({ app, close }: { app: App; close: () => void }) {
-  const [s, set] = useState<Settings>(app.settings), [left, setLeft] = useState(app.leftHand);
-  const web = s.server === 'live' ? 'https://www.openstreetmap.org' : 'https://master.apis.dev.openstreetmap.org';
-  return (
-    <Modal wide title="Settings" onClose={close} foot={<><button onClick={close}>Cancel</button><button className="main" onClick={() => { app.set({ leftHand: left }); app.saveSettings({ ...s, overpass: s.overpass.map(x => x.trim()).filter(Boolean) }); }}>Save settings</button></>}>
-      <label htmlFor="server">Server</label>
-      <select id="server" value={s.server} onChange={e => set({ ...s, server: e.target.value as any })}><option value="live">OpenStreetMap{canSave('live') ? '' : ' (saving is off for now)'}</option><option value="sandbox">Practice server (separate test data)</option></select>
-      {canSave(s.server) && <><label htmlFor="cid">OAuth client ID for this server</label>
-      <input id="cid" value={s.clientId[s.server]} onChange={e => set({ ...s, clientId: { ...s.clientId, [s.server]: e.target.value.trim() } })} />
-      <p><small>Register an application at <a href={`${web}/oauth2/applications/new`} target="_blank" rel="noreferrer">{web.replace('https://', '')}</a> with redirect address <code>{redirectUri()}</code>, the permissions “Read user preferences” and “Modify the map”, and “Confidential application” unticked. Without it you can still edit and download the change file.</small></p></>}
-      <label htmlFor="ovp">Overpass servers, tried in order</label>
-      <textarea id="ovp" rows={3} value={s.overpass.join('\n')} onChange={e => set({ ...s, overpass: e.target.value.split('\n') })} />
-      <p><button className="link" onClick={() => set({ ...s, overpass: DEFAULT_OVERPASS })}>Use the default servers</button></p>
-      <label className="check"><input type="checkbox" checked={left} onChange={e => setLeft(e.target.checked)} />Traffic drives on the left</label>
-    </Modal>
-  );
-}

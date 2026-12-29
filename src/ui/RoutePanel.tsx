@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { App } from '../app';
 import { masterOf } from '../model/create';
 import { guessSchema, memberPoint, servedStops, stopEntries, type StopEntry } from '../model/members';
+import { hexOf } from '../model/colours';
 import { colorOf, modeOf, MODES } from '../model/modes';
 import { planTurn, routeLength } from '../model/paths';
 import { legCoords, linksOf, traceRoute, type Link } from '../model/trace';
@@ -9,7 +10,7 @@ import type { Issue } from '../model/validate';
 import { keyOf, type OsmRelation, type Tags } from '../osm/types';
 import { label, languageName, shown } from './lang';
 import { Badge, count, routeTitle } from './parts';
-import { RouteItem } from './RouteItem';
+import { onHold, RouteItem } from './RouteItem';
 
 type Tab = 'stops' | 'ways' | 'info';
 export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
@@ -58,7 +59,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
         {tab === 'stops' && <Stops app={app} r={r} stops={stops} />}
         {tab === 'ways' && <Ways app={app} r={r} />}
         {tab === 'info' && !edit && <TagView tags={r.tags ?? {}} />}
-        {tab === 'info' && edit && <TagEditor key={r.id + JSON.stringify(r.tags)} lang={app.lang} tags={r.tags ?? {}} onSave={t => app.setTags(t)} />}
+        {tab === 'info' && edit && <TagEditor key={r.id + JSON.stringify(r.tags)} lang={app.lang} tags={r.tags ?? {}} onSave={t => app.setTags(t)} suggest={t => app.suggestName(t, r.id)} />}
       </div>
     </aside>
   );
@@ -72,7 +73,7 @@ function Issues({ app, list }: { app: App; list: Issue[] }) {
     <ul className="issues">
       {shown.map(i => (
         <li key={i.code + i.title} className={i.severity}>
-          <button className="text" disabled={!i.members?.length} onClick={() => { const at = i.members![0]; app.set({ member: at, range: null }); const p = memberPoint(app.ds, app.route!.members[at]); if (p) app.flyTo(p); }}><b>{i.title}</b>{i.detail && <small>{i.detail}</small>}</button>
+          <button className="text" disabled={!i.members?.length} onClick={() => { const at = i.members![0]; app.set({ member: at, chosen: new Set() }); const p = memberPoint(app.ds, app.route!.members[at]); if (p) app.flyTo(p); }}><b>{i.title}</b>{i.detail && <small>{i.detail}</small>}</button>
           {app.editing && i.code === 'gaps' && !i.bulk && <button onClick={() => app.fillGap(i.members![0])}>Fill{i.members!.length > 1 ? ' first' : ''}</button>}
           {app.editing && i.fix && <button onClick={() => app.fix(i)}>{i.fix.label}</button>}
         </li>
@@ -94,7 +95,7 @@ function Stops({ app, r, stops }: { app: App; r: OsmRelation; stops: StopEntry[]
         <li key={s.index + ':' + s.member.ref} ref={app.member === s.index ? on : undefined} className={(app.member === s.index ? 'on ' : '') + (over === s.index ? 'over ' : '')}
           draggable={app.editing} onDragStart={() => { drag.current = s.index; }} onDragOver={e => { e.preventDefault(); setOver(s.index); }} onDragEnd={() => setOver(null)} onDrop={() => { setOver(null); if (drag.current !== null) app.move(drag.current, s.index); drag.current = null; }}>
           {number.has(s.index) ? <span className="num">{number.get(s.index)}</span> : <span className="num dot" />}
-          <button className="text" title={s.member.role || 'no role'} onClick={() => { app.set({ member: s.index, range: null }); if (s.at) app.flyTo(s.at); }}>
+          <button className="text" title={s.member.role || 'no role'} onClick={() => { app.set({ member: s.index, chosen: new Set() }); if (s.at) app.flyTo(s.at); }}>
             {shown(app.ds.get(keyOf(s.member.type, s.member.ref))?.tags, 'name') || s.name || (app.ds.get(keyOf(s.member.type, s.member.ref)) ? 'Unnamed stop' : app.ds.isDeleted(keyOf(s.member.type, s.member.ref)) ? 'Deleted in OSM' : 'Not downloaded')}
           </button>
           {app.editing && app.member === s.index && <span className="acts">
@@ -113,50 +114,66 @@ function Role({ value, options, onChange }: { value: string; options: string[]; 
 }
 
 function Ways({ app, r }: { app: App; r: OsmRelation }) {
-  const on = useRef<HTMLLIElement>(null), legs = traceRoute(app.ds, r), links = linksOf(app.ds, r, legs), two = links.some(l => l.some(x => x.rail === 1));
+  const on = useRef<HTMLLIElement>(null), last = useRef<number | null>(null), legs = traceRoute(app.ds, r), links = linksOf(app.ds, r, legs), two = links.some(l => l.some(x => x.rail === 1));
   const lack = r.members.filter(m => !app.ds.base.has(keyOf(m.type, m.ref)) && !app.ds.edits.has(keyOf(m.type, m.ref))).length;
   useEffect(() => { on.current?.scrollIntoView({ block: 'nearest' }); }, [app.member]);
-  const all = <button onClick={() => app.downloadMembers()}>Download all members</button>;
   if (!legs.length) return <p className="empty">{app.editing ? 'No ways yet. Build the path from the stops, or zoom in and click roads on the map.' : 'This route has no ways yet. Press Edit to add them.'}</p>;
-  const range = app.range, chosen = range ? legs.filter(l => l.index >= range[0] && l.index <= range[1]) : [];
+  const n = app.chosen.size, all = n === legs.length, first = legs.findIndex(l => app.chosen.has(l.index)), whole = n > 0 && legs.slice(first, first + n).every(l => app.chosen.has(l.index));
+  const tick = (is: number[], yes: boolean) => { const c = new Set(app.chosen); for (const i of is) yes ? c.add(i) : c.delete(i); app.set({ chosen: c, member: null }); };
+  /** With Shift everything from the last way touched up to this one is ticked. */
+  const upTo = (i: number, shift: boolean) => {
+    const from = shift ? last.current ?? app.member : null; last.current = i;
+    if (from === null) return false;
+    tick(legs.map(l => l.index).filter(x => x >= Math.min(from, i) && x <= Math.max(from, i)), true); return true;
+  };
   const click = (i: number, shift: boolean) => {
-    const a = app.member ?? range?.[0];
-    if (shift && app.editing && a !== undefined && a !== null) app.set({ member: null, range: [Math.min(a, i), Math.max(a, i)] });
-    else { app.set({ member: i, range: null }); const l = legs.find(x => x.index === i), c = l && legCoords(app.ds, l); if (c?.length) app.flyTo(c[c.length >> 1]); }
+    if (upTo(i, shift && app.editing)) return;
+    app.set({ member: i, chosen: new Set() }); const l = legs.find(x => x.index === i), c = l && legCoords(app.ds, l); if (c?.length) app.flyTo(c[c.length >> 1]);
   };
   return (
     <>
-      <p className="tip">{app.editing && chosen.length ? <><b>{count(chosen.length, 'way')} chosen</b><button onClick={() => app.set({ dialog: { kind: 'segment', route: r.id } })}>Apply to other routes</button><button onClick={() => app.remove(chosen.map(l => l.index))}>Remove</button></> : <>{all}{lack ? <b>{count(lack, 'member')} not downloaded</b> : app.editing && 'Click a way, then Shift-click another to choose a stretch.'}</>}</p>
-      <ol className="ways">
+      <div className="row head">
+        {app.editing ? <label><input type="checkbox" aria-label="Select all ways" checked={all} onChange={() => tick(legs.map(l => l.index), !all)} />{n ? `${n} selected` : count(legs.length, 'way')}</label> : count(legs.length, 'way')}
+        {!n && lack > 0 && <small>{lack} not downloaded</small>}
+        <span className="grow" />
+        {n ? <><button disabled={!whole} title={whole ? undefined : 'Only for ways that follow each other'} onClick={() => app.set({ dialog: { kind: 'segment', route: r.id } })}>Apply to other routes</button><button onClick={() => app.remove([...app.chosen])}>Remove</button></>
+          : <button onClick={() => app.downloadMembers()}>Download all members</button>}
+      </div>
+      <ol className={'ways' + (app.editing ? ' tickable' : '') + (n ? ' ticking' : '')}>
         {legs.map((l, n) => {
-          const t = app.ds.way(l.way)?.tags ?? {}, m = r.members[l.index], sel = app.member === l.index || (!!range && l.index >= range[0] && l.index <= range[1]);
+          const t = app.ds.way(l.way)?.tags ?? {}, m = r.members[l.index], ticked = app.chosen.has(l.index), name = label(t) ?? (l.missing ? (app.ds.isDeleted('w' + l.way) ? 'Deleted in OSM' : 'Not downloaded') : 'Unnamed');
           return (
-            <li key={l.index} ref={app.member === l.index ? on : undefined} className={sel ? 'on' : ''}>
+            <WayRow key={l.index} at={app.member === l.index ? on : undefined} className={ticked || app.member === l.index ? 'on' : ''} onHold={() => app.editing && tick([l.index], !app.chosen.has(l.index))}>
               {links[n].map(k => <Rail key={k.rail} k={k} two={two} />)}
               {l.gapBefore && !two && <Gap app={app} r={r} at={l.index} leg={n} />}
+              {app.editing && <input type="checkbox" aria-label={`Select ${name}`} checked={ticked} onChange={e => { if (!upTo(l.index, (e.nativeEvent as MouseEvent).shiftKey)) tick([l.index], !ticked); }} />}
               <button className="text" onClick={e => click(l.index, e.shiftKey)}>
-                <span>{label(t) ?? (l.missing ? (app.ds.isDeleted('w' + l.way) ? 'Deleted in OSM' : 'Not downloaded') : 'Unnamed')}<small>{[t.highway ?? t.railway, t.junction, m.role && `role ${m.role}`, l.lane > 0 && `pass ${l.lane + 1}`].filter(Boolean).join(' · ')}</small></span>
+                <span>{name}<small>{[t.highway ?? t.railway, t.junction, m.role && `role ${m.role}`, l.lane > 0 && `pass ${l.lane + 1}`].filter(Boolean).join(' · ')}</small></span>
               </button>
               {app.editing && app.member === l.index && <span className="acts"><Role value={m.role} options={['', 'hail_and_ride', 'forward', 'backward']} onChange={v => app.setRole(l.index, v)} />{!l.missing && <button onClick={() => app.startSplit(l.way)}>Split…</button>}<button onClick={() => app.remove([l.index])}>Remove</button></span>}
-            </li>
+            </WayRow>
           );
         })}
       </ol>
     </>
   );
 }
+function WayRow({ at, className, onHold: f, children }: { at?: RefObject<HTMLLIElement | null>; className: string; onHold: () => void; children: ReactNode }) {
+  const latest = useRef(f); latest.current = f;
+  const hold = useRef(onHold(() => latest.current()));
+  return <li ref={at} className={className} {...hold.current}>{children}</li>;
+}
 
 function Gap({ app, r, at, leg }: { app: App; r: OsmRelation; at: number; leg: number }) {
   const turn = planTurn(app.ds, r, leg);
   return <div className="gap"><span>{turn ? 'Turns off partway along the road' : 'Gap'}</span>{app.editing && <button onClick={() => app.fillGap(at)}>{turn ? 'Split there' : 'Fill along roads'}</button>}</div>;
 }
-/** One row of the line of travel. The arrow points down when the road is driven in the direction it is drawn in OSM. */
+/** One row of the line of travel. Red where it goes against one-way. */
 function Rail({ k, two }: { k: Link; two: boolean }) {
   const text = [two && (k.rail ? 'Backward line' : 'Forward line'), k.missing ? 'not downloaded' : k.ring ? 'roundabout' : k.dir === 1 ? 'along the direction of the road' : 'against the direction of the road', k.against && 'against one-way', k.gap && 'gap before this road'].filter(Boolean).join(', ');
-  const c = k.against ? 'var(--red)' : 'var(--c)';
   return (
-    <span className={['rail', k.first && 'first', k.last && 'last', k.gap && 'brk', k.missing && 'missing'].filter(Boolean).join(' ')} style={{ right: two && !k.rail ? 28 : 8 }} role="img" aria-label={text}>
-      <svg viewBox="0 0 20 20">{k.missing ? <text x="10" y="15" textAnchor="middle" fontWeight="800">?</text> : k.ring ? <circle cx="10" cy="10" r="6" fill="#fff" stroke={c} strokeWidth="3" /> : <path d={k.dir === 1 ? 'M2 5h16l-8 12z' : 'M2 15h16l-8-12z'} fill={c} stroke="#fff" strokeWidth="1.5" />}</svg>
+    <span className={['rail', k.first && 'first', k.last && 'last', k.gap && 'brk', k.missing && 'missing', k.against && 'against'].filter(Boolean).join(' ')} style={{ right: two && !k.rail ? 28 : 8 }} role="img" aria-label={text}>
+      {(k.missing || k.ring) && <svg viewBox="0 0 20 20">{k.missing ? <text x="10" y="15" textAnchor="middle" fontWeight="800">?</text> : <circle cx="10" cy="10" r="6" fill="#fff" stroke={k.against ? 'var(--red)' : 'var(--c)'} strokeWidth="3" />}</svg>}
     </span>
   );
 }
@@ -175,7 +192,7 @@ function TagView({ tags }: { tags: Tags }) {
     </div>
   );
 }
-export function TagEditor({ tags, lang, onSave }: { tags: Tags; lang: string; onSave: (t: Tags) => void }) {
+export function TagEditor({ tags, lang, onSave, suggest }: { tags: Tags; lang: string; onSave: (t: Tags) => void; suggest: (t: Tags) => string }) {
   // With another language chosen, its own version of each name can be edited next to the local one.
   const fixed = ['route', ...MAIN.flatMap(([k]) => (lang && TRANSLATED.includes(k) ? [k, `${k}:${lang}`] : [k]))];
   const [main, setMain] = useState<Tags>(tags);
@@ -185,12 +202,14 @@ export function TagEditor({ tags, lang, onSave }: { tags: Tags; lang: string; on
   const all = [...fixed.map(k => [k, main[k] ?? '']), ...others.map(x => [x.k, x.v])];
   const next = Object.fromEntries(all.map(([k, v]) => [k.trim(), v.trim()]).filter(([k, v]) => k && v));
   const same = JSON.stringify(Object.entries(next).sort()) === JSON.stringify(Object.entries(tags).sort());
+  const made = suggest(next);
   const set = (id: number, p: { k?: string; v?: string }) => setRows(rows.map(x => (x.id === id ? { ...x, ...p } : x)));
   const field = (k: string, text: string, id = 'tag-' + k) => (
     <div key={k}><label htmlFor={id} title={k}>{text}</label>
       {k === 'route' ? <select id={id} value={main.route ?? ''} onChange={e => setMain({ ...main, route: e.target.value })}>{[...new Set([main.route ?? '', ...MODES.map(m => m.id)])].map(m => <option key={m} value={m}>{MODES.find(x => x.id === m)?.label ?? (m || 'not set')}</option>)}</select>
         : <input id={id} value={main[k] ?? ''} onChange={e => setMain({ ...main, [k]: e.target.value })} />}
-      {k === 'colour' && <input type="color" aria-label="Choose the colour" value={/^#[0-9a-f]{6}$/i.test(main.colour ?? '') ? main.colour : '#888888'} onChange={e => setMain({ ...main, colour: e.target.value })} />}</div>
+      {k === 'colour' && <input type="color" aria-label="Choose the colour" value={hexOf(main.colour) ?? '#888888'} onChange={e => setMain({ ...main, colour: e.target.value })} />}
+      {k === 'name' && <button type="button" disabled={!made || made === main.name} title={!made ? 'Needs From and To' : made === main.name ? 'The name already is what the other fields give' : `Make it from the other fields: ${made}`} onClick={() => setMain({ ...main, name: made })}>Generate</button>}</div>
   );
   return (
     <form className="tagedit" onSubmit={e => { e.preventDefault(); if (!dup && !same) onSave(next); }}>

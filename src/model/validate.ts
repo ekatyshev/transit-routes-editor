@@ -91,7 +91,7 @@ export function validateRoute(ds: Dataset, r: OsmRelation): Issue[] {
     const stops = servedStops(ds, r), a = stops[0]?.name, b = stops.at(-1)?.name;
     if ((!t.from && a) || (!t.to && b)) out.push({ code: 'fromto', severity: 'hint', bulk: true, title: 'From or to is missing', fix: { label: 'Take them from the end stops', run: setTag(r, x => { x.from ||= a ?? ''; x.to ||= b ?? ''; if (!x.from) delete x.from; if (!x.to) delete x.to; }) } });
     if (!t.name && t.from && t.to) {
-      const like = (masterOf(ds, r.id)?.members ?? []).map(m => ds.relation(m.ref)?.tags).find(x => x?.name && x.route === t.route), name = autoName(t, like);
+      const like = (masterOf(ds, r.id)?.members ?? []).map(m => ds.relation(m.ref)?.tags).find(x => x?.name && x.route === t.route), name = autoName(t, like, masterOf(ds, r.id)?.tags?.name);
       out.push({ code: 'name', severity: 'hint', title: 'No name', detail: name, fix: { label: 'Use this name', run: setTag(r, x => { x.name = name; }) } });
     }
     if (!masterOf(ds, r.id)) out.push({ code: 'master', severity: 'hint', title: 'Not in a route_master', fix: { label: 'Create one', run: tx => { createMaster(tx, [r.id]); } } });

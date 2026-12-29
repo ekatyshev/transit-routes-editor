@@ -4,6 +4,7 @@ import { dist, project } from './geo';
 import { canonicalRole, classify, isPlatformTags, memberName, memberPoint, servedStops, type ServedStop } from './members';
 import { onewayFor, traceRoute } from './trace';
 import { modeOf } from './modes';
+import { nameByRule } from './names';
 import { stopsFirst } from './paths';
 import { Router, type Path } from './router';
 
@@ -17,8 +18,11 @@ function nameParts(name = ''): NameParts | null {
 /**
  * A name in the local style. `like` is another route's tags to imitate, so that a Georgian network
  * gets Georgian names; the plain English pattern is used only when there is nothing to follow.
+ * A template from Settings comes before both. `line` is the name of the route_master.
  */
-export function autoName(t: Tags, like?: Tags): string {
+export function autoName(t: Tags, like?: Tags, line?: string): string {
+  const own = t.from && t.to ? nameByRule(t, line) : undefined;
+  if (own) return own;
   const p = nameParts(like?.name), sameRef = !!like?.ref && !!p && p.prefix.includes(like.ref);
   const prefix = p && sameRef && t.ref ? p.prefix.replace(like!.ref!, () => t.ref!) : `${modeOf(t).label} ${t.ref ?? ''}`.trim() + ': ';
   return t.from && t.to ? prefix + t.from + (p?.arrow ?? ' => ') + t.to : prefix.replace(/[:：]\s*$/, '');
@@ -205,7 +209,7 @@ export function applyV2(tx: Tx, id: number, plan: V2Plan, realise: (p: Path) => 
   if (to) base.to = to;
   if (base.from && base.to) {
     const p = nameParts(base.name), arrow = p?.arrow ?? ' => ';
-    base.name = (p ? p.prefix : `${base.name ?? lineName(base)}: `) + base.from + arrow + base.to;
+    base.name = nameByRule(base, masterOf(tx.ds, id)?.tags?.name) ?? (p ? p.prefix : `${base.name ?? lineName(base)}: `) + base.from + arrow + base.to;
   }
   tx.put({ ...r, tags: base, members: stopsFirst(tx.ds, [...plan.there.stops, ...others], ways(plan.there.path)) });
   if (plan.oneWayOnly) return [id, null];

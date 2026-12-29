@@ -62,12 +62,12 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
         else if (p.stop || p.way) app.say('That is not in this route');
         return;
       }
-      if (p.member !== undefined) return app.set({ member: p.member, range: null });
+      if (p.member !== undefined) return app.set({ member: p.member, chosen: new Set() });
       if (p.stop) { const n = app.ds.node(p.stop.id); app.touch(p.stop.type, p.stop.id, n ? [n.lon, n.lat] : p.lonlat, keys.current.alt); return; }
       if (p.way) { app.touch('way', p.way, p.lonlat, keys.current.alt); return; }
       if (app.picked) app.unpick();
       if (p.routes.length === 1) { app.open(p.routes[0]); return; }
-      if (p.routes.length) setPick(p); else if (app.member !== null || app.range) app.set({ member: null, range: null });
+      if (p.routes.length) setPick(p); else if (app.member !== null || app.chosen.size) app.set({ member: null, chosen: new Set() });
     };
     const v = (view.current = (window as any).mapView = new MapView(el.current!, app, onPick, demo ? { center: [0, 0], zoom: 14 } : { center: [44.7995, 41.7151], zoom: 12.5 }, demo, p => { setPick(null); setPlace(null); setMenu(app.tool === 'none' || app.tool === 'pick' ? p : null); }));
     v.map.on('movestart', () => setMenu(null));
@@ -83,8 +83,8 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
       if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? app.redo() : app.undo(); }
       else if (mod && k === 'y') { e.preventDefault(); app.redo(); }
       else if (e.code === 'KeyN' && !mod && !e.shiftKey && !e.altKey && app.tool === 'none') { e.preventDefault(); app.setTool('pick'); }
-      else if ((e.key === 'Delete' || e.key === 'Backspace') && app.editing && !app.dialog && (app.member !== null || app.range)) { e.preventDefault(); const [a, b] = app.range ?? [app.member!, app.member!]; app.removeRange(a, b); }
-      else if (e.key === 'Escape') { if (document.querySelector('.context')) return setMenu(null); setPick(null); setPlace(null); if (app.tool !== 'none') app.setTool('none'); else if (app.picked) app.unpick(); else if (app.member !== null || app.range) app.set({ member: null, range: null }); else if (app.editing) app.setEditing(false); else app.open(null); }
+      else if ((e.key === 'Delete' || e.key === 'Backspace') && app.editing && !app.dialog && (app.member !== null || app.chosen.size)) { e.preventDefault(); app.remove(app.chosen.size ? [...app.chosen] : [app.member!]); }
+      else if (e.key === 'Escape') { if (document.querySelector('.context')) return setMenu(null); setPick(null); setPlace(null); if (app.tool !== 'none') app.setTool('none'); else if (app.picked) app.unpick(); else if (app.member !== null || app.chosen.size) app.set({ member: null, chosen: new Set() }); else if (app.editing) app.setEditing(false); else app.open(null); }
     };
     const leave = (e: BeforeUnloadEvent) => { if (!demo && app.ds.edits.size) e.preventDefault(); };
     window.addEventListener('keydown', key, true); window.addEventListener('beforeunload', leave);
@@ -111,7 +111,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
         </div>
         <div>
           {!demo && app.canSave && (app.user ? <button className="quiet" onClick={() => app.logout()} title="Sign out">{app.user}</button> : <button className="quiet" onClick={() => (app.canSignIn ? app.login() : app.set({ dialog: { kind: 'settings' } }))}>Log in</button>)}
-          {!demo && <button className="quiet icon" onClick={() => app.set({ dialog: { kind: 'settings' } })} aria-label="Settings" title="Settings">{GEAR}</button>}
+          <button className="quiet icon" onClick={() => app.set({ dialog: { kind: 'settings' } })} aria-label="Settings" title="Settings">{GEAR}</button>
           <LanguageMenu app={app} />
         </div>
       </header>

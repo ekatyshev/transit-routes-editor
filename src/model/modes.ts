@@ -1,4 +1,5 @@
 import type { Tags } from '../osm/types';
+import { hexOf } from './colours';
 export interface Mode { id: string; label: string; color: string; rail: boolean }
 export const MODES: Mode[] = [
   { id: 'bus', label: 'Bus', color: '#0b63ce', rail: false },
@@ -23,10 +24,6 @@ export function modeOf(tags: Tags = {}): Mode {
   for (const p of v.split(';')) { const m = byId.get(p.trim()); if (m) return m; }
   return FALLBACK;
 }
-const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
-export const colorOf = (t: Tags = {}) => {
-  const c = t.colour ?? t.color;
-  return c && HEX.test(c) ? c : modeOf(t).color;
-};
+export const colorOf = (t: Tags = {}) => hexOf(t.colour ?? t.color) ?? modeOf(t).color;
 export const isRoute = (t: Tags = {}) => t.type === 'route' && modeOf(t) !== FALLBACK;
 export const isMaster = (t: Tags = {}) => t.type === 'route_master';

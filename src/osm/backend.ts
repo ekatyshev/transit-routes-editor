@@ -1,3 +1,4 @@
+import type { NameRule } from '../model/names';
 import { MODES } from '../model/modes';
 import { RAIL_FOR, ROAD_CLASSES } from '../model/router';
 import type { Dataset, Incoming } from './dataset';
@@ -10,6 +11,8 @@ export interface Settings {
   server: 'live' | 'sandbox';
   overpass: string[];
   clientId: { live: string; sandbox: string };
+  /** Templates for route names; null follows similar routes. */
+  names?: NameRule[] | null;
 }
 export const DEFAULT_OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
 /** Lists that were the default before. Someone who never changed theirs gets the new one. */

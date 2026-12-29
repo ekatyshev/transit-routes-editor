@@ -62,6 +62,14 @@ and can start a new one there.
 Every circle on the map can be clicked too. Small ones are yards and service roads, which do not count as intersections
 unless existing routes use them. "Many" means at least a quarter of the routes on that road. Roads are split only when you finish.
 
+## Names of routes
+
+A name can be made from the other fields: "Generate" on the Info tab for one route, "Edit selected" for many, and as the
+suggestion for a new one. By default it copies the wording of similar routes nearby. Settings, Routes has templates instead, such
+as `Bus {ref}: {from} => {via} => {to}`, one per route type and, if needed, only for routes with a certain tag (`colour=blue`).
+Any tag can be a field; `{line}` is the name of the route_master. An empty field disappears together with the text before it.
+There are ready sets with the wording used in OSM in Tbilisi, Moscow and Munich (`src/model/names.ts`).
+
 ## Sign-in and saving
 
 **Saving to openstreetmap.org is switched off for now** (`LIVE_SAVING` in `src/osm/backend.ts`). Its data can be viewed and

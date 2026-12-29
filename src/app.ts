@@ -1,9 +1,10 @@
 import { applyTagOp, type TagOp } from './model/bulk';
 import { project } from './model/geo';
 import { buildFlow, Driver, drivenPath, type Choice } from './model/drive';
-import { applyV2, createMaster, createOpposite, duplicateRoute, isOneDirection, masterOf, matchOpposite, normaliseV2, planV2, type Match } from './model/create';
+import { applyV2, autoName, createMaster, createOpposite, duplicateRoute, isOneDirection, masterOf, matchOpposite, normaliseV2, planV2, type Match } from './model/create';
 import { classify, isPlatformTags, isStopTags, memberName, memberPoint, servedStops, stopEntries } from './model/members';
 import { colorOf, isRoute, modeOf, MODES } from './model/modes';
+import { setNameRules } from './model/names';
 import { appendPath, applyGap, applySegment, countGaps, cutsFor, moveMember, planGap, planSegment, planTurn, realisePath, removeMembers, setPath, stopInsertIndex, wayInsertIndex, type SegmentPlan } from './model/paths';
 import { Router, type Edge, type Path } from './model/router';
 import { piecesOf, repairLate, splitWay } from './model/split';
@@ -34,7 +35,7 @@ export interface Toast { id: number; text: string; tone: 'info' | 'error' }
 const ANY = '*'; // roads of every kind are loaded
 const env = (import.meta as any).env ?? {};
 const defaults = (): Settings => ({
-  server: env.VITE_OSM_SERVER === 'sandbox' ? 'sandbox' : 'live', overpass: DEFAULT_OVERPASS,
+  server: env.VITE_OSM_SERVER === 'sandbox' ? 'sandbox' : 'live', overpass: DEFAULT_OVERPASS, names: null,
   clientId: { live: env.VITE_OSM_CLIENT_ID ?? '', sandbox: env.VITE_OSM_SANDBOX_CLIENT_ID ?? '' },
 });
 const store = {
@@ -59,7 +60,7 @@ export class App {
   /** The route that is open for changes. Any other one is only looked at. */
   private editId: number | null = null;
   member: number | null = null;       // highlighted position in the selected route
-  range: [number, number] | null = null; // chosen stretch of ways, as positions in relation.members
+  chosen = new Set<number>(); // ticked ways, as positions in relation.members
   checked = new Set<number>();
   /** Route or routes highlighted on the map while pointed at in a list. */
   hover: number | number[] | null = null;
@@ -101,13 +102,14 @@ export class App {
     // An ID left empty in Settings must not hide the one built into the site.
     this.settings = { ...defaults(), ...saved, clientId: { live: own?.live || d.live, sandbox: own?.sandbox || d.sandbox } };
     if (OLD_OVERPASS.some(o => o.join() === this.settings.overpass.join())) this.settings.overpass = DEFAULT_OVERPASS;
+    setNameRules(this.settings.names ?? null);
     this.setLanguage(store.get<string>('lang') ?? '');
     this.useBackend(demo);
   }
   private useBackend(b?: Backend) {
     this.backend = b ?? (this.settings.server === 'sandbox' ? new SandboxBackend(this.settings) : new LiveBackend(this.settings));
     this.ds = new Dataset();
-    this.listed = []; this.selected = null; this.member = null; this.range = null; this.checked.clear(); this.area = null; this.roadsHave = []; this.stopsHave = []; this.routesHave = []; this.driver = null; this.picked = null; this.drive = null; this.splitting = null; this.quiet?.abort(); this.issues.clear(); this.loadedView = null; this.tool = 'none';
+    this.listed = []; this.selected = null; this.member = null; this.chosen = new Set(); this.checked.clear(); this.area = null; this.roadsHave = []; this.stopsHave = []; this.routesHave = []; this.driver = null; this.picked = null; this.drive = null; this.splitting = null; this.quiet?.abort(); this.issues.clear(); this.loadedView = null; this.tool = 'none';
     if (this.backend.name !== 'demo') {
       this.restoreDraft();
       whoAmI(this.settings).then(u => { this.user = u; this.emit(); }).catch(() => {});
@@ -116,7 +118,7 @@ export class App {
   subscribe = (f: () => void) => { this.subs.add(f); return () => { this.subs.delete(f); }; };
   snapshot = () => this.version;
   emit() { this.version++; this.subs.forEach(f => f()); }
-  set(p: Partial<Pick<App, 'query' | 'onlyIssues' | 'leftHand' | 'member' | 'range' | 'hover' | 'dialog'>>) { Object.assign(this, p); this.emit(); }
+  set(p: Partial<Pick<App, 'query' | 'onlyIssues' | 'leftHand' | 'member' | 'chosen' | 'hover' | 'dialog'>>) { Object.assign(this, p); this.emit(); }
 
   say(text: string, tone: Toast['tone'] = 'info') {
     const id = ++this.toastId;
@@ -240,14 +242,14 @@ export class App {
   get editing() { return this.selected !== null && this.editId === this.selected; }
   setEditing(on: boolean) {
     this.editId = on ? this.selected : null;
-    if (!on) { this.leaveTool(); this.range = null; }
+    if (!on) { this.leaveTool(); this.chosen = new Set(); }
     this.emit(); this.loadForTool();
     if (on) return this.downloadMembers(true);
   }
   /** Opens a route to look at, or with `edit` to change it. The one being edited stays so when it is opened again. */
   async open(id: number | null, zoom = false, edit = false) {
     if (edit) this.editId = id; else if (this.editId !== id) this.editId = null;
-    this.selected = id; this.member = null; this.range = null; this.hover = null;
+    this.selected = id; this.member = null; this.chosen = new Set(); this.hover = null;
     if (['pick', 'drive', 'split'].includes(this.tool) || id === null) this.leaveTool();
     this.picked = null;
     if (id === null) return this.emit();
@@ -308,7 +310,7 @@ export class App {
     if (this.selected !== null && !this.ds.relation(this.selected)) { this.selected = null; this.leaveTool(); }
     const n = this.route?.members.length ?? 0;
     if (this.member !== null && this.member >= n) this.member = null;
-    if (this.range && this.range[1] >= n) this.range = null;
+    if (this.chosen.size) this.chosen = new Set(); // positions may have moved
     this.listed = this.listed.filter(i => this.ds.relation(i) || this.ds.base.has('r' + i));
   }
   undo() {
@@ -321,9 +323,7 @@ export class App {
   setTags(tags: Tags) { const id = this.selected!; return this.edit([id], 'Edit tags', tx => tx.tags('relation', id, () => tags)); }
   fix(i: Issue) { const id = this.selected!; return this.edit([id], i.fix!.label, tx => { const now = validateRoute(tx.ds, tx.ds.relation(id)!).find(x => x.code === i.code && x.fix); now?.fix!.run(tx); }); }
   setRole(i: number, role: string) { const id = this.selected!; return this.edit([id], 'Change role', tx => tx.members(id, ms => ms.map((m, k) => (k === i ? { ...m, role } : m)))); }
-  remove(ix: number[]) { const id = this.selected!; this.member = null; this.range = null; return this.edit([id], ix.length > 1 ? `Remove ${ix.length} members` : 'Remove member', tx => removeMembers(tx, id, new Set(ix))); }
-  /** From the list of ways a stretch means its ways; stops between them stay. */
-  removeRange(a: number, b: number) { const r = this.route!; return this.remove(r.members.flatMap((m, i) => (i >= a && i <= b && (a === b || classify(this.ds, m) === 'path') ? [i] : []))); }
+  remove(ix: number[]) { const id = this.selected!; this.member = null; this.chosen = new Set(); return this.edit([id], ix.length > 1 ? `Remove ${ix.length} members` : 'Remove member', tx => removeMembers(tx, id, new Set(ix))); }
   unpick() { this.picked = null; this.emit(); }
   move(from: number, to: number) { if (from === to) return; const id = this.selected!; this.member = to; return this.edit([id], 'Move member', tx => moveMember(tx, id, from, to)); }
 
@@ -331,7 +331,7 @@ export class App {
     const next = this.tool === t ? 'none' : t;
     this.leaveTool();
     this.tool = next;
-    if (next === 'pick') { this.selected = null; this.member = null; this.range = null; }
+    if (next === 'pick') { this.selected = null; this.member = null; this.chosen = new Set(); }
     this.emit();
     this.loadForTool();
   }
@@ -428,7 +428,7 @@ export class App {
     // While a route is only looked at, a click elsewhere goes on to what was clicked.
     if (!this.editing && !has.length) { this.open(null); return this.pick(type, id, at); }
     // Another click on a road the route passes twice goes on to the next pass.
-    if (has.length && (!again || !this.editing)) return this.set({ member: has[(has.indexOf(this.member ?? -1) + 1) % has.length], range: null });
+    if (has.length && (!again || !this.editing)) return this.set({ member: has[(has.indexOf(this.member ?? -1) + 1) % has.length], chosen: new Set() });
     const t = this.ds.get(keyOf(type, id))?.tags;
     return (type === 'way' && !isPlatformTags(t) ? this.addRoad(id) : this.addStop(type, id))?.then(() => {
       if (this.route?.members.some(m => m.type === type && m.ref === id)) this.say(`Added ${nameOf(type, t)}. Shift + click removes it`);
@@ -694,7 +694,7 @@ export class App {
     });
     if (!path) { if (failed) this.say(failed, 'error'); return; }
     await this.edit([id], 'Build path from stops', tx => setPath(tx, id, path));
-    this.range = null; this.emit();
+    this.chosen = new Set(); this.emit();
   }
   /** `memberIndex` is the way that comes right after the gap. */
   async fillGap(memberIndex: number) {
@@ -723,6 +723,13 @@ export class App {
   /** A loaded route of the same type whose name can serve as a pattern. */
   nameModel(route: string): Tags | undefined {
     return this.listed.map(i => this.ds.relation(i)?.tags).find(t => t?.route === route && t.ref && t.name?.includes(t.ref) && /=>|→|⇒/.test(t.name));
+  }
+  /** A name made of the other fields: by the template from Settings, or else in the wording the route or its neighbours have. */
+  suggestName(t: Tags, id?: number): string {
+    if (!t.from || !t.to) return '';
+    const m = id === undefined ? undefined : masterOf(this.ds, id), old = id === undefined ? undefined : this.ds.relation(id)?.tags;
+    const near = [old, ...(m?.members ?? []).map(x => this.ds.relation(x.ref)?.tags)].find(x => x?.route === t.route && x?.ref && x.name?.includes(x.ref) && /=>|→|⇒/.test(x.name));
+    return autoName(t, near ?? this.nameModel(t.route ?? ''), m?.tags?.name);
   }
   async createRoute(tags: Tags) {
     const id = await this.edit([], 'New route', tx => tx.create({ type: 'relation', tags: { type: 'route', 'public_transport:version': '2', ...tags }, members: [] }));
@@ -808,12 +815,18 @@ export class App {
   // ---- Many routes at once -------------------------------------------------
   toggleCheck(id: number) { const c = new Set(this.checked); c.has(id) ? c.delete(id) : c.add(id); this.checked = c; this.emit(); }
   checkAll(ids: number[]) { this.checked = new Set(ids); this.emit(); }
+  private retag(r: OsmRelation, op: TagOp): Tags | null {
+    const t = r.tags ?? {};
+    if (op.kind !== 'name') return applyTagOp(t, op);
+    const name = op.onlyMissing && t.name ? '' : this.suggestName(t, r.id);
+    return name && name !== t.name ? { ...t, name } : null;
+  }
   previewTags(op: TagOp) {
-    return [...this.checked].flatMap(id => { const r = this.ds.relation(id), after = r && applyTagOp(r.tags ?? {}, op); return after ? [{ id, before: r.tags ?? {}, after }] : []; });
+    return [...this.checked].flatMap(id => { const r = this.ds.relation(id), after = r && this.retag(r, op); return after ? [{ id, before: r.tags ?? {}, after }] : []; });
   }
   async bulkTags(op: TagOp) {
     const ids = [...this.checked];
-    const n = await this.edit(ids, 'Bulk tag change', tx => { let n = 0; for (const id of ids) { const r = tx.ds.relation(id), t = r && applyTagOp(r.tags ?? {}, op); if (t) { tx.tags('relation', id, () => t); n++; } } return n; });
+    const n = await this.edit(ids, 'Bulk tag change', tx => { let n = 0; for (const id of ids) { const r = tx.ds.relation(id), t = r && this.retag(r, op); if (t) { tx.tags('relation', id, () => t); n++; } } return n; });
     if (n !== undefined) this.say(`Changed ${n} ${n === 1 ? 'route' : 'routes'}`);
   }
   bulkFixes() {
@@ -828,8 +841,8 @@ export class App {
   }
   segment(route: number): Leg[] {
     const r = this.ds.relation(route);
-    if (!r || !this.range) return [];
-    return traceRoute(this.ds, r).filter(l => l.index >= this.range![0] && l.index <= this.range![1]);
+    if (!r) return [];
+    return traceRoute(this.ds, r).filter(l => this.chosen.has(l.index));
   }
   segmentPlans(route: number): SegmentPlan[] {
     const s = this.segment(route);
@@ -885,7 +898,7 @@ export class App {
   saveSettings(s: Settings) {
     const moved = s.server !== this.settings.server;
     if (moved && this.ds.edits.size) return this.say('Save or discard your changes before switching servers', 'error');
-    this.settings = s; store.set('settings', s); this.dialog = null;
+    this.settings = s; store.set('settings', s); setNameRules(s.names ?? null); this.issues.clear(); this.dialog = null;
     if (moved || this.backend.name !== 'demo') { if (moved) this.useBackend(); else { this.backend = s.server === 'sandbox' ? new SandboxBackend(s) : new LiveBackend(s); whoAmI(s).then(u => { this.user = u; this.emit(); }).catch(() => {}); } }
     this.emit();
   }
