@@ -58,7 +58,10 @@ export class App {
   member: number | null = null;       // highlighted position in the selected route
   range: [number, number] | null = null; // chosen stretch of ways, as positions in relation.members
   checked = new Set<number>();
-  hover: number | null = null;
+  /** Route or routes highlighted on the map while pointed at in a list. */
+  hover: number | number[] | null = null;
+  /** Variants of the open line are being read in the background, or could not be. */
+  variants: 'reading' | 'failed' | null = null;
   tool: Tool = 'none';
   /** Route type for picking a start on the map. */
   startMode = 'bus';
@@ -198,7 +201,7 @@ export class App {
     const q = this.query.trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean);
     return this.listed.map(i => this.ds.relation(i)).filter((r): r is OsmRelation => !!r)
       .filter(r => { const m = modeOf(r.tags).id; return m === 'other' || this.modes.has(m); })
-      .filter(r => { if (!words.length) return true; const t = r.tags ?? {}, s = [t.ref, r.id, ...Object.entries(t).flatMap(([k, v]) => (/^(name|from|to|operator|network)(:|$)/.test(k) ? [v] : []))].join(' ').toLowerCase(); return words.every(w => s.includes(w)); })
+      .filter(r => { if (!words.length) return true; const t = r.tags ?? {}, s = [t.ref, r.id, ...[t, masterOf(this.ds, r.id)?.tags ?? {}].flatMap(t => Object.entries(t)).flatMap(([k, v]) => (/^(name|from|to|operator|network)(:|$)/.test(k) ? [v] : []))].join(' ').toLowerCase(); return words.every(w => s.includes(w)); })
       .filter(r => !this.onlyIssues || ['warning', 'blocker'].includes(worst(this.issuesOf(r.id))))
       .sort((a, b) => (a.tags?.ref ?? '\uffff').localeCompare(b.tags?.ref ?? '\uffff', undefined, { numeric: true }) || (a.tags?.name ?? '').localeCompare(b.tags?.name ?? ''));
   }
@@ -227,6 +230,22 @@ export class App {
     if (!this.isFresh(id)) await this.refresh([id]);
     // A route met through one of its stops or roads is known, but most of its members may not be.
     else if (id > 0 && this.lacking(id).length) await this.job('Reading the whole route from OSM', async () => { this.ds.load(await this.backend.full(id), 'api'); });
+    if (this.selected === id) await this.readVariants();
+  }
+  /** Members of the line of the open route that are not known yet, such as variants outside the view. */
+  unreadVariants(): number[] {
+    const m = this.selected === null ? undefined : masterOf(this.ds, this.selected);
+    return (m?.members ?? []).filter(x => x.type === 'relation' && x.ref > 0 && !this.ds.base.has('r' + x.ref) && !this.ds.edits.has('r' + x.ref)).map(x => x.ref);
+  }
+  /** Reads their names only, without holding anything up; opening one reads the rest. */
+  async readVariants() {
+    const ids = this.unreadVariants(), ds = this.ds;
+    if (!ids.length) { if (this.variants) { this.variants = null; this.emit(); } return; }
+    this.variants = 'reading'; this.emit();
+    let ok = true;
+    try { const got = await this.backend.current({ relations: ids }); if (ds === this.ds) ds.load(got, 'overpass'); } catch { ok = false; }
+    if (ds !== this.ds) return;
+    this.variants = ok ? null : 'failed'; this.emit();
   }
   zoomTo(id: number) {
     const r = this.ds.relation(id);

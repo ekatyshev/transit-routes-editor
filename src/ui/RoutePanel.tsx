@@ -15,7 +15,7 @@ type Tab = 'stops' | 'ways' | 'info';
 export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
   const [tab, setTab] = useState<Tab>('stops'), [more, setMore] = useState(false);
   const stops = stopEntries(app.ds, r), legs = traceRoute(app.ds, r), issues = app.issuesOf(r.id), schema = guessSchema(app.ds, r);
-  const master = masterOf(app.ds, r.id), siblings = (master?.members ?? []).filter(m => m.type === 'relation').map(m => app.ds.relation(m.ref)).filter((x): x is OsmRelation => !!x);
+  const master = masterOf(app.ds, r.id), siblings = (master?.members ?? []).filter(m => m.type === 'relation').map(m => app.ds.relation(m.ref)).filter((x): x is OsmRelation => !!x), unread = app.unreadVariants().length;
   useEffect(() => { setMore(false); }, [r.id]);
   useEffect(() => { if (app.member !== null) setTab(stops.some(s => s.index === app.member) ? 'stops' : legs.some(l => l.index === app.member) ? 'ways' : tab); }, [app.member]);
   const act = (f: () => unknown) => () => { setMore(false); f(); };
@@ -24,7 +24,11 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
       <header>
         <div className="row"><Badge r={r} /><h2>{routeTitle(r)}</h2><button className="quiet" onClick={() => app.open(null)} aria-label="Close route">✕</button></div>
         <p>{modeOf(r.tags).label} · {count(stops.length, 'stop')} · {(routeLength(app.ds, legs) / 1000).toFixed(1)} km · {schema === 'v2' ? 'PTv2' : schema === 'v1' ? 'PTv1' : 'mixed schema'}{app.backend.name === 'demo' ? '' : r.id > 0 ? <> · <a href={`https://www.openstreetmap.org/relation/${r.id}`} target="_blank" rel="noreferrer">{r.id}</a> v{r.version}</> : ' · new'}</p>
-        {siblings.length > 1 && <nav aria-label="Variants of this line">{siblings.map(s => <RouteItem key={s.id} app={app} r={s} onOpen={() => app.open(s.id)} />)}</nav>}
+        {siblings.length + unread > 1 && <nav aria-label="Variants of this line">
+          <h3>{shown(master!.tags, 'name') ?? `Line ${master!.tags?.ref ?? ''}`} <small>{count(siblings.length + unread, 'variant')}</small></h3>
+          <div>{siblings.map(s => <RouteItem key={s.id} app={app} r={s} onOpen={() => app.open(s.id)} before={<input type="checkbox" title="Select for editing several routes at once" aria-label={`Select variant ${routeTitle(s)}`} checked={app.checked.has(s.id)} onChange={() => app.toggleCheck(s.id)} />} />)}</div>
+          {unread > 0 && app.variants && <p>{app.variants === 'reading' ? `Reading ${unread} more…` : <>{unread} more could not be read. <button className="link" onClick={() => app.readVariants()}>Try again</button></>}</p>}
+        </nav>}
       </header>
       <div className="tools">
         <button aria-pressed={app.tool === 'newstop'} onClick={() => app.setTool('newstop')}>New platform</button>

@@ -10,20 +10,28 @@ const shot = async n => shots && p.screenshot({ path: `${shots}/${n}.png` });
 const idle = () => p.waitForFunction(() => !window.app.busy);
 const st = f => p.evaluate(f);
 const step = async (name, f) => { await f(); console.log('ok', name); };
-const expand = async () => { const h = p.locator('.linehead[aria-expanded=false]'); while (await h.count()) await h.first().click(); };
-const row = t => p.locator('.item > button', { hasText: t }).first();
+const lines = () => st(() => { const m = new Set(), a = window.app; let n = 0; for (const i of a.listed) { const p = a.ds.parents('relation', i).find(p => p.tags?.type === 'route_master'); p ? m.add(p.id) : n++; } return [m.size, m.size + n]; });
+const row = t => p.locator('.rows .item > button', { hasText: t }).first();
 const gaps = () => st(() => app.issuesOf(app.selected).some(i => i.code === 'gaps'));
 try {
   await p.goto(url);
   await p.waitForFunction(() => window.app?.listed.length > 5, null, { timeout: 20000 });
-  await step('lists the routes in view', async () => { assert.equal(await p.locator('.item').count() + await st(() => [...document.querySelectorAll('.linehead .more-of')].reduce((n, e) => n + Number(e.textContent.match(/\d+/)[0]), 0)), await st(() => app.listed.length)); assert.ok(await p.locator('.linehead').count() >= 2); await p.waitForTimeout(1200); await shot('1-browse'); await expand(); assert.equal(await p.locator('.item').count(), await st(() => app.listed.length)); });
+  await step('lists each line once, without its variants', async () => { const [masters, all] = await lines(); assert.ok(masters >= 2 && all < await st(() => app.listed.length)); assert.equal(await p.locator('.rows .line').count(), masters); assert.equal(await p.locator('.rows .item').count(), all); await p.waitForTimeout(1200); await shot('1-browse'); });
   await step('filters by text and by problems', async () => {
-    await p.getByLabel('Filter routes').fill('island vans'); assert.equal(await p.locator('.item').count(), 1);
+    await p.getByLabel('Filter routes').fill('island vans'); assert.equal(await p.locator('.rows .item').count(), 1);
     await p.getByLabel('Filter routes').fill(''); await p.getByLabel('Only with problems').check();
-    assert.ok(await p.locator('.item').count() < await st(() => app.listed.length)); await p.getByLabel('Only with problems').uncheck();
+    assert.ok(await p.locator('.rows .item').count() < await st(() => app.listed.length)); await p.getByLabel('Only with problems').uncheck();
+  });
+  await step('shows the variants of a line on the right', async () => {
+    await row('Bus 2').click(); await idle(); const v = p.locator('.panel nav .item'); assert.equal(await v.count(), 2); assert.equal(await p.locator('.panel nav .item.on').count(), 1);
+    const a = await st(() => app.selected); await p.locator('.panel nav .item:not(.on) > button').click(); await idle(); const b = await st(() => app.selected); assert.notEqual(a, b);
+    assert.equal(await p.locator('.rows .line.on').count(), 1); await row('Bus 2').click(); await idle(); assert.equal(await st(() => app.selected), b); // stays on the chosen variant
+    // A variant outside the view is not known yet and gets read when the line is opened.
+    await p.evaluate(([a, b]) => { app.open(null); app.listed = app.listed.filter(i => i !== a); app.ds.base.delete('r' + a); app.ds.touch(); app.open(b); }, [a, b]);
+    await p.waitForFunction(() => document.querySelectorAll('.panel nav .item').length === 2); await p.waitForTimeout(500); await shot('1b-variants'); await p.evaluate(a => { app.listed = [...app.listed, a]; app.emit(); }, a); await p.keyboard.press('Escape');
   });
   await step('fills a gap, asking before roads are split', async () => {
-    await p.locator('.item > button', { hasText: 'West Gate 1' }).first().click(); await idle(); assert.ok(await gaps());
+    await p.locator('.rows .item > button', { hasText: 'West Gate 1' }).first().click(); await idle(); assert.ok(await gaps());
     await p.waitForTimeout(1200); await shot('2-gap');
     await p.locator('.issues').getByRole('button', { name: /^Fill/ }).click();
     const ok = p.getByRole('button', { name: 'Split and continue' });
@@ -34,7 +42,7 @@ try {
   await step('undo and redo', async () => { await p.getByRole('button', { name: 'Undo', exact: true }).click(); assert.ok(await gaps()); await p.getByRole('button', { name: 'Redo', exact: true }).click(); assert.ok(!(await gaps())); });
   await step('switches the language of names in the header', async () => {
     const s = p.locator('header').getByLabel('Names in'); const l = await st(() => app.languages()[0]); assert.ok(l);
-    await s.selectOption(l); assert.equal(await st(() => app.lang), l); assert.ok(await p.locator('.linehead', { hasText: 'Buslinie' }).count()); await shot('2b-german'); await s.selectOption(''); assert.equal(await st(() => app.lang), '');
+    await s.selectOption(l); assert.equal(await st(() => app.lang), l); assert.ok(await p.locator('.rows .line', { hasText: 'Buslinie' }).count()); await shot('2b-german'); await s.selectOption(''); assert.equal(await st(() => app.lang), '');
   });
   await step('builds a path from stops', async () => {
     await row('Harbour / West').click(); await idle();
@@ -46,13 +54,13 @@ try {
     await p.waitForTimeout(900); await shot('4-route');
   });
   await step('splits a PTv1 route in two', async () => {
-    await p.locator('.item', { hasText: 'Bus 7' }).locator('> button').click(); await idle(); const n = await st(() => app.listed.length);
+    await p.locator('.rows .item', { hasText: 'Bus 7' }).locator('> button').click(); await idle(); const n = await st(() => app.listed.length);
     await p.getByRole('button', { name: /^More/ }).click(); await p.getByRole('button', { name: 'Split into two PTv2 routes' }).click(); await idle();
     await p.waitForFunction(n => app.listed.length === n + 1, n);
     assert.deepEqual(await st(() => app.issuesOf(app.selected).filter(i => i.severity !== 'hint')), []); await shot('5-v2');
   });
   await step('creates the opposite direction', async () => {
-    await p.locator('.item > button', { has: p.locator('[data-mode=trolleybus]') }).first().click(); await idle(); const n = await st(() => app.listed.length);
+    await p.locator('.rows .item > button', { has: p.locator('[data-mode=trolleybus]') }).first().click(); await idle(); const n = await st(() => app.listed.length);
     await p.getByRole('button', { name: /^More/ }).click(); await p.getByRole('button', { name: 'Create the opposite direction' }).click();
     await p.getByRole('button', { name: /^Create with/ }).waitFor(); await shot('6-opposite'); await p.getByRole('button', { name: /^Create with/ }).click();
     await p.waitForFunction(n => app.listed.length === n + 1, n); await p.waitForTimeout(800);

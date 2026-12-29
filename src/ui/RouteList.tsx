@@ -10,21 +10,19 @@ import { Badge, count } from './parts';
 import { RouteItem } from './RouteItem';
 
 export function RouteList({ app }: { app: App }) {
-  const [q, setQ] = useState(''), [found, setFound] = useState<Area[] | null>(null), [showModes, setShowModes] = useState(false), [open, setOpen] = useState<Set<string>>(new Set());
+  const [q, setQ] = useState(''), [found, setFound] = useState<Area[] | null>(null), [showModes, setShowModes] = useState(false);
   const rows = app.routes(), all = rows.length > 0 && rows.every(r => app.checked.has(r.id));
   const b = app.view().bbox, l = app.loadedView;
   const moved = !!l && (b[0] < l[0] - 1e-9 || b[1] < l[1] - 1e-9 || b[2] > l[2] + 1e-9 || b[3] > l[3] + 1e-9);
   const choose = (a: Area) => { setFound(null); setQ(a.name); app.loadArea(a); };
 
-  // Variants of one line sit together under their route_master.
+  // A line is one row however many variants it has; the panel on the right lists those.
   const groups: { key: string; master?: OsmRelation; items: OsmRelation[] }[] = [];
   const at = new Map<string, number>();
   for (const r of rows) {
     const m = masterOf(app.ds, r.id), key = m ? 'm' + m.id : 'r' + r.id, i = at.get(key);
     if (i !== undefined) groups[i].items.push(r); else { at.set(key, groups.length); groups.push({ key, master: m, items: [r] }); }
   }
-  // Lines stay closed, except the one being worked on and while a filter is looking for something in them.
-  const isOpen = (g: { key: string; items: OsmRelation[] }) => open.has(g.key) !== (!!app.query.trim() || g.items.some(r => r.id === app.selected));
   return (
     <aside className="list">
       <section className="load">
@@ -48,7 +46,7 @@ export function RouteList({ app }: { app: App }) {
         {showModes && <div className="modes">{MODES.map(m => <button key={m.id} aria-pressed={app.modes.has(m.id)} style={{ '--c': m.color } as any} onClick={() => app.toggleMode(m.id)}>{m.label}</button>)}</div>}
       </section>
       <div className="row head">
-        <label><input type="checkbox" checked={all} disabled={!rows.length} onChange={() => app.checkAll(all ? [] : rows.map(r => r.id))} />{app.checked.size ? `${app.checked.size} selected` : count(rows.length, 'route')}</label>
+        <label><input type="checkbox" checked={all} disabled={!rows.length} onChange={() => app.checkAll(all ? [] : rows.map(r => r.id))} />{app.checked.size ? `${app.checked.size} selected` : count(groups.length, 'route')}</label>
         <span className="grow" />
         {app.checked.size > 0 && <button onClick={() => app.set({ dialog: { kind: 'bulk' } })}>Edit selected</button>}
         <button aria-pressed={app.tool === 'pick'} title="See the routes at a stop or road, and start a new one there (N)" onClick={() => app.setTool('pick')}>Pick on map</button>
@@ -56,32 +54,28 @@ export function RouteList({ app }: { app: App }) {
       </div>
       <div className="rows">
         {!rows.length && <p className="empty">{app.listed.length ? 'No route matches the filter.' : 'Move the map to a place you know, then show its routes. You can also search for an administrative unit, such as a city or a district.'}</p>}
-        {groups.map(g => (
-          <div key={g.key} className={g.master ? 'group' : ''}>
-            {g.master && <Line app={app} master={g.master} items={g.items} open={isOpen(g)} toggle={() => { const n = new Set(open); n.has(g.key) ? n.delete(g.key) : n.add(g.key); setOpen(n); }} />}
-            {(!g.master || isOpen(g)) && g.items.map(r => (
-              <RouteItem key={r.id} app={app} r={r} onOpen={() => app.open(r.id, true)}
-                before={<input type="checkbox" aria-label={`Select ${r.tags?.ref ?? r.id}`} checked={app.checked.has(r.id)} onChange={() => app.toggleCheck(r.id)} />} />
-            ))}
-          </div>
+        {groups.map(({ key, master, items: [r, ...more] }) => master ? <Line key={key} app={app} master={master} items={[r, ...more]} /> : (
+          <RouteItem key={key} app={app} r={r} onOpen={() => app.open(r.id, true)}
+            before={<input type="checkbox" aria-label={`Select ${r.tags?.ref ?? r.id}`} checked={app.checked.has(r.id)} onChange={() => app.toggleCheck(r.id)} />} />
         ))}
       </div>
     </aside>
   );
 }
 
-function Line({ app, master, items, open, toggle }: { app: App; master: OsmRelation; items: OsmRelation[]; open: boolean; toggle: () => void }) {
-  const on = items.filter(r => app.checked.has(r.id)).length, bad = items.filter(r => ['warning', 'blocker'].includes(worst(app.issuesOf(r.id)))).length, name = shown(master.tags, 'name') ?? `Line ${master.tags?.ref ?? ''}`;
-  const total = Math.max(items.length, master.members.filter(m => m.type === 'relation').length);
+function Line({ app, master, items }: { app: App; master: OsmRelation; items: OsmRelation[] }) {
+  const on = items.filter(r => app.checked.has(r.id)).length, bad = items.map(r => worst(app.issuesOf(r.id))).filter(w => w === 'warning' || w === 'blocker'), name = shown(master.tags, 'name') ?? `Line ${master.tags?.ref ?? ''}`;
+  const total = Math.max(items.length, master.members.filter(m => m.type === 'relation').length), current = items.find(r => r.id === app.selected), edited = [master, ...items].some(r => app.ds.edits.has('r' + r.id));
   const check = () => { const c = new Set(app.checked); for (const r of items) on === items.length ? c.delete(r.id) : c.add(r.id); app.checkAll([...c]); };
-  const title = [name, `${total > items.length ? `${items.length} of ${total} variants listed` : count(total, 'variant')}`].join('\n');
+  const title = [name, [modeOf(items[0].tags).label, shown(master.tags, 'operator')].filter(Boolean).join(' · '), total > items.length ? `${items.length} of ${total} variants in this list` : count(total, 'variant')].join('\n');
   return (
-    <div className="top-row">
+    <div className={'item line' + (current ? ' on' : '')} onMouseEnter={() => app.set({ hover: items.map(r => r.id) })} onMouseLeave={() => app.set({ hover: null })}>
       <input type="checkbox" aria-label={`Select all variants of ${name}`} checked={on === items.length} ref={e => { if (e) e.indeterminate = on > 0 && on < items.length; }} onChange={check} />
-      <button className="linehead" aria-expanded={open} onClick={toggle}>
+      <button aria-current={!!current || undefined} onClick={() => app.open((current ?? items[0]).id, true)}>
         <Badge r={modeOf(master.tags).id === 'other' ? { ...master, tags: { ...master.tags, route_master: items[0].tags?.route ?? '' } } : master} />
-        <span className="t" title={title}>{name}</span><span className="more-of" aria-label={count(total, 'variant')}>{open ? '▾' : '▸'} {total}</span><span className="grow" />
-        {bad > 0 && <span className="flag" title={`${count(bad, 'variant')} with problems`}>{bad}</span>}
+        <span className="t" title={title}>{name}</span><span className="more-of" aria-label={count(total, 'variant')}>{total}</span>
+        {edited && <span className="edited" role="img" aria-label="Edited" title="Edited, not saved yet" />}<span className="grow" />
+        {bad.length > 0 && <span className={'flag' + (bad.includes('blocker') ? ' stop' : '')} title={`${count(bad.length, 'variant')} with problems`}>{bad.length}</span>}
       </button>
     </div>
   );
