@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Copy data to the practice server</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<style>
+  :root { color-scheme: light dark; font-family: 'Overpass Variable', system-ui, sans-serif; line-height: 1.5; }
+  body { max-width: 38rem; margin: 3rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.5rem; line-height: 1.25; }
+  section { margin: 1.5rem 0; }
+  button { font: inherit; padding: .5rem 1rem; cursor: pointer; }
+  button:disabled { cursor: default; }
+  label { display: block; margin-bottom: .25rem; }
+  ol { padding-left: 1.25rem; } li { margin: .75rem 0; }
+  progress { display: block; width: 100%; }
+  .bad { color: light-dark(#b00020, #ff8a80); }
+  #status { min-height: 1.5em; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<h1>Copy data to the practice server</h1>
+<p>Uploads a prepared file to master.apis.dev.openstreetmap.org. It only adds objects, and never touches the real map. You can pause, or close the tab and continue later in this browser.</p>
+<section><p id="who"></p><button id="signin">Sign in to the practice server</button></section>
+<section><label for="file">Prepared file</label><input id="file" type="file" accept=".gz,.json"></section>
+<ol id="stages"></ol>
+<button id="go" disabled>Start upload</button>
+<p id="status" role="status"></p>
+<p><a href="./">Back to the editor</a></p>
+<script type="module" src="/src/sandbox/main.ts"></script>
+</body>
+</html>
