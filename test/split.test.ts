@@ -100,6 +100,12 @@ describe('splitting keeps every relation whole', () => {
     d.change('s', tx => { ids = splitWay(tx, 2, [1]); });
     expect(d.relation(1)!.members).toEqual([m('w1'), { type: 'way', ref: ids[1], role: 'backward' }, { type: 'way', ref: ids[0], role: 'backward' }, m('w3@forward')]);
   });
+  it('keeps a road listed twice by mistake in travel order both times', () => {
+    const d = world(...[1, 2, 3, 4, 5].map(i => N(i, i, 0)), W(1, [1, 2]), W(2, [2, 3, 4]), W(3, [4, 5]), Rel(1, 'w1 w2 w2 w3'));
+    let ids: number[] = [];
+    d.change('s', tx => { ids = splitWay(tx, 2, [1]); });
+    expect(ways(d, 1)).toEqual([1, ...ids, ...ids, 3]);
+  });
   it('orders pieces of a loop of two roads that share both ends', () => {
     const d = world(N(1, 0, 0), N(2, 1, 0), N(3, 2, 1), N(4, 2, -1), N(5, 4, 0), W(1, [1, 2]), W(2, [2, 3, 5]), W(3, [2, 4, 5]), Rel(1, 'w1 w2 w3 w1'));
     let ids: number[] = [];

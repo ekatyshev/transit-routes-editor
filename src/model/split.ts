@@ -57,7 +57,9 @@ function lineMembers(ds: Dataset, ms: Member[], old: OsmWay, ids: number[]): Mem
     if (enter !== null) first = enter === lastOf(old);
     else if (leave !== null) first = (leave === firstOf(old)) !== ((b - a) % 2 === 1);
     else first = ms[ways[a]].role === 'backward';
-    for (let k = a; k <= b; k++) reversed.set(ways[k], first !== ((k - a) % 2 === 1));
+    // An even number of passes that still gets across is no there and back but a road listed twice by mistake.
+    const twice = enter !== null && leave !== null && enter !== leave && (b - a) % 2 === 1;
+    for (let k = a; k <= b; k++) reversed.set(ways[k], first !== (!twice && (k - a) % 2 === 1));
     a = b;
   }
   return ms.flatMap((m, i) => {

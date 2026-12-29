@@ -89,7 +89,16 @@ export class LiveBackend implements Backend {
   }
 
   /** Everything in a box, from the OSM database itself. Only sensible for a few streets at a time. */
-  protected async map(b: BBox, signal: AbortSignal) {
+  protected map(b: BBox, signal: AbortSignal): Promise<Incoming[]> {
+    // Stops, roads and routes of one view are asked for together, and one answer holds them all.
+    const key = b.join(), old = this.lastMap;
+    if (old?.key === key && old.signal === signal) return old.got;
+    const got = this.readMap(b, signal);
+    this.lastMap = { key, signal, got };
+    return got;
+  }
+  private lastMap: { key: string; signal: AbortSignal; got: Promise<Incoming[]> } | null = null;
+  private async readMap(b: BBox, signal: AbortSignal) {
     const r = await fetch(`${this.api}/map.json?bbox=${b.map(v => v.toFixed(6)).join()}`, { signal, headers: { Accept: 'application/json' } });
     if (!r.ok) throw new HttpError(r.status, r.status === 400 ? 'This view is too large to read directly from OSM. Zoom in' : `OSM answered ${r.status}`);
     return (await r.json()).elements as Incoming[];
