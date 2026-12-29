@@ -47,7 +47,7 @@ export function validateRoute(ds: Dataset, r: OsmRelation): Issue[] {
 
   const legs = traceRoute(ds, r), known = legs.filter(l => !l.missing);
   if (schema === 'v1') {
-    out.push({ code: 'v1', severity: 'hint', title: 'Both directions in one relation (PTv1)', detail: 'You can edit it as it is, or split it into two PTv2 routes from the menu.' });
+    out.push({ code: 'v1', severity: 'hint', title: 'Both directions in one relation (PTv1)', detail: 'You can edit it as it is, or press Convert to PTv2.' });
   } else {
     const gaps = legs.filter(l => l.gapBefore);
     if (gaps.length) {

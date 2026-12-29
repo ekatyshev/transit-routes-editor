@@ -107,8 +107,8 @@ export class Dataset {
   newId() { return this.nextId--; }
   reserveIds() { for (const k of this.edits.keys()) this.nextId = Math.min(this.nextId, Number(k.slice(1)) - 1); }
 
-  /** Run a group of changes as one undo step. Throwing inside leaves everything as it was. */
-  change<T>(label: string, fn: (tx: Tx) => T): T {
+  /** Run a group of changes as one undo step, or with `join` as part of the last one. Throwing inside leaves everything as it was. */
+  change<T>(label: string, fn: (tx: Tx) => T, join = false): T {
     const before = this.edits;
     this.edits = new Map(before);
     let out: T;
@@ -120,7 +120,7 @@ export class Dataset {
       if (e && b && sameElement(e, b)) this.edits.delete(k); // edited back to the original
     }
     const changed = this.edits.size !== before.size || [...this.edits].some(([k, v]) => before.get(k) !== v);
-    if (changed) { this.shapeChanged(before, this.edits); this.past.push({ label, before, after: this.edits }); this.future = []; }
+    if (changed) { this.shapeChanged(before, this.edits); const last = join ? this.past.pop() : undefined; this.past.push({ label, before: last?.before ?? before, after: this.edits }); this.future = []; }
     this.touch();
     return out;
   }

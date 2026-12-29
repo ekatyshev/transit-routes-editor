@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyTagOp } from '../src/model/bulk';
-import { applyV2, autoName, createOpposite, matchOpposite, planV2, swapDirection } from '../src/model/create';
+import { applyV2, autoName, createOpposite, isOneDirection, matchOpposite, normaliseV2, planV2, swapDirection } from '../src/model/create';
 import { modeOf } from '../src/model/modes';
 import { applyGap, applySegment, cutsFor, planGap, planSegment, realisePath, repairOrder, setPath, sortedWays, stopInsertIndex, wayInsertIndex } from '../src/model/paths';
 import { Router } from '../src/model/router';
@@ -192,6 +192,45 @@ describe('creating', () => {
     expect(ways(d, b!)).toEqual([104, 103, 101]);
     expect(d.relation(a)!.members.filter(x => x.type === 'node').map(x => x.ref)).toEqual([50, 51]);
     expect(d.relation(b!)!.members.filter(x => x.type === 'node').map(x => x.ref)).toEqual([51, 52]);
+  });
+  it('knows a PTv1 relation that already is one direction or a round trip', () => {
+    const one = (members: string, tags = {}, ...more: any[]) => { const d = world(...grid(), ...stops(), Rel(1, members, { type: 'route', route: 'bus', ref: '1', ...tags }), ...more); return isOneDirection(d, d.relation(1)!, false); };
+    const v1 = { 'public_transport:version': '1' };
+    expect(one('w101 w102')).toBe(true);
+    expect(one('w101 w102', v1)).toBe(false);
+    expect(one('w101@forward w102')).toBe(false);
+    // The return trip is a relation of its own.
+    expect(one('w101 w102', { ...v1, from: 'Park', to: 'Zoo' }, Rel(2, 'w102 w101', { type: 'route', route: 'bus', from: 'Zoo', to: 'Park' }), Rel(3, 'r1 r2', { type: 'route_master' }))).toBe(true);
+    // Round the block, and there and back along the same roads.
+    expect(one('w104 w101 w102 w106 w103', v1)).toBe(true);
+    expect(one('w101 w102 w102 w101', v1)).toBe(false);
+    // Stops on both sides of the street.
+    const both = [N(60, 5, 0.1, { highway: 'bus_stop' }), N(61, 7, 0.1, { highway: 'bus_stop' })];
+    expect(one('n53 n60 n61 w101 w102', {}, ...both)).toBe(false);
+  });
+  it('puts one direction in the PTv2 form without losing anything', () => {
+    const d = world(...grid(), ...stops(), Rel(1, 'w101@route n50@stop n53 w102@hail_and_ride n51@platform_exit_only', { type: 'route', route: 'bus', ref: '1', 'public_transport:version': '1', from: 'P' }));
+    d.change('v2', tx => normaliseV2(tx, 1));
+    const r = d.relation(1)!;
+    expect(r.members.map(x => `${x.ref}@${x.role}`)).toEqual(['50@platform', '53@platform', '51@platform_exit_only', '101@', '102@hail_and_ride']);
+    expect(r.tags).toMatchObject({ 'public_transport:version': '2', from: 'P', to: 'Zoo' });
+  });
+  it('lists a stop position before its platform and names the ways it leaves out', () => {
+    const d = world(...grid(), N(70, 6, 0, { public_transport: 'stop_position', name: 'Bridge' }), N(53, 5.99, -0.1, { highway: 'bus_stop', name: 'Bridge' }), N(17, 4, -0.5, {}), W(120, [2, 17]),
+      Rel(1, 'n53@forward:stop n70@forward:stop w101 w102 w120@forward', { type: 'route', route: 'bus' }));
+    const p = planV2(d, d.relation(1)!, false);
+    if ('error' in p) throw new Error(p.error);
+    expect(p.there.stops.map(x => [x.ref, x.role])).toEqual([[70, 'stop'], [53, 'platform']]);
+    expect(p.back.stops).toEqual([]);
+    expect(p.leftWays).toBe(1);
+  });
+  it('takes a change into the last undo step when asked', () => {
+    const d = world(...grid());
+    const id = d.change('New stop', tx => tx.create({ type: 'node', lon: 1, lat: 1, tags: {} }));
+    d.change('New stop', tx => tx.tags('node', id, t => ({ ...t, name: 'A' })), true);
+    expect(d.past.length).toBe(1);
+    d.undo(); expect(d.node(id)).toBeUndefined();
+    d.redo(); expect(d.node(id)!.tags).toEqual({ name: 'A' });
   });
 });
 

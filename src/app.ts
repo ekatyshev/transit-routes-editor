@@ -1,7 +1,8 @@
 import { applyTagOp, type TagOp } from './model/bulk';
+import { project } from './model/geo';
 import { buildFlow, Driver, drivenPath, type Choice } from './model/drive';
-import { applyV2, createMaster, createOpposite, duplicateRoute, masterOf, matchOpposite, planV2, type Match } from './model/create';
-import { classify, isPlatformTags, isStopTags, memberPoint, servedStops, stopEntries } from './model/members';
+import { applyV2, createMaster, createOpposite, duplicateRoute, isOneDirection, masterOf, matchOpposite, normaliseV2, planV2, type Match } from './model/create';
+import { classify, isPlatformTags, isStopTags, memberName, memberPoint, servedStops, stopEntries } from './model/members';
 import { colorOf, isRoute, modeOf, MODES } from './model/modes';
 import { appendPath, applyGap, applySegment, countGaps, cutsFor, moveMember, planGap, planSegment, planTurn, realisePath, removeMembers, setPath, stopInsertIndex, wayInsertIndex, type SegmentPlan } from './model/paths';
 import { Router, type Edge, type Path } from './model/router';
@@ -13,7 +14,7 @@ import { canSave, DEFAULT_OVERPASS, OLD_OVERPASS, SMALL, HttpError, LiveBackend,
 import { Dataset, type Edits, type Tx } from './osm/dataset';
 import { rebase, resolve, type Conflict } from './osm/merge';
 import { commitUpload, toOsc } from './osm/osc';
-import { keyOf, type BBox, type LonLat, type Member, type OsmElement, type OsmNode, type OsmRelation, type OsmWay, type Tags } from './osm/types';
+import { keyOf, type BBox, type Key, type LonLat, type Member, type OsmElement, type OsmNode, type OsmRelation, type OsmWay, type Tags } from './osm/types';
 import { label, languages, setLang } from './ui/lang';
 import { DemoBackend } from './demo/backend';
 
@@ -122,7 +123,7 @@ export class App {
     // A new note replaces the last one; errors stay until read.
     this.toasts = [...this.toasts.filter(t => t.tone === 'error').slice(-2), { id, text, tone }];
     this.emit();
-    setTimeout(() => this.dismiss(id), tone === 'error' ? 12000 : 5000);
+    setTimeout(() => this.dismiss(id), tone === 'error' ? 12000 : Math.max(5000, text.length * 80));
   }
   dismiss(id: number) { this.toasts = this.toasts.filter(t => t.id !== id); this.emit(); }
 
@@ -241,6 +242,7 @@ export class App {
     this.editId = on ? this.selected : null;
     if (!on) { this.leaveTool(); this.range = null; }
     this.emit(); this.loadForTool();
+    if (on) return this.downloadMembers(true);
   }
   /** Opens a route to look at, or with `edit` to change it. The one being edited stays so when it is opened again. */
   async open(id: number | null, zoom = false, edit = false) {
@@ -257,6 +259,7 @@ export class App {
     else if (id > 0 && this.lacking(id).length) await this.job('Reading the whole route from OSM', async () => { this.ds.load(await this.backend.full(id), 'api'); });
     // Before that only a part of it may have been known.
     if (zoom && partial && this.selected === id) this.zoomTo(id);
+    if (this.selected === id && this.editing) await this.downloadMembers(true);
     if (this.selected === id) await this.readVariants();
   }
   /** Members of the line of the open route that are not known yet, such as variants outside the view. */
@@ -296,9 +299,9 @@ export class App {
     }));
   }
   /** All edits go through here: fresh data first, then one undoable step. */
-  private async edit<T>(ids: number[], label: string, fn: (tx: Tx) => T): Promise<T | undefined> {
+  private async edit<T>(ids: number[], label: string, fn: (tx: Tx) => T, join = false): Promise<T | undefined> {
     if (!(await this.refresh(ids))) return undefined;
-    try { const out = this.ds.change(label, fn); this.clampSelection(); this.saveDraft(); this.emit(); return out; }
+    try { const out = this.ds.change(label, fn, join); this.clampSelection(); this.saveDraft(); this.emit(); return out; }
     catch (e) { this.say((e as Error).message, 'error'); return undefined; }
   }
   private clampSelection() {
@@ -473,10 +476,15 @@ export class App {
     this.say(used ? 'Road split. Both parts are still in the route: click the one it does not use and press Delete' : 'Road split. Every relation on it now has both parts');
   }
   private lacking(id: number) { return this.ds.relation(id)?.members.filter(m => m.type !== 'relation' && !this.ds.base.has(keyOf(m.type, m.ref)) && !this.ds.edits.has(keyOf(m.type, m.ref))) ?? []; }
-  /** Read the route and everything in it from OSM again. */
-  async downloadMembers() {
+  /**
+   * Read the route and everything in it from OSM again. With `quiet`, as when editing starts, only if something
+   * has not come from the OSM API yet, and without a word when all went well.
+   */
+  async downloadMembers(quiet = false): Promise<boolean> {
     const r = this.route;
-    if (!r) return;
+    if (!r) return false;
+    const read = (k: Key) => this.ds.fresh.has(k) || this.ds.edits.has(k);
+    if (quiet && (r.id < 0 || read(keyOf('relation', r.id))) && r.members.every(m => m.ref < 0 || read(keyOf(m.type, m.ref)))) return true;
     const lack = () => this.ds.relation(r.id)?.members.filter(m => !this.ds.base.has(keyOf(m.type, m.ref)) && !this.ds.edits.has(keyOf(m.type, m.ref))) ?? [];
     const ok = await this.job(`Downloading ${r.members.length} members`, async () => {
       if (r.id > 0) this.ds.load(await this.backend.full(r.id), 'api');
@@ -488,9 +496,10 @@ export class App {
       if (nodes.length) this.ds.load(await this.backend.current({ nodes }), 'api');
       return true;
     });
-    if (!ok) return;
+    if (!ok) return false;
     const gone = this.ds.relation(r.id)?.members.filter(m => this.ds.isDeleted(keyOf(m.type, m.ref))).length ?? 0, left = lack().length;
-    this.say(left ? `${left} members could not be read` : gone ? `All members downloaded. ${gone} no longer exist in OSM` : 'All members downloaded');
+    if (!quiet || left) this.say(left ? `${left} members could not be read` : gone ? `All members downloaded. ${gone} no longer exist in OSM` : 'All members downloaded');
+    return !left;
   }
   private driving() {
     const mode = this.toolMode, key = `${this.ds.geoRev}|${this.ds.rev}|${mode}`;
@@ -609,19 +618,40 @@ export class App {
       tx.members(r.id, ms => [...ms.slice(0, i), { type: 'way', ref: id, role: '' }, ...ms.slice(i)]);
     });
   }
-  /** Goes into the route being edited; otherwise it is a stop of its own that routes can use later. */
-  async addNewStop(at: LonLat, tags: Tags) {
-    const r = this.route;
-    if (!r || !this.editing) {
-      if (await this.edit([], 'New stop', tx => tx.create({ type: 'node', lon: at[0], lat: at[1], tags }))) this.say('Stop added. No route uses it yet');
-      return;
-    }
-    return this.edit([r.id], 'New stop', tx => {
+  /**
+   * Puts the node on the map at once; its name comes after. Goes into the route being edited,
+   * otherwise it is a stop of its own that routes can use later. Returns the id of the node.
+   */
+  async addNewStop(at: LonLat): Promise<number | undefined> {
+    const r = this.editing ? this.route : undefined, m = r ? modeOf(r.tags) : this.modeNear(at);
+    const tags: Tags = { public_transport: 'platform', ...(m.rail ? { railway: 'platform', ...(m.id === 'tram' && { tram: 'yes' }) } : { highway: 'bus_stop', [['trolleybus', 'share_taxi'].includes(m.id) ? m.id : 'bus']: 'yes' }) };
+    return this.edit(r ? [r.id] : [], 'New stop', tx => {
       const ref = tx.create({ type: 'node', lon: at[0], lat: at[1], tags });
-      const i = stopInsertIndex(tx.ds, tx.ds.relation(r.id)!, at);
-      this.member = i;
-      tx.members(r.id, ms => [...ms.slice(0, i), { type: 'node', ref, role: 'platform' }, ...ms.slice(i)]);
+      if (r) {
+        const i = stopInsertIndex(tx.ds, tx.ds.relation(r.id)!, at);
+        this.member = i;
+        tx.members(r.id, ms => [...ms.slice(0, i), { type: 'node', ref, role: 'platform' }, ...ms.slice(i)]);
+      }
+      return ref;
     });
+  }
+  /** Part of the same step, so that one Undo takes the stop back. */
+  nameNewStop(id: number, name: string) {
+    const n = this.ds.node(id);
+    if (!n || (n.tags?.name ?? '') === name) return;
+    const joined = this.ds.past.at(-1)?.label === 'New stop' && !this.ds.past.at(-1)!.before.has('n' + id);
+    return this.edit([], joined ? 'New stop' : 'Name stop', tx => tx.tags('node', id, ({ name: _, ...t }) => (name ? { ...t, name } : t)), joined);
+  }
+  /** Beside a track a new stop belongs to its trains or trams, anywhere else to buses. */
+  private modeNear(at: LonLat) {
+    let best = { d: 25, rail: '' };
+    for (const w of this.ds.all('way') as Generator<OsmWay>) {
+      const rail = w.tags?.railway ?? '';
+      if (!(rail && !/platform|station/.test(rail)) && !w.tags?.highway) continue;
+      const c = w.nodes.map(n => this.ds.coord(n)).filter(Boolean) as LonLat[], d = c.length > 1 ? project(at, c).d : Infinity;
+      if (d < best.d) best = { d, rail: w.tags?.highway ? '' : rail };
+    }
+    return modeOf({ route: !best.rail ? 'bus' : MODES.some(m => m.id === best.rail) ? best.rail : 'train' });
   }
 
   private router(r: OsmRelation, prefer?: Set<number>) { return new Router(this.ds, modeOf(r.tags), prefer); }
@@ -720,9 +750,17 @@ export class App {
     await this.open(id, false, true);
     await this.buildPath();
   }
-  async splitToV2() {
+  /** One route per direction, stops first, plain ways. A route that runs one way only stays one relation. */
+  async convertToV2() {
     const id = this.selected!;
-    if (!(await this.refresh([id]))) return;
+    if (!(await this.refresh([id])) || !(await this.downloadMembers(true)) || this.selected !== id) return;
+    if (isOneDirection(this.ds, this.route!, this.leftHand)) {
+      await this.edit([id], 'Convert to PTv2', tx => {
+        normaliseV2(tx, id);
+        validateRoute(tx.ds, tx.ds.relation(id)!).find(x => x.code === 'jumbled')?.fix!.run(tx);
+      });
+      return this.say('Converted to PTv2. It already runs in one direction, so it stays one route');
+    }
     let error = '';
     const plan = await this.confirmSplits(() => {
       const p = planV2(this.ds, this.ds.relation(id)!, this.leftHand);
@@ -732,7 +770,7 @@ export class App {
       return { plan: { p, cuts }, cuts };
     });
     if (!plan) { if (error) this.say(error, 'error'); return; }
-    const res = await this.edit([id], 'Split into two directions', tx => {
+    const res = await this.edit([id], 'Convert to PTv2', tx => {
       let p = plan.p;
       if (plan.cuts.size) {
         for (const [w, at] of plan.cuts) splitWay(tx, w, at);
@@ -740,11 +778,14 @@ export class App {
         if ('error' in again) throw new Error(again.error);
         p = again;
       }
-      return { ids: applyV2(tx, id, p, path => realisePath(tx, path, false)), unused: p.unused.length };
+      return { ids: applyV2(tx, id, p, path => realisePath(tx, path, false)), stops: p.unused, ways: p.leftWays };
     });
     if (!res) return;
     if (res.ids[1] !== null) this.listed = [...this.listed, res.ids[1]];
-    this.say(res.ids[1] === null ? 'Only one direction can be driven on these roads, so only one route was made' : `Two directions made.${res.unused ? ` ${res.unused} stops fitted neither and were left out` : ''}`);
+    const n = res.stops.length, names = [...new Set(res.stops.map(m => memberName(this.ds, m)).filter(Boolean))].slice(0, 3).join(', ');
+    const left = [n && `${n} ${n === 1 ? 'stop' : 'stops'}${names && ` (${names}${n > 3 ? '…' : ''})`}`, res.ways && `${res.ways} ${res.ways === 1 ? 'way' : 'ways'}`].filter(Boolean).join(' and ');
+    this.say((res.ids[1] === null ? 'Converted to PTv2. Only one direction can be driven on these roads, so it stays one route.' : 'Converted to PTv2: one route for each direction.') + (left ? ` Left out because they fit neither direction: ${left}` : ''));
+    this.emit();
   }
   async duplicate() {
     const id = await this.edit([this.selected!], 'Duplicate route', tx => duplicateRoute(tx, tx.ds.relation(this.selected!)!));

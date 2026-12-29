@@ -27,6 +27,17 @@ when it is already there. `Shift` + click removes it, at any zoom. `Alt` + click
 A right click, or a long press on a touch screen, opens a menu: a new route from that road or stop, splitting the road, or
 a new stop at an empty place.
 
+A new stop is put on the map at once and asks for its name afterwards. Point at a stop to see its name.
+
+## From PTv1 to PTv2
+
+"Convert to PTv2" shows while editing a route that does not follow PTv2 yet. A relation that holds both directions becomes two
+routes under a route_master: the original keeps its history as one direction, the other is new. Stops go to the side of the
+road they stand on and come first, in travel order; ways follow without `forward` and `backward`. A relation that already is one
+direction, or a round trip, stays one relation and is only put in order. Whatever fits neither direction is left out and
+named in a message. Based on the [Public transport](https://wiki.openstreetmap.org/wiki/Public_transport) and
+[route=bus](https://wiki.openstreetmap.org/wiki/Tag:route%3Dbus) pages of the OSM wiki.
+
 ## Splitting roads
 
 Where a route turns off partway along a road, the Ways tab offers "Split there", which keeps only the part that is driven.

@@ -5,7 +5,8 @@ import { classify, servedStops, wayCoords } from '../model/members';
 import { colorOf, modeOf } from '../model/modes';
 import { RAIL_FOR, wayCost } from '../model/router';
 import { legCoords, traceRoute } from '../model/trace';
-import type { BBox, LonLat, OsmWay } from '../osm/types';
+import { keyOf, type BBox, type LonLat, type OsmWay } from '../osm/types';
+import { label } from './lang';
 
 export interface Pick { at: { x: number; y: number }; lonlat: LonLat; routes: number[]; stop?: { type: 'node' | 'way' | 'relation'; id: number }; way?: number; member?: number; drive?: { key: string; edges: number }; split?: number; own: { way: number; index: number }[] }
 type FC = { type: 'FeatureCollection'; features: any[] };
@@ -113,7 +114,14 @@ export class MapView {
     box.addEventListener('touchmove', e => { if (Math.hypot(e.touches[0].clientX - from.x, e.touches[0].clientY - from.y) > 10) stop(); }, { passive: true });
     box.addEventListener('touchend', e => { if (pressed && Date.now() - pressed < 5000 && !timer) { e.preventDefault(); pressed = Math.max(pressed, Date.now() - 500); } stop(); });
     box.addEventListener('touchcancel', stop);
+    // The name of the stop under the mouse, just above its circle.
+    const tip = document.createElement('div'); tip.className = 'stop-name'; tip.hidden = true; box.append(tip);
+    const hide = () => { tip.hidden = true; }, hovers = matchMedia('(hover: hover)');
+    box.addEventListener('mouseleave', hide); m.on('movestart', hide);
     m.on('mousemove', e => {
+      const f = hovers.matches && !m.isMoving() ? near(e.point, ['selstops', 'stops'], 3)[0] : undefined, s = f?.properties as any;
+      tip.hidden = !s;
+      if (f) { const q = m.project((f.geometry as any).coordinates); tip.textContent = label(this.app.ds.get(keyOf(s.type, s.ref))?.tags) ?? 'Unnamed stop'; tip.style.left = `${q.x}px`; tip.style.top = `${q.y - (f.layer.id === 'stops' ? 10 : 16)}px`; }
       const t = this.app.tool, hit = near(e.point, t === 'drive' ? ['drive-keys', 'drive-pts'] : t === 'pick' ? ['stops', 'roads'] : t === 'newstop' ? [] : t === 'split' ? ['splitpts'] : ['selstops', 'stops', ...(t === 'none' ? ['routes', 'roads', 'sel'] : [])], 4);
       m.getCanvas().style.cursor = t === 'newstop' ? 'crosshair' : hit.length ? 'pointer' : '';
     });

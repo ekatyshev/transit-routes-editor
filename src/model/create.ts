@@ -2,6 +2,7 @@ import type { Dataset, Tx } from '../osm/dataset';
 import type { LonLat, Member, OsmNode, OsmRelation, OsmWay, Tags } from '../osm/types';
 import { dist, project } from './geo';
 import { canonicalRole, classify, isPlatformTags, memberName, memberPoint, servedStops, type ServedStop } from './members';
+import { onewayFor, traceRoute } from './trace';
 import { modeOf } from './modes';
 import { stopsFirst } from './paths';
 import { Router, type Path } from './router';
@@ -89,7 +90,39 @@ export function duplicateRoute(tx: Tx, r: OsmRelation): number {
   return id;
 }
 
-export interface V2Plan { there: { path: Path; stops: Member[] }; back: { path: Path; stops: Member[] }; unused: Member[]; oneWayOnly: boolean }
+/**
+ * Whether a relation already stands for one direction or one round trip, so that PTv2 needs no second route.
+ * PTv1 allows both forms: one relation per direction, or a single one whose ways are used there and back.
+ */
+export function isOneDirection(ds: Dataset, r: OsmRelation, leftHand: boolean): boolean {
+  const t = r.tags ?? {}, directional = r.members.some(m => /^(forward|backward)/.test(m.role));
+  const legs = traceRoute(ds, { ...r, members: r.members.map(m => (classify(ds, m) === 'path' ? { ...m, role: '' } : m)) });
+  if (!legs.length) return !directional;
+  const rail = modeOf(t).rail, sound = legs.every(l => { const o = onewayFor(ds.way(l.way)?.tags, rail); return !l.missing && !l.gapBefore && (!o || o === l.dir); });
+  const same = (a?: string, b?: string) => !!a && !!b && norm(a) === norm(b);
+  const opposite = (masterOf(ds, r.id)?.members ?? []).some(m => { const o = m.type === 'relation' && m.ref !== r.id ? ds.relation(m.ref)?.tags : undefined; return same(o?.from, t.to) && same(o?.to, t.from); });
+  if (opposite && (sound || !directional)) return true;
+  if (sound && t['public_transport:version'] === '2') return true;
+  const again = 1 - new Set(legs.map(l => l.way)).size / legs.length, closed = sound && legs[0].nodes[0] === legs.at(-1)!.nodes.at(-1);
+  if (t.roundtrip === 'yes' && !directional) return true;
+  if (closed) return t.roundtrip === 'yes' || again < 0.4; // mostly the same roads twice is there and back, not a loop
+  if (directional || t['public_transport:version'] === '1') return false;
+  // Nothing says which it is, so the stops decide: with both directions in it, a good part of them serves only the way back.
+  const p = planV2(ds, r, leftHand);
+  if ('error' in p) return true;
+  const there = new Set(p.there.stops.map(m => m.type + m.ref)), only = p.back.stops.filter(m => !there.has(m.type + m.ref)).length;
+  return only < 2 || only < (there.size + only) / 4;
+}
+/** The same route in the PTv2 form: stops first in order, standard roles, ways without roles. */
+export function normaliseV2(tx: Tx, id: number) {
+  const r = tx.ds.relation(id)!, stops = servedStops(tx.ds, r), tags: Tags = { ...r.tags, type: 'route', 'public_transport:version': '2' };
+  const from = tags.from || stops[0]?.name, to = tags.to || stops.at(-1)?.name;
+  if (from) tags.from = from;
+  if (to) tags.to = to;
+  tx.put({ ...r, tags, members: stopsFirst(tx.ds, r.members).map(m => ({ ...m, role: canonicalRole(tx.ds, m) })) });
+}
+
+export interface V2Plan { there: { path: Path; stops: Member[] }; back: { path: Path; stops: Member[] }; unused: Member[]; leftWays: number; oneWayOnly: boolean }
 /**
  * Derive two one-direction routes from a relation that describes both.
  * Works from the road network inside the relation, so it does not depend on member order or on roles being right.
@@ -137,14 +170,20 @@ export function planV2(ds: Dataset, r: OsmRelation, leftHand: boolean): V2Plan |
       if (side < 0 && p.d > 2 && !terminal) return [];
       if (path === best!.there ? /backward/.test(role) : /forward/.test(role)) return [];
       return [{ m, along: p.along }];
-    }).sort((a, b) => a.along - b.along).map(({ m }) => {
+    }).sort((a, b) => a.along - b.along).map(({ m, along }) => {
       used.add(m);
-      return { ...m, role: canonicalRole(ds, m) };
-    });
+      return { m: { ...m, role: canonicalRole(ds, m) }, along };
+    }).reduce<{ m: Member; along: number }[]>((out, x) => {
+      // At one stop the stop position comes before its platform.
+      const p = out.at(-1), a = p && memberName(ds, p.m), b = memberName(ds, x.m);
+      if (p && p.m.role.startsWith('platform') && x.m.role.startsWith('stop') && x.along - p.along < 30 && (!a || !b || a === b)) out.splice(-1, 0, x); else out.push(x);
+      return out;
+    }, []).map(x => x.m);
   };
   const there = { path: best.there, stops: pick(best.there) };
   const back = best.back ? { path: best.back, stops: pick(best.back) } : { path: { spans: [], length: 0 }, stops: [] };
-  return { there, back, unused: stops.filter(m => !used.has(m)), oneWayOnly: !best.back };
+  const driven = new Set([...there.path.spans, ...back.path.spans].map(s => s.way));
+  return { there, back, unused: stops.filter(m => !used.has(m)), leftWays: [...ids].filter(i => !driven.has(i)).length, oneWayOnly: !best.back };
 }
 const lineEnd = (l: LonLat[]) => l.reduce((s, p, i) => (i ? s + dist(l[i - 1], p) : 0), 0);
 export function pathLine(ds: Dataset, p: Path): LonLat[] {
@@ -156,6 +195,9 @@ export function pathLine(ds: Dataset, p: Path): LonLat[] {
 /** Turn the original into the outbound route, keeping its history, and add the return route beside it. */
 export function applyV2(tx: Tx, id: number, plan: V2Plan, realise: (p: Path) => Member[]): [number, number | null] {
   const r = tx.ds.relation(id)!, others = r.members.filter(m => classify(tx.ds, m) === 'other');
+  // On these stretches passengers may board anywhere, which PTv2 keeps as a role of the way.
+  const hail = new Set(r.members.filter(m => m.type === 'way' && m.role === 'hail_and_ride').map(m => m.ref));
+  const ways = (p: Path) => realise(p).map(m => (hail.has(m.ref) ? { ...m, role: 'hail_and_ride' } : m));
   const name = (ms: Member[], end: 0 | -1) => ms.length ? memberName(tx.ds, ms.at(end)!) : '';
   const base: Tags = { ...r.tags, type: 'route', 'public_transport:version': '2' };
   const from = name(plan.there.stops, 0) || base.from, to = name(plan.there.stops, -1) || base.to;
@@ -165,9 +207,9 @@ export function applyV2(tx: Tx, id: number, plan: V2Plan, realise: (p: Path) => 
     const p = nameParts(base.name), arrow = p?.arrow ?? ' => ';
     base.name = (p ? p.prefix : `${base.name ?? lineName(base)}: `) + base.from + arrow + base.to;
   }
-  tx.put({ ...r, tags: base, members: stopsFirst(tx.ds, [...plan.there.stops, ...others], realise(plan.there.path)) });
+  tx.put({ ...r, tags: base, members: stopsFirst(tx.ds, [...plan.there.stops, ...others], ways(plan.there.path)) });
   if (plan.oneWayOnly) return [id, null];
-  const back = tx.create({ type: 'relation', tags: swapDirection(base), members: stopsFirst(tx.ds, plan.back.stops, realise(plan.back.path)) });
+  const back = tx.create({ type: 'relation', tags: swapDirection(base), members: stopsFirst(tx.ds, plan.back.stops, ways(plan.back.path)) });
   joinMaster(tx, back, id);
   return [id, back];
 }

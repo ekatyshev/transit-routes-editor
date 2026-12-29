@@ -31,7 +31,7 @@ a{color:inherit}small{display:block;color:var(--soft);font-size:13px;font-weight
 .found{border:1px solid var(--line);border-radius:5px;max-height:240px;overflow:auto}.found button{width:100%;text-align:left;background:none;white-space:normal;border-radius:0}.found .none{padding:8px}
 .filter .row{justify-content:space-between;font-size:14px}
 .modes{display:flex;flex-wrap:wrap;gap:5px}.modes button{display:flex;align-items:center;gap:5px;padding:3px 9px 2px 7px;font-size:13px;background:none;box-shadow:inset 0 0 0 1px var(--line);color:var(--soft)}.modes .mode-icon{width:12px;height:12px}.modes button[aria-pressed=true]{background:var(--c);color:#fff;box-shadow:none}
-.head{flex-wrap:wrap;padding:12px 14px 9px;border-bottom:1px solid var(--line);font-weight:600}.head button{padding:4px 7px 3px;font-size:14px}
+.head{flex:none;height:46px;padding:0 14px;border-bottom:1px solid var(--line);font-weight:600}.head button{padding:4px 7px 3px;font-size:14px}
 .rows{overflow:auto;flex:1}
 .empty{padding:18px;color:var(--soft)}
 .item{content-visibility:auto;contain-intrinsic-size:auto 23px}
@@ -116,12 +116,14 @@ kbd{display:inline-block;font:inherit;font-size:13px;font-weight:700;line-height
 dialog .item{padding:0;gap:6px;font-size:13px!important;font-weight:400!important;background:none}dialog .item small{margin-left:auto;flex:none}dialog label.item:hover{background:var(--fill)}
 .preview td:first-child{width:44%;max-width:0}.preview table{width:100%}
 .show{position:absolute;top:12px;left:50%;translate:-50% 0;box-shadow:0 3px 14px #14213d40}.show.main.done{background:#fff;color:var(--ink)}.show.main.done:hover{background:#f3f5f8}
-.new{padding:12px 14px 0}.new button{width:100%;font-size:14px}.list .head{padding-top:10px}
+.new{padding:12px 14px 0}.new button{width:100%;font-size:14px}
 /* Rows of routes: the tick box and the buttons appear on the row that is pointed at. Once one is ticked, all boxes stay. */
 .item>input{opacity:0}.item:hover>input,.item>input:focus-visible,.ticking .item>input,label.item>input{opacity:1}
 .hover-acts{display:flex;gap:2px;flex:none;width:0;overflow:hidden}.item:hover>.hover-acts,.item:has(:focus-visible)>.hover-acts{width:auto;margin-right:5px}
 .hover-acts button{padding:0;width:20px;height:19px;display:grid;place-items:center;background:none;border-radius:4px}.hover-acts button:hover{background:#d9dfe7}.hover-acts svg{width:14px;height:14px}
 @media(hover:none){.item>input{display:none}.ticking .item>input,label.item>input{display:inline-block}.item:hover>.hover-acts,.item:has(:focus-visible)>.hover-acts{width:0;margin:0}.item{-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}}
 .editing{display:flex;align-items:center;margin:0 0 10px;padding:6px 14px;background:var(--sun)}.panel .tools a{align-self:center;font-size:14px;padding:0 6px}
-.context{width:240px;padding:5px;z-index:3}.context button{background:none;text-align:left;font-weight:500;padding:8px 10px 7px}.context button:hover:not(:disabled),.context button:focus-visible{background:var(--fill)}.context p{padding:4px 10px 5px}
+.context{width:210px;padding:4px;z-index:3;font-size:13px;line-height:1.3}.context button{background:none;text-align:left;font-weight:450;padding:6px 8px 5px;border-radius:4px}.context button:hover:not(:disabled),.context button:focus-visible{background:var(--fill)}.context p{padding:5px 8px 4px;font-size:12px}.context .what{margin:0 -4px 4px;padding:4px 12px 6px;border-bottom:1px solid #e8ebef;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.top>div:nth-child(2) .main{margin-left:22px}
+.stop-name{position:absolute;translate:-50% -100%;background:#14213de6;color:#fff;font-size:12px;font-weight:550;line-height:1.2;padding:4px 7px 3px;border-radius:4px;white-space:nowrap;pointer-events:none;z-index:1}.stop-name[hidden]{display:none}
 .tagview{padding:0 14px}.tagview dl{margin:0}.tagview dl>div{display:grid;grid-template-columns:112px 1fr;gap:10px;padding:4px 0;border-bottom:1px solid var(--line)}.tagview dt{color:var(--soft);font-size:14px;overflow-wrap:anywhere}.tagview dd{margin:0;overflow-wrap:anywhere}.tagview h3{font-size:14px;margin:14px 0 3px}.tagview i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}

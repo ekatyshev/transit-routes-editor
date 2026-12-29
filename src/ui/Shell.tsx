@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { App } from '../app';
-import { modeOf, MODES } from '../model/modes';
-import { keyOf, type LonLat, type Tags } from '../osm/types';
+import { keyOf, type LonLat } from '../osm/types';
 import { Dialogs } from './Dialogs';
 import { MapView, type Pick } from './map';
 import { count, icon, useApp } from './parts';
@@ -42,12 +41,13 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
   const el = useRef<HTMLDivElement>(null), view = useRef<MapView | null>(null), keys = useRef({ alt: false, shift: false });
   const [pick, setPick] = useState<Pick | null>(null);
   const [menu, setMenu] = useState<Pick | null>(null);
-  const [place, setPlace] = useState<{ at: Pick['at']; lonlat: LonLat } | null>(null);
+  const [place, setPlace] = useState<{ id: number; at: LonLat } | null>(null);
+  const addStop = async (at: LonLat) => { const id = await app.addNewStop(at); if (id !== undefined) setPlace({ id, at }); };
 
   useEffect(() => {
     const onPick = (p: Pick) => {
       setPick(null); setPlace(null); setMenu(null);
-      if (app.tool === 'newstop') return setPlace(p);
+      if (app.tool === 'newstop') return void addStop(p.lonlat);
       if (app.tool === 'drive') { if (p.drive) app.driveOn(p.drive.key, p.drive.edges); return; }
       if (app.tool === 'pick') { if (p.stop && p.member === undefined) { const n = app.ds.node(p.stop.id); app.pick(p.stop.type, p.stop.id, n ? [n.lon, n.lat] : p.lonlat); } else if (p.way) app.pick('way', p.way, p.lonlat); return; }
       if (app.tool === 'split') { if (p.split !== undefined) app.splitAt(p.split); return; }
@@ -110,9 +110,9 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
           <button className="main" disabled={!n} onClick={() => app.set({ dialog: { kind: 'save' } })}>{n ? `Review ${count(n, 'change')}` : 'No changes'}</button>
         </div>
         <div>
-          <LanguageMenu app={app} />
           {!demo && app.canSave && (app.user ? <button className="quiet" onClick={() => app.logout()} title="Sign out">{app.user}</button> : <button className="quiet" onClick={() => (app.canSignIn ? app.login() : app.set({ dialog: { kind: 'settings' } }))}>Log in</button>)}
           {!demo && <button className="quiet icon" onClick={() => app.set({ dialog: { kind: 'settings' } })} aria-label="Settings" title="Settings">{GEAR}</button>}
+          <LanguageMenu app={app} />
         </div>
       </header>
       <RouteList app={app} covered={picking} />
@@ -133,10 +133,10 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
         )}
         {menu && <ContextMenu app={app} p={menu} close={() => setMenu(null)} onStop={() => {
           // Close enough to put it beside the right road.
-          if (app.view().zoom >= 16) return setPlace(menu);
-          const m = view.current!.map; m.once('moveend', () => { const q = m.project(menu.lonlat); setPlace({ at: { x: q.x, y: q.y }, lonlat: menu.lonlat }); }); m.easeTo({ center: menu.lonlat, zoom: 16.5, duration: 400 });
+          if (app.view().zoom >= 16) return addStop(menu.lonlat);
+          const m = view.current!.map; m.once('moveend', () => addStop(menu.lonlat)); m.easeTo({ center: menu.lonlat, zoom: 16.5, duration: 400 });
         }} />}
-        {place && <NewStop app={app} at={place.at} onAdd={t => { app.addNewStop(place.lonlat, t); setPlace(null); }} />}
+        {place && app.ds.node(place.id) && <NewStop key={place.id} app={app} id={place.id} at={view.current!.map.project(place.at)} close={() => setPlace(null)} />}
         <div className="toasts" aria-live="polite">{app.toasts.map(t => <div key={t.id} className={t.tone}>{t.text}<button className="quiet" onClick={() => app.dismiss(t.id)} aria-label="Dismiss">✕</button></div>)}</div>
       </main>
       {app.route && <RoutePanel app={app} r={app.route} />}
@@ -161,8 +161,8 @@ function ContextMenu({ app, p, close, onStop }: { app: App; p: Pick; close: () =
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]?.focus(); }
   };
   return (
-    <div className="pop context" role="menu" ref={el} style={{ left: `min(${p.at.x + 2}px, calc(100% - 244px))`, top: `min(${p.at.y + 2}px, calc(100% - 150px))` }} onKeyDown={e => walk(e.nativeEvent)} onContextMenu={e => e.preventDefault()}>
-      {on && <p>{label(app.ds.get(keyOf(on.type, on.id))?.tags) ?? (p.stop ? 'Unnamed stop' : 'Unnamed road')}</p>}
+    <div className="pop context" role="menu" ref={el} style={{ left: `min(${p.at.x + 2}px, calc(100% - 214px))`, top: `min(${p.at.y + 2}px, calc(100% - 150px))` }} onKeyDown={e => walk(e.nativeEvent)} onContextMenu={e => e.preventDefault()}>
+      {on && <p className="what">{label(app.ds.get(keyOf(on.type, on.id))?.tags) ?? (p.stop ? 'Unnamed stop' : 'Unnamed road')}</p>}
       {on && item('New route from here', () => { const n = on.type === 'node' ? app.ds.node(on.id) : undefined; app.startFrom(on.type, on.id, n ? [n.lon, n.lat] : p.lonlat); })}
       {!p.stop && p.way !== undefined && item('Split', () => app.startSplit(p.way!))}
       {!p.stop && p.way !== undefined && item('Recalculate route from here', () => {}, 'Not available yet')}
@@ -172,16 +172,14 @@ function ContextMenu({ app, p, close, onStop }: { app: App; p: Pick; close: () =
   );
 }
 
-function NewStop({ app, at, onAdd }: { app: App; at: Pick['at']; onAdd: (t: Tags) => void }) {
-  // In a route being edited the stop suits that route; on its own, the type is a question.
-  const [name, setName] = useState(''), [kind, setKind] = useState(app.startMode), m = modeOf(app.editing ? app.route?.tags : { route: kind });
-  const tags: Tags = { public_transport: 'platform', ...(m.rail ? (m.id === 'tram' ? { railway: 'platform', tram: 'yes' } : { railway: 'platform' }) : { highway: 'bus_stop', [m.id === 'trolleybus' ? 'trolleybus' : m.id === 'share_taxi' ? 'share_taxi' : 'bus']: 'yes' }) };
+/** The stop is on the map already; this only asks for its name. */
+function NewStop({ app, id, at, close }: { app: App; id: number; at: Pick['at']; close: () => void }) {
+  const [name, setName] = useState(''), save = () => { app.nameNewStop(id, name.trim()); };
   return (
-    <form className="pop" style={popAt(at)} onSubmit={e => { e.preventDefault(); onAdd(name.trim() ? { ...tags, name: name.trim() } : tags); }}>
-      <label htmlFor="stop-name">Name of the new platform</label>
-      <input id="stop-name" autoFocus value={name} onChange={e => setName(e.target.value)} placeholder="Leave empty if unknown" />
-      {!app.editing && <label className="row">Type<select value={kind} onChange={e => setKind(e.target.value)}>{MODES.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</select></label>}
-      <button className="main">Add platform</button>
+    <form className="pop" style={popAt(at)} onSubmit={e => { e.preventDefault(); save(); close(); }}>
+      <label htmlFor="stop-name">Name of the new stop</label>
+      <input id="stop-name" autoFocus autoComplete="off" value={name} onChange={e => setName(e.target.value)} onBlur={save} placeholder="Leave empty if unknown" />
+      <button className="main">Done</button>
     </form>
   );
 }

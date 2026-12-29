@@ -54,6 +54,11 @@ try {
     // The buttons of a row show on hover, left of the number of problems.
     const r = p.locator('.rows .item', { hasText: 'Chapel Street' }), pen = r.getByRole('button', { name: /^Edit/ }); await r.hover(); await p.waitForTimeout(100); await shot('1g-hover');
     assert.ok((await pen.boundingBox()).x < (await r.locator('.flag').boundingBox()).x); await pen.click(); await idle(); assert.ok(await st(() => app.editing && app.route.tags.ref === '5'));
+    // Ticking a route does not move the list.
+    const head = async () => (await p.locator('.rows').boundingBox()).y, y = await head(); await r.hover(); await r.locator('input').check(); assert.ok(await p.getByRole('button', { name: 'Edit selected' }).isVisible()); assert.equal(await head(), y); await shot('1h-ticked'); await r.locator('input').uncheck();
+    // Editing starts with every member read from the OSM API.
+    await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); await row('Bus 2').click(); await idle(); await p.evaluate(() => { for (const m of app.route.members.slice(0, 5)) { app.ds.fresh.delete(m.type[0] + m.ref); app.ds.base.delete(m.type[0] + m.ref); } app.ds.touch(); });
+    await edit(); await idle(); assert.ok(await st(() => app.route.members.every(m => app.ds.fresh.has(m.type[0] + m.ref)))); await p.getByRole('button', { name: 'Done', exact: true }).click();
     await row('Bus 2').click(); await idle(); assert.equal(await st(() => app.editing), false); for (let i = 0; i < 4 && await st(() => app.selected !== null); i++) await p.keyboard.press('Escape');
   });
   await step('fills a gap, asking before roads are split', async () => {
@@ -79,11 +84,11 @@ try {
     await idle(); assert.equal(await st(() => app.selected), id); assert.ok(!(await gaps()));
     await p.waitForTimeout(900); await shot('4-route');
   });
-  await step('splits a PTv1 route in two', async () => {
+  await step('converts a PTv1 route to PTv2', async () => {
     await p.locator('.rows .item', { hasText: 'Bus 7' }).locator('> button').click(); await idle(); await edit(); const n = await st(() => app.listed.length);
-    await p.getByRole('button', { name: /^More/ }).click(); await p.getByRole('button', { name: 'Split into two PTv2 routes' }).click(); await idle();
+    await shot('5a-v1'); await p.getByRole('button', { name: 'Convert to PTv2' }).click(); await idle();
     await p.waitForFunction(n => app.listed.length === n + 1, n);
-    assert.deepEqual(await st(() => app.issuesOf(app.selected).filter(i => i.severity !== 'hint')), []); await shot('5-v2');
+    assert.deepEqual(await st(() => app.issuesOf(app.selected).filter(i => i.severity !== 'hint')), []); assert.equal(await p.getByRole('button', { name: 'Convert to PTv2' }).count(), 0); assert.ok(await st(() => app.route.members.every(m => ['', 'stop', 'platform'].includes(m.role)))); await shot('5-v2');
   });
   await step('creates the opposite direction', async () => {
     await p.locator('.rows .item > button', { has: p.locator('[data-mode=trolleybus]') }).first().click(); await idle(); await edit(); const n = await st(() => app.listed.length);
@@ -127,10 +132,11 @@ try {
     await p.keyboard.press('Escape'); await p.waitForFunction(() => !app.picked);
     const q = await st(() => { const v = app.view().bbox, x = (v[0] + v[2]) / 2, y = (v[1] + v[3]) / 2, w = [...app.ds.all('way')].filter(w => w.tags?.highway).flatMap(w => w.nodes.slice(1).map((n, i) => { const a = app.ds.coord(w.nodes[i]), b = app.ds.coord(n); return { id: w.id, q: [(a[0] * 3 + b[0] * 2) / 5, (a[1] * 3 + b[1] * 2) / 5] }; })).sort((a, b) => Math.hypot(a.q[0] - x, a.q[1] - y) - Math.hypot(b.q[0] - x, b.q[1] - y))[0]; return w; });
     assert.deepEqual(await rightClick(q.q), ['New route from here', 'Split', 'Recalculate route from here']); assert.ok(await p.getByRole('menuitem', { name: /^Recalculate/ }).isDisabled()); await shot('27-menu-road'); await p.keyboard.press('Escape'); assert.equal(await p.locator('.context').count(), 0);
-    const off = [q.q[0] + 0.0011, q.q[1] + 0.0011]; assert.deepEqual(await rightClick(off), ['Add new stop']); await p.getByRole('menuitem', { name: 'Add new stop' }).click(); await p.locator('form.pop input').fill('Test Stop'); await shot('28-new-stop'); await p.getByRole('button', { name: 'Add platform' }).click();
+    const off = [q.q[0] + 0.0011, q.q[1] + 0.0011]; assert.deepEqual(await rightClick(off), ['Add new stop']); const had = await st(() => app.stopNodes().length); await p.getByRole('menuitem', { name: 'Add new stop' }).click(); await p.locator('form.pop input').waitFor(); assert.equal(await st(() => app.stopNodes().length), had + 1); assert.equal(await p.locator('form.pop select').count(), 0); await p.locator('form.pop input').fill('Test Stop'); await shot('28-new-stop'); await p.keyboard.press('Enter'); assert.equal(await p.locator('form.pop').count(), 0);
     await p.waitForFunction(() => app.stopNodes().some(n => n.tags.name === 'Test Stop')); await p.getByRole('button', { name: 'Undo', exact: true }).click(); await p.waitForFunction(() => !app.stopNodes().some(n => n.tags.name === 'Test Stop'));
     const stop = await st(() => { const n = app.stopNodes().find(x => x.tags.name === 'Park / West'); return [n.lon, n.lat]; });
-    assert.deepEqual(await rightClick(stop), ['New route from here']); await p.getByRole('menuitem', { name: 'New route from here' }).click(); await p.waitForFunction(() => app.picked?.type === 'node' && !app.picked.checking); await idle();
+    { await settled(); const xy = await p.evaluate(q => mapView.map.project(q), stop), box = await p.locator('.map').boundingBox(); await p.mouse.move(box.x + xy.x + 1, box.y + xy.y); await p.waitForFunction(() => !document.querySelector('.stop-name').hidden); assert.equal(await p.locator('.stop-name').textContent(), 'Park / West'); await shot('29-stop-name'); await p.mouse.move(box.x + xy.x + 60, box.y + xy.y + 45); assert.ok(await p.locator('.stop-name').isHidden()); }
+    assert.deepEqual(await rightClick(stop), ['New route from here']); await shot('30-menu-stop'); await p.getByRole('menuitem', { name: 'New route from here' }).click(); await p.waitForFunction(() => app.picked?.type === 'node' && !app.picked.checking); await idle();
   });
   await step('lays a route from the keyboard', async () => {
     await p.keyboard.type('55'); await p.keyboard.press('Enter'); await p.waitForFunction(() => app.drive?.choices.length === 2); await p.waitForTimeout(700); await shot('15-direction');
