@@ -20,7 +20,7 @@ export class MapView {
   map: maplibregl.Map;
   private ready = false;
   private last = { routes: '', roads: '', stops: '', sel: '', drive: '', split: '', area: null as unknown };
-  constructor(el: HTMLElement, private app: App, onPick: (p: Pick) => void, start: { center: LonLat; zoom: number }, private demo: boolean) {
+  constructor(el: HTMLElement, private app: App, onPick: (p: Pick) => void, start: { center: LonLat; zoom: number }, private demo: boolean, private onMenu: (p: Pick) => void) {
     maplibregl.setWorkerUrl(workerUrl);
     this.map = new maplibregl.Map({
       container: el, ...start, attributionControl: false, hash: !demo, dragRotate: false, pitchWithRotate: false, maxPitch: 0,
@@ -93,6 +93,26 @@ export class MapView {
         way: roads.length ? this.closest([e.lngLat.lng, e.lngLat.lat], roads.map(f => f.properties.way as number)) : undefined,
       });
     });
+    // Right click, or a long press where there is no mouse.
+    const box = m.getCanvasContainer(); let timer = 0, from = { x: 0, y: 0 }, pressed = 0;
+    const menu = (x: number, y: number, r: number) => {
+      const c = box.getBoundingClientRect(), p = { x: x - c.left, y: y - c.top }, l = m.unproject([p.x, p.y]), at: LonLat = [l.lng, l.lat];
+      const s = (near(p, ['selstops'], r)[0] ?? near(p, ['stops'], r + 2)[0])?.properties as any, ds = this.app.ds;
+      let ways = s ? [] : near(p, ['roads', 'sel'], r + 1).map(f => f.properties.way as number);
+      // Zoomed out only whole routes are drawn, so the road is looked up among theirs.
+      if (!s && !ways.length) ways = near(p, ['routes'], r + 1).flatMap(f => (ds.relation(f.properties.id as number)?.members ?? []).filter(x => x.type === 'way' && classify(ds, x) === 'path' && wayCoords(ds, x.ref).length > 1).map(x => x.ref));
+      this.onMenu({ at: p, lonlat: at, routes: [], own: [], stop: s && { type: s.type, id: s.ref }, way: ways.length ? this.closest(at, ways) : undefined });
+    };
+    box.addEventListener('contextmenu', e => { e.preventDefault(); if (!timer && Date.now() - pressed > 1000) menu(e.clientX, e.clientY, 4); });
+    const stop = () => { clearTimeout(timer); timer = 0; };
+    box.addEventListener('touchstart', e => {
+      stop(); if (e.touches.length > 1) return;
+      from = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+      timer = window.setTimeout(() => { timer = 0; pressed = Date.now(); menu(from.x, from.y, 12); }, 550);
+    }, { passive: true });
+    box.addEventListener('touchmove', e => { if (Math.hypot(e.touches[0].clientX - from.x, e.touches[0].clientY - from.y) > 10) stop(); }, { passive: true });
+    box.addEventListener('touchend', e => { if (pressed && Date.now() - pressed < 5000 && !timer) { e.preventDefault(); pressed = Math.max(pressed, Date.now() - 500); } stop(); });
+    box.addEventListener('touchcancel', stop);
     m.on('mousemove', e => {
       const t = this.app.tool, hit = near(e.point, t === 'drive' ? ['drive-keys', 'drive-pts'] : t === 'pick' ? ['stops', 'roads'] : t === 'newstop' ? [] : t === 'split' ? ['splitpts'] : ['selstops', 'stops', ...(t === 'none' ? ['routes', 'roads', 'sel'] : [])], 4);
       m.getCanvas().style.cursor = t === 'newstop' ? 'crosshair' : hit.length ? 'pointer' : '';
@@ -128,7 +148,7 @@ export class MapView {
 
     if (this.last.area !== app.area) { this.last.area = app.area; this.put('area', app.area?.outline ? [{ type: 'Feature', geometry: app.area.outline, properties: {} }] : []); }
 
-    const mode = modeOf({ route: app.toolMode }), idle = app.tool === 'none' && app.closeUp, any = idle && !sel, rk = app.tool === 'pick' || idle ? `${ds.rev}|${any ? '*' : mode.id}` : '';
+    const mode = modeOf({ route: app.toolMode }), idle = app.tool === 'none' && app.closeUp, any = idle && !app.editing, rk = app.tool === 'pick' || idle ? `${ds.rev}|${any ? '*' : mode.id}` : '';
     m.setPaintProperty('roads', 'line-opacity', idle ? 0.16 : 0.4);
     if (rk !== this.last.roads) {
       this.last.roads = rk;

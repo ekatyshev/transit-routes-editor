@@ -14,11 +14,12 @@ import { RouteItem } from './RouteItem';
 type Tab = 'stops' | 'ways' | 'info';
 export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
   const [tab, setTab] = useState<Tab>('stops'), [more, setMore] = useState(false);
-  const stops = stopEntries(app.ds, r), legs = traceRoute(app.ds, r), issues = app.issuesOf(r.id), schema = guessSchema(app.ds, r);
+  const stops = stopEntries(app.ds, r), legs = traceRoute(app.ds, r), issues = app.issuesOf(r.id), schema = guessSchema(app.ds, r), edit = app.editing;
   const master = masterOf(app.ds, r.id), siblings = (master?.members ?? []).filter(m => m.type === 'relation').map(m => app.ds.relation(m.ref)).filter((x): x is OsmRelation => !!x), unread = app.unreadVariants().length;
   useEffect(() => { setMore(false); }, [r.id]);
   useEffect(() => { if (app.member !== null) setTab(stops.some(s => s.index === app.member) ? 'stops' : legs.some(l => l.index === app.member) ? 'ways' : tab); }, [app.member]);
   const act = (f: () => unknown) => () => { setMore(false); f(); };
+  const josm = r.id > 0 && app.backend.name === 'live' && <a href={`http://127.0.0.1:8111/load_object?new_layer=true&relation_members=true&objects=r${r.id}`} target="_blank" rel="noreferrer">Open in JOSM</a>;
   return (
     <aside className="panel" style={{ '--c': colorOf(r.tags) } as any}>
       <header>
@@ -26,11 +27,16 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
         <p>{modeOf(r.tags).label} · {count(stops.length, 'stop')} · {(routeLength(app.ds, legs) / 1000).toFixed(1)} km · {schema === 'v2' ? 'PTv2' : schema === 'v1' ? 'PTv1' : 'mixed schema'}{app.backend.name === 'demo' ? '' : r.id > 0 ? <> · <a href={`https://www.openstreetmap.org/relation/${r.id}`} target="_blank" rel="noreferrer">{r.id}</a> v{r.version}</> : ' · new'}</p>
         {siblings.length + unread > 1 && <nav aria-label="Variants of this line">
           <h3>{shown(master!.tags, 'name') ?? `Line ${master!.tags?.ref ?? ''}`} <small>{count(siblings.length + unread, 'variant')}</small></h3>
-          <div>{siblings.map(s => <RouteItem key={s.id} app={app} r={s} onOpen={() => app.open(s.id)} before={<input type="checkbox" title="Select for editing several routes at once" aria-label={`Select variant ${routeTitle(s)}`} checked={app.checked.has(s.id)} onChange={() => app.toggleCheck(s.id)} />} />)}</div>
+          <div className={app.checked.size ? 'ticking' : ''}>{siblings.map(s => <RouteItem key={s.id} app={app} r={s} onOpen={() => app.open(s.id)} check={`Select variant ${routeTitle(s)}`} />)}</div>
           {unread > 0 && app.variants && <p>{app.variants === 'reading' ? `Reading ${unread} more…` : <>{unread} more could not be read. <button className="link" onClick={() => app.readVariants()}>Try again</button></>}</p>}
         </nav>}
       </header>
-      <div className="tools">
+      {!edit && <div className="tools">
+        <button className="main" onClick={() => app.setEditing(true)}>Edit</button>
+        {josm}
+      </div>}
+      {edit && <div className="editing"><b>Editing</b><span className="grow" /><button className="main" onClick={() => app.setEditing(false)}>Done</button></div>}
+      {edit && <div className="tools">
         <button aria-pressed={app.tool === 'newstop'} onClick={() => app.setTool('newstop')}>New platform</button>
         <button disabled={!legs.length} title="Lay roads from the end of the route with the keyboard" onClick={() => app.continueRoute()}>Continue by keyboard</button>
         <button disabled={stops.length < 2} title="Route along the roads through all stops in order. Replaces the present ways." onClick={() => app.buildPath()}>Build path from stops</button>
@@ -40,10 +46,10 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
           <button onClick={act(() => app.splitToV2())}>Split into two PTv2 routes</button>
           <button onClick={act(() => app.duplicate())}>Duplicate as a new variant</button>
           <button onClick={act(() => app.zoomTo(r.id))}>Zoom to the route</button>
-          {r.id > 0 && app.backend.name === 'live' && <a href={`http://127.0.0.1:8111/load_object?new_layer=true&relation_members=true&objects=r${r.id}`} target="_blank" rel="noreferrer">Open in JOSM</a>}
+          {josm}
           <button className="danger" onClick={act(() => app.deleteRoute())}>Delete this route</button>
         </div>}
-      </div>
+      </div>}
       <Issues app={app} list={issues} />
       <div className="tabs" role="tablist">
         {([['stops', `Stops ${stops.length}`], ['ways', `Ways ${legs.length}`], ['info', 'Info']] as const).map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{t}</button>)}
@@ -51,7 +57,8 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
       <div className="scroll">
         {tab === 'stops' && <Stops app={app} r={r} stops={stops} />}
         {tab === 'ways' && <Ways app={app} r={r} />}
-        {tab === 'info' && <TagEditor key={r.id + JSON.stringify(r.tags)} lang={app.lang} tags={r.tags ?? {}} onSave={t => app.setTags(t)} />}
+        {tab === 'info' && !edit && <TagView tags={r.tags ?? {}} />}
+        {tab === 'info' && edit && <TagEditor key={r.id + JSON.stringify(r.tags)} lang={app.lang} tags={r.tags ?? {}} onSave={t => app.setTags(t)} />}
       </div>
     </aside>
   );
@@ -66,8 +73,8 @@ function Issues({ app, list }: { app: App; list: Issue[] }) {
       {shown.map(i => (
         <li key={i.code + i.title} className={i.severity}>
           <button className="text" disabled={!i.members?.length} onClick={() => { const at = i.members![0]; app.set({ member: at, range: null }); const p = memberPoint(app.ds, app.route!.members[at]); if (p) app.flyTo(p); }}><b>{i.title}</b>{i.detail && <small>{i.detail}</small>}</button>
-          {i.code === 'gaps' && !i.bulk && <button onClick={() => app.fillGap(i.members![0])}>Fill{i.members!.length > 1 ? ' first' : ''}</button>}
-          {i.fix && <button onClick={() => app.fix(i)}>{i.fix.label}</button>}
+          {app.editing && i.code === 'gaps' && !i.bulk && <button onClick={() => app.fillGap(i.members![0])}>Fill{i.members!.length > 1 ? ' first' : ''}</button>}
+          {app.editing && i.fix && <button onClick={() => app.fix(i)}>{i.fix.label}</button>}
         </li>
       ))}
       {list.length > main.length && <li><button className="link" onClick={() => setOpen(!open)}>{open ? 'Hide suggestions' : `Show ${count(list.length - main.length, 'suggestion')}`}</button></li>}
@@ -78,19 +85,19 @@ function Issues({ app, list }: { app: App; list: Issue[] }) {
 function Stops({ app, r, stops }: { app: App; r: OsmRelation; stops: StopEntry[] }) {
   const drag = useRef<number | null>(null), [over, setOver] = useState<number | null>(null), on = useRef<HTMLLIElement>(null);
   useEffect(() => { on.current?.scrollIntoView({ block: 'nearest' }); }, [app.member]);
-  if (!stops.length) return <p className="empty">Zoom in and click the platforms on the map in travel order. The path can then be built for you.</p>;
+  if (!stops.length) return <p className="empty">{!app.editing ? 'This route has no stops yet. Press Edit to add them.' : 'Zoom in and click the platforms on the map in travel order. The path can then be built for you.'}</p>;
   // Numbered as on the map: a stop position and its platform are one stop, so the second of them gets a plain dot.
   const number = new Map(servedStops(app.ds, r).map((s, i) => [s.entries[0].index, i + 1]));
   return (
-    <ol className="stops">
+    <ol className={'stops' + (app.editing ? ' movable' : '')}>
       {stops.map((s, k) => (
         <li key={s.index + ':' + s.member.ref} ref={app.member === s.index ? on : undefined} className={(app.member === s.index ? 'on ' : '') + (over === s.index ? 'over ' : '')}
-          draggable onDragStart={() => { drag.current = s.index; }} onDragOver={e => { e.preventDefault(); setOver(s.index); }} onDragEnd={() => setOver(null)} onDrop={() => { setOver(null); if (drag.current !== null) app.move(drag.current, s.index); drag.current = null; }}>
+          draggable={app.editing} onDragStart={() => { drag.current = s.index; }} onDragOver={e => { e.preventDefault(); setOver(s.index); }} onDragEnd={() => setOver(null)} onDrop={() => { setOver(null); if (drag.current !== null) app.move(drag.current, s.index); drag.current = null; }}>
           {number.has(s.index) ? <span className="num">{number.get(s.index)}</span> : <span className="num dot" />}
           <button className="text" title={s.member.role || 'no role'} onClick={() => { app.set({ member: s.index, range: null }); if (s.at) app.flyTo(s.at); }}>
             {shown(app.ds.get(keyOf(s.member.type, s.member.ref))?.tags, 'name') || s.name || (app.ds.get(keyOf(s.member.type, s.member.ref)) ? 'Unnamed stop' : app.ds.isDeleted(keyOf(s.member.type, s.member.ref)) ? 'Deleted in OSM' : 'Not downloaded')}
           </button>
-          {app.member === s.index && <span className="acts">
+          {app.editing && app.member === s.index && <span className="acts">
             <button title="Move up" disabled={!k} onClick={() => app.move(s.index, stops[k - 1].index)}>↑</button>
             <button title="Move down" disabled={k === stops.length - 1} onClick={() => app.move(s.index, stops[k + 1].index)}>↓</button>
             <Role value={s.member.role} options={['platform', 'platform_entry_only', 'platform_exit_only', 'stop', 'stop_entry_only', 'stop_exit_only']} onChange={v => app.setRole(s.index, v)} />
@@ -110,16 +117,16 @@ function Ways({ app, r }: { app: App; r: OsmRelation }) {
   const lack = r.members.filter(m => !app.ds.base.has(keyOf(m.type, m.ref)) && !app.ds.edits.has(keyOf(m.type, m.ref))).length;
   useEffect(() => { on.current?.scrollIntoView({ block: 'nearest' }); }, [app.member]);
   const all = <button onClick={() => app.downloadMembers()}>Download all members</button>;
-  if (!legs.length) return <p className="empty">No ways yet. Build the path from the stops, or zoom in and click roads on the map.</p>;
+  if (!legs.length) return <p className="empty">{app.editing ? 'No ways yet. Build the path from the stops, or zoom in and click roads on the map.' : 'This route has no ways yet. Press Edit to add them.'}</p>;
   const range = app.range, chosen = range ? legs.filter(l => l.index >= range[0] && l.index <= range[1]) : [];
   const click = (i: number, shift: boolean) => {
     const a = app.member ?? range?.[0];
-    if (shift && a !== undefined && a !== null) app.set({ member: null, range: [Math.min(a, i), Math.max(a, i)] });
+    if (shift && app.editing && a !== undefined && a !== null) app.set({ member: null, range: [Math.min(a, i), Math.max(a, i)] });
     else { app.set({ member: i, range: null }); const l = legs.find(x => x.index === i), c = l && legCoords(app.ds, l); if (c?.length) app.flyTo(c[c.length >> 1]); }
   };
   return (
     <>
-      <p className="tip">{chosen.length ? <><b>{count(chosen.length, 'way')} chosen</b><button onClick={() => app.set({ dialog: { kind: 'segment', route: r.id } })}>Apply to other routes</button><button onClick={() => app.remove(chosen.map(l => l.index))}>Remove</button></> : <>{all}{lack ? <b>{count(lack, 'member')} not downloaded</b> : 'Click a way, then Shift-click another to choose a stretch.'}</>}</p>
+      <p className="tip">{app.editing && chosen.length ? <><b>{count(chosen.length, 'way')} chosen</b><button onClick={() => app.set({ dialog: { kind: 'segment', route: r.id } })}>Apply to other routes</button><button onClick={() => app.remove(chosen.map(l => l.index))}>Remove</button></> : <>{all}{lack ? <b>{count(lack, 'member')} not downloaded</b> : app.editing && 'Click a way, then Shift-click another to choose a stretch.'}</>}</p>
       <ol className="ways">
         {legs.map((l, n) => {
           const t = app.ds.way(l.way)?.tags ?? {}, m = r.members[l.index], sel = app.member === l.index || (!!range && l.index >= range[0] && l.index <= range[1]);
@@ -130,7 +137,7 @@ function Ways({ app, r }: { app: App; r: OsmRelation }) {
               <button className="text" onClick={e => click(l.index, e.shiftKey)}>
                 <span>{label(t) ?? (l.missing ? (app.ds.isDeleted('w' + l.way) ? 'Deleted in OSM' : 'Not downloaded') : 'Unnamed')}<small>{[t.highway ?? t.railway, t.junction, m.role && `role ${m.role}`, l.lane > 0 && `pass ${l.lane + 1}`].filter(Boolean).join(' · ')}</small></span>
               </button>
-              {app.member === l.index && <span className="acts"><Role value={m.role} options={['', 'hail_and_ride', 'forward', 'backward']} onChange={v => app.setRole(l.index, v)} />{!l.missing && <button onClick={() => app.startSplit(l.way)}>Split…</button>}<button onClick={() => app.remove([l.index])}>Remove</button></span>}
+              {app.editing && app.member === l.index && <span className="acts"><Role value={m.role} options={['', 'hail_and_ride', 'forward', 'backward']} onChange={v => app.setRole(l.index, v)} />{!l.missing && <button onClick={() => app.startSplit(l.way)}>Split…</button>}<button onClick={() => app.remove([l.index])}>Remove</button></span>}
             </li>
           );
         })}
@@ -141,7 +148,7 @@ function Ways({ app, r }: { app: App; r: OsmRelation }) {
 
 function Gap({ app, r, at, leg }: { app: App; r: OsmRelation; at: number; leg: number }) {
   const turn = planTurn(app.ds, r, leg);
-  return <div className="gap"><span>{turn ? 'Turns off partway along the road' : 'Gap'}</span><button onClick={() => app.fillGap(at)}>{turn ? 'Split there' : 'Fill along roads'}</button></div>;
+  return <div className="gap"><span>{turn ? 'Turns off partway along the road' : 'Gap'}</span>{app.editing && <button onClick={() => app.fillGap(at)}>{turn ? 'Split there' : 'Fill along roads'}</button>}</div>;
 }
 /** One row of the line of travel. The arrow points down when the road is driven in the direction it is drawn in OSM. */
 function Rail({ k, two }: { k: Link; two: boolean }) {
@@ -158,6 +165,16 @@ function Rail({ k, two }: { k: Link; two: boolean }) {
 const MAIN: [key: string, label: string][] = [['ref', 'Number'], ['name', 'Name'], ['from', 'From'], ['to', 'To'], ['via', 'Via'], ['operator', 'Operator'], ['network', 'Network'], ['colour', 'Colour']];
 const TRANSLATED = ['name', 'from', 'to', 'via', 'operator', 'network'];
 const SUGGESTED = ['interval', 'opening_hours', 'duration', 'charge', 'website', 'roundtrip', 'public_transport:version', 'name:en', 'from:en', 'to:en', 'note', 'fixme'];
+function TagView({ tags }: { tags: Tags }) {
+  const main = [['route', 'Type'], ...MAIN].filter(([k]) => tags[k]), rest = Object.keys(tags).filter(k => !main.some(m => m[0] === k)).sort();
+  const link = (v: string) => (/^https?:\/\/\S+$/.test(v) ? <a href={v} target="_blank" rel="noreferrer">{v}</a> : v);
+  return (
+    <div className="tagview">
+      <dl>{main.map(([k, text]) => <div key={k}><dt>{text}</dt><dd>{k === 'colour' && <i style={{ background: colorOf(tags) }} />}{k === 'route' ? modeOf(tags).label : TRANSLATED.includes(k) ? shown(tags, k) : tags[k]}</dd></div>)}</dl>
+      {rest.length > 0 && <><h3>Other tags</h3><dl>{rest.map(k => <div key={k}><dt>{k}</dt><dd>{link(tags[k])}</dd></div>)}</dl></>}
+    </div>
+  );
+}
 export function TagEditor({ tags, lang, onSave }: { tags: Tags; lang: string; onSave: (t: Tags) => void }) {
   // With another language chosen, its own version of each name can be edited next to the local one.
   const fixed = ['route', ...MAIN.flatMap(([k]) => (lang && TRANSLATED.includes(k) ? [k, `${k}:${lang}`] : [k]))];

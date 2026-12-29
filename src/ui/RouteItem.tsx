@@ -1,10 +1,10 @@
-import type { ReactNode } from 'react';
+import { useRef, type MouseEvent, type TouchEvent } from 'react';
 import type { App } from '../app';
 import { modeOf } from '../model/modes';
 import { worst } from '../model/validate';
 import type { OsmRelation } from '../osm/types';
 import { shown } from './lang';
-import { Badge, routeTitle } from './parts';
+import { Badge, icon, routeTitle } from './parts';
 
 /** Badge and name of a route on one line. Every place that names a route in a list uses this. */
 export const RouteLabel = ({ r }: { r: OsmRelation }) => <>
@@ -12,19 +12,40 @@ export const RouteLabel = ({ r }: { r: OsmRelation }) => <>
   <span className="t" title={[routeTitle(r), [modeOf(r.tags).label, shown(r.tags, 'operator')].filter(Boolean).join(' · ')].join('\n')}>{routeTitle(r)}</span>
 </>;
 
-function Status({ app, r }: { app: App; r: OsmRelation }) {
-  const is = app.issuesOf(r.id), w = worst(is), warnings = is.filter(i => i.severity === 'warning');
-  return <>
-    {app.ds.edits.has('r' + r.id) && <span className="edited" role="img" aria-label="Edited" title="Edited, not saved yet" />}<span className="grow" />
-    {w === 'warning' && <span className="flag" title={warnings.map(i => i.title).join('\n')}>{warnings.length}</span>}
-    {w === 'blocker' && <span className="flag stop" title={is[0].title}>!</span>}
-  </>;
+const PEN = icon('M4 16l.8-3.400L13.200 4.200a1.700 1.700 0 0 1 2.600 2.600L7.400 15.200zM11.800 5.600l2.600 2.600');
+/** Buttons that show while a row is pointed at. */
+export const Actions = ({ app, id, name }: { app: App; id: number; name: string }) => (
+  <span className="hover-acts">
+    <button title="Edit" aria-label={`Edit ${name}`} onClick={() => app.open(id, true, true)}>{PEN}</button>
+  </span>
+);
+/** On a touch screen, where nothing can be pointed at, a long press ticks the row. */
+export function onHold(f: () => void) {
+  let timer = 0, held = false;
+  const stop = () => { clearTimeout(timer); timer = 0; };
+  return {
+    onTouchStart: () => { held = false; stop(); timer = window.setTimeout(() => { timer = 0; held = true; f(); }, 500); },
+    onTouchMove: stop, onTouchCancel: stop,
+    onTouchEnd: (e: TouchEvent) => { stop(); if (held) e.preventDefault(); },
+    onContextMenu: (e: MouseEvent) => { if ((e.nativeEvent as PointerEvent).pointerType === 'touch') e.preventDefault(); },
+  };
 }
 
-/** A route to open: one line, highlighted on the map while pointed at. `before` is for a checkbox. */
-export const RouteItem = ({ app, r, onOpen, before }: { app: App; r: OsmRelation; onOpen: () => void; before?: ReactNode }) => (
-  <div className={'item' + (app.selected === r.id ? ' on' : '')} onMouseEnter={() => app.set({ hover: r.id })} onMouseLeave={() => app.set({ hover: null })}>
-    {before}
-    <button aria-current={app.selected === r.id || undefined} onClick={onOpen}><RouteLabel r={r} /><Status app={app} r={r} /></button>
-  </div>
-);
+export const Edited = () => <span className="edited" role="img" aria-label="Edited" title="Edited, not saved yet" />;
+function Flag({ app, r }: { app: App; r: OsmRelation }) {
+  const is = app.issuesOf(r.id), w = worst(is), warnings = is.filter(i => i.severity === 'warning');
+  return w === 'warning' ? <span className="flag" title={warnings.map(i => i.title).join('\n')}>{warnings.length}</span> : w === 'blocker' ? <span className="flag stop" title={is[0].title}>!</span> : null;
+}
+
+/** A route to open: one line, highlighted on the map while pointed at. With `check` it can be ticked, with `actions` it has buttons. */
+export function RouteItem({ app, r, onOpen, check, actions }: { app: App; r: OsmRelation; onOpen: () => void; check?: string; actions?: boolean }) {
+  const hold = useRef(onHold(() => app.toggleCheck(r.id)));
+  return (
+    <div className={'item' + (app.selected === r.id ? ' on' : '')} onMouseEnter={() => app.set({ hover: r.id })} onMouseLeave={() => app.set({ hover: null })} {...(check && hold.current)}>
+      {check && <input type="checkbox" aria-label={check} checked={app.checked.has(r.id)} onChange={() => app.toggleCheck(r.id)} />}
+      <button aria-current={app.selected === r.id || undefined} onClick={onOpen}><RouteLabel r={r} />{app.ds.edits.has('r' + r.id) && <Edited />}</button>
+      {actions && <Actions app={app} id={r.id} name={routeTitle(r)} />}
+      <Flag app={app} r={r} />
+    </div>
+  );
+}

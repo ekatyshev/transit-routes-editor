@@ -32,4 +32,5 @@ export function Modal({ title, onClose, children, foot, wide }: { title: string;
     </dialog>
   );
 }
+export const icon = (d: string, size = 20) => <svg viewBox={`0 0 ${size} ${size}`} width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
 export const count = (n: number, one: string, many = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : many}`;

@@ -55,6 +55,8 @@ export class App {
   /** Language of the names shown, '' for the local one. */
   lang = '';
   selected: number | null = null;
+  /** The route that is open for changes. Any other one is only looked at. */
+  private editId: number | null = null;
   member: number | null = null;       // highlighted position in the selected route
   range: [number, number] | null = null; // chosen stretch of ways, as positions in relation.members
   checked = new Set<number>();
@@ -234,16 +236,27 @@ export class App {
   // ---- Selecting a route --------------------------------------------------
   get route(): OsmRelation | undefined { return this.selected === null ? undefined : this.ds.relation(this.selected); }
   isFresh(id: number) { return id < 0 || this.ds.fresh.has('r' + id) || this.ds.edits.has('r' + id); }
-  async open(id: number | null, zoom = false) {
+  get editing() { return this.selected !== null && this.editId === this.selected; }
+  setEditing(on: boolean) {
+    this.editId = on ? this.selected : null;
+    if (!on) { this.leaveTool(); this.range = null; }
+    this.emit(); this.loadForTool();
+  }
+  /** Opens a route to look at, or with `edit` to change it. The one being edited stays so when it is opened again. */
+  async open(id: number | null, zoom = false, edit = false) {
+    if (edit) this.editId = id; else if (this.editId !== id) this.editId = null;
     this.selected = id; this.member = null; this.range = null; this.hover = null;
     if (['pick', 'drive', 'split'].includes(this.tool) || id === null) this.leaveTool();
     this.picked = null;
     if (id === null) return this.emit();
     this.emit();
+    const partial = id > 0 && this.lacking(id).length > 0;
     if (zoom) this.zoomTo(id);
     if (!this.isFresh(id)) await this.refresh([id]);
     // A route met through one of its stops or roads is known, but most of its members may not be.
     else if (id > 0 && this.lacking(id).length) await this.job('Reading the whole route from OSM', async () => { this.ds.load(await this.backend.full(id), 'api'); });
+    // Before that only a part of it may have been known.
+    if (zoom && partial && this.selected === id) this.zoomTo(id);
     if (this.selected === id) await this.readVariants();
   }
   /** Members of the line of the open route that are not known yet, such as variants outside the view. */
@@ -409,8 +422,10 @@ export class App {
     const r = this.route;
     if (!r) return this.pick(type, id, at);
     const has = r.members.flatMap((m, i) => (m.type === type && m.ref === id ? [i] : []));
+    // While a route is only looked at, a click elsewhere goes on to what was clicked.
+    if (!this.editing && !has.length) { this.open(null); return this.pick(type, id, at); }
     // Another click on a road the route passes twice goes on to the next pass.
-    if (has.length && !again) return this.set({ member: has[(has.indexOf(this.member ?? -1) + 1) % has.length], range: null });
+    if (has.length && (!again || !this.editing)) return this.set({ member: has[(has.indexOf(this.member ?? -1) + 1) % has.length], range: null });
     const t = this.ds.get(keyOf(type, id))?.tags;
     return (type === 'way' && !isPlatformTags(t) ? this.addRoad(id) : this.addStop(type, id))?.then(() => {
       if (this.route?.members.some(m => m.type === type && m.ref === id)) this.say(`Added ${nameOf(type, t)}. Shift + click removes it`);
@@ -419,7 +434,7 @@ export class App {
   /** Shift + click: take a stop or road out of the open route. `index` is the pass that was clicked, when that is known. */
   touchOff(type: OsmElement['type'], id: number, index?: number) {
     const r = this.route;
-    if (!r) return;
+    if (!r || !this.editing) return;
     const has = r.members.flatMap((m, i) => (m.type === type && m.ref === id ? [i] : []));
     if (!has.length) return this.say('That is not in this route');
     const at = index !== undefined && has.includes(index) ? index : has.at(-1)!;
@@ -493,6 +508,14 @@ export class App {
     else if (v.start) v.choices = d.begin(router.startAt(v.start.at, v.start, this.leftHand));
     else { const r = this.ds.relation(v.route!); v.choices = r ? d.next(d.headsOf(r)) : []; }
   }
+  /** "New route from here": what is there already, the number of the new route, and then its way by keyboard. */
+  startFrom(type: OsmElement['type'], id: number, at: LonLat) {
+    this.open(null);
+    this.tool = 'pick';
+    const picked = this.pick(type, id, at);
+    if (this.view().zoom < 15) this.flyTo(at); else this.loadForTool();
+    return picked;
+  }
   /** Lay a new route from the picked stop or road. */
   startNew(ref: string) {
     const p = this.picked;
@@ -502,7 +525,7 @@ export class App {
     this.tool = 'drive'; this.picked = null;
     this.drive = { route: null, tags, stop, start: { at: p.at, ...(stop ? (p.type === 'node' ? { node: p.id } : {}) : { way: p.id }) }, steps: [], choices: [], sure: false };
     this.replan();
-    if (!this.drive.choices.length) { this.drive = null; this.tool = 'pick'; this.picked = p; return this.say('No road for this route type was found next to it', 'error'); }
+    if (!this.drive.choices.length) { this.drive = null; this.tool = 'pick'; this.picked = p; return this.say(this.busy || this.reading ? 'The roads here are still being read. Try again in a moment' : 'No road for this route type was found next to it', 'error'); }
     this.emit(); this.lookAhead();
   }
   /** Go on from the end of the open route. */
@@ -563,7 +586,7 @@ export class App {
     if (id === undefined) return;
     this.list([id]);
     this.leaveTool();
-    await this.open(id);
+    await this.open(id, false, true);
   }
 
   addStop(type: OsmElement['type'], ref: number) {
@@ -586,9 +609,13 @@ export class App {
       tx.members(r.id, ms => [...ms.slice(0, i), { type: 'way', ref: id, role: '' }, ...ms.slice(i)]);
     });
   }
-  addNewStop(at: LonLat, tags: Tags) {
+  /** Goes into the route being edited; otherwise it is a stop of its own that routes can use later. */
+  async addNewStop(at: LonLat, tags: Tags) {
     const r = this.route;
-    if (!r) return;
+    if (!r || !this.editing) {
+      if (await this.edit([], 'New stop', tx => tx.create({ type: 'node', lon: at[0], lat: at[1], tags }))) this.say('Stop added. No route uses it yet');
+      return;
+    }
     return this.edit([r.id], 'New stop', tx => {
       const ref = tx.create({ type: 'node', lon: at[0], lat: at[1], tags });
       const i = stopInsertIndex(tx.ds, tx.ds.relation(r.id)!, at);
@@ -672,7 +699,7 @@ export class App {
     if (id === undefined) return;
     this.listed = [...this.listed, id];
     this.dialog = null;
-    await this.open(id);
+    await this.open(id, false, true);
     this.loadForTool();
   }
   async planOpposite() {
@@ -690,7 +717,7 @@ export class App {
     const id = await this.edit([route], 'Create opposite direction', tx => createOpposite(tx, tx.ds.relation(route)!, matches));
     if (id === undefined) return;
     this.listed = [...this.listed, id];
-    await this.open(id);
+    await this.open(id, false, true);
     await this.buildPath();
   }
   async splitToV2() {
@@ -721,7 +748,7 @@ export class App {
   }
   async duplicate() {
     const id = await this.edit([this.selected!], 'Duplicate route', tx => duplicateRoute(tx, tx.ds.relation(this.selected!)!));
-    if (id !== undefined) { this.listed = [...this.listed, id]; await this.open(id); this.say('This is the copy. The original is unchanged'); }
+    if (id !== undefined) { this.listed = [...this.listed, id]; await this.open(id, false, true); this.say('This is the copy. The original is unchanged'); }
   }
   async deleteRoute() {
     const id = this.selected!;
@@ -847,6 +874,7 @@ export class App {
     const ids = commitUpload(this.ds, result.rows), real = (i: number) => ids.get('r' + i) ?? i;
     this.listed = this.listed.map(real).filter(i => this.ds.relation(i));
     this.checked = new Set([...this.checked].map(real));
+    if (this.editId !== null) this.editId = real(this.editId);
     if (this.selected !== null) this.selected = real(this.selected);
     this.clampSelection();
     this.dialog = null; this.lastChangeset = String(result.changeset);
