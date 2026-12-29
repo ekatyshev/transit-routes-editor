@@ -31,11 +31,11 @@ export function PickPanel({ app }: { app: App }) {
   const close = () => (app.tool === 'pick' ? app.setTool('none') : app.unpick());
   const t = p && app.ds.get(keyOf(p.type, p.id))?.tags;
   return (
-    <section className="card" aria-label="Start on the map" onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } }}>
+    <aside className="over" aria-label="Start on the map" onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } }}>
+      <div className="row"><h2 className="grow">{p ? label(t ?? undefined) ?? (p.type === 'way' ? 'Unnamed road' : 'Unnamed stop') : 'Pick on map'}</h2><button className="quiet" onClick={close} aria-label="Back to all routes" title="Back to all routes (Esc)">✕</button></div>
       {!p && <p>{app.view().zoom < 13 ? 'Zoom in to load roads and stops.' : 'Click a stop or a road to see its routes, and to start a new one there.'}</p>}
-      <div className="row"><label className="row grow">Route type<select value={app.startMode} onChange={e => app.setStartMode(e.target.value)}>{MODES.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</select></label><button className="quiet" onClick={close} aria-label="Close">✕</button></div>
+      <label className="row">Route type<select value={app.startMode} onChange={e => app.setStartMode(e.target.value)}>{MODES.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</select></label>
       {p && <>
-        <h2>{label(t ?? undefined) ?? (p.type === 'way' ? 'Unnamed road' : 'Unnamed stop')}</h2>
         <form className="row" onSubmit={e => { e.preventDefault(); app.startNew(ref); }}>
           <input autoFocus key={p.type + p.id} aria-label="Number of the new route" placeholder="Number of a new route" value={ref} onChange={e => setRef(e.target.value)} />
           <button className="main">Start here</button>
@@ -44,7 +44,7 @@ export function PickPanel({ app }: { app: App }) {
         <p>{p.routes.length ? `${count(p.routes.length, 'route')} ${p.routes.length === 1 ? 'uses' : 'use'} this ${p.type === 'way' ? 'road' : 'stop'}` : p.checking ? '' : `No routes use this ${p.type === 'way' ? 'road' : 'stop'} yet`}{p.checking && ' Checking with OSM…'}</p>
         <ul>{p.routes.map(id => { const r = app.ds.relation(id); return r && <li key={id}><RouteItem app={app} r={r} onOpen={() => app.open(id)} /></li>; })}</ul>
       </>}
-    </section>
+    </aside>
   );
 }
 

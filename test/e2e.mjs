@@ -94,7 +94,7 @@ try {
     const stop = await st(() => { const n = app.stopNodes().find(x => x.tags.name === 'Park / West'); return [n.lon, n.lat]; });
     await p.evaluate(q => app.flyTo(q), stop); await p.waitForTimeout(700); await click(stop);
     await p.waitForFunction(() => app.picked?.type === 'node' && !app.picked.checking);
-    assert.ok(await p.locator('.card li').count() >= 1); await p.waitForTimeout(300); await shot('14-pick');
+    assert.ok(await p.locator('.over li').count() >= 1); { const o = await p.locator('.over').boundingBox(), l = await p.locator('.list').boundingBox(), m = await p.locator('main').boundingBox(); assert.deepEqual(o, l); assert.ok(o.x + o.width <= m.x); } await p.waitForTimeout(300); await shot('14-pick');
   });
   await step('lays a route from the keyboard', async () => {
     await p.keyboard.type('55'); await p.keyboard.press('Enter'); await p.waitForFunction(() => app.drive?.choices.length === 2); await p.waitForTimeout(700); await shot('15-direction');

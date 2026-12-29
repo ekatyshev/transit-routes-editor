@@ -23,7 +23,9 @@ a{color:inherit}small{display:block;color:var(--soft);font-size:13px;font-weight
 .top h1{font-size:18px;font-weight:750;margin-right:10px}
 .tag{background:var(--sun);padding:3px 9px 2px;border-radius:4px;font-size:13px;font-weight:600}
 .list,.panel{display:flex;flex-direction:column;min-height:0;background:var(--bg)}
-.list{border-right:1px solid var(--line)}.panel{border-left:1px solid var(--line)}
+.list{grid-area:2/1;border-right:1px solid var(--line)}main{grid-area:2/2}.panel{grid-area:2/3}
+.over{grid-area:2/1;position:relative;min-height:0;overflow:auto;background:var(--bg);border-right:1px solid var(--line);padding:12px 14px;display:grid;gap:9px;align-content:start}.over h2{font-size:17px;line-height:1.25}.over p{color:var(--soft);font-size:14px}.over label{font-size:14px;font-weight:600;white-space:nowrap}.over ul{margin:0 -14px}.over form button{flex:none}.over>button{justify-self:start}
+.panel{border-left:1px solid var(--line)}
 .list section{padding:12px 14px 0;display:grid;gap:8px}
 .load form{display:flex;gap:6px}.load form button{flex:none}
 .found{border:1px solid var(--line);border-radius:5px;max-height:240px;overflow:auto}.found button{width:100%;text-align:left;background:none;white-space:normal;border-radius:0}.found .none{padding:8px}
@@ -79,7 +81,7 @@ summary{cursor:pointer;font-weight:600;padding:4px 0}.changes>li{padding:5px 0;b
 pre{background:var(--fill);padding:10px;max-height:220px;overflow:auto;font-size:12px;border-radius:6px;margin:0}
 .match li{display:grid;grid-template-columns:1fr 1.2fr;gap:10px;align-items:center;padding:4px 0}.match li.none span{color:#8f2600;font-weight:600}
 .maplibregl-ctrl-attrib{font:12px system-ui,sans-serif}
-@media(max-width:1000px){.app,.app.has-route{grid-template:auto 45% 1fr/minmax(0,1fr) minmax(0,1fr)}.top{overflow-x:auto}main{grid-column:1/-1;grid-row:2}.list{grid-row:3;grid-column:1/-1}.has-route .list{grid-column:1}.has-route .panel{grid-row:3;grid-column:2}}
+@media(max-width:1000px){.app,.app.has-route{grid-template:auto 45% 1fr/minmax(0,1fr) minmax(0,1fr)}.top{overflow-x:auto}main{grid-column:1/-1;grid-row:2}.list{grid-row:3;grid-column:1/-1}.over{grid-row:3;grid-column:1/-1}.has-route .list{grid-column:1}.has-route .panel{grid-row:3;grid-column:2}}
 @media(max-width:640px){.has-route .list{display:none}.has-route .panel{grid-column:1/-1}.top h1{display:none}.top{padding:6px 10px}.top button,.tag{flex:none}}
 @media(prefers-reduced-motion:reduce){.busy i{animation-duration:3s}}
 .card{position:absolute;left:12px;top:12px;width:310px;max-height:calc(100% - 60px);overflow:auto;background:#fff;border-radius:8px;box-shadow:0 6px 24px #14213d40;padding:12px;display:grid;gap:9px;align-content:start}
@@ -107,8 +109,7 @@ kbd{display:inline-block;font:inherit;font-size:13px;font-weight:700;line-height
 .main-tags{display:grid;gap:5px}.main-tags>div{display:grid;grid-template-columns:104px 1fr;gap:8px;align-items:center}.main-tags>div:has([type=color]){grid-template-columns:104px 1fr 38px}.main-tags label{font-size:14px;font-weight:600}.main-tags input[type=color]{padding:2px;height:30px}.main-tags select{font-size:14px;padding:4px 6px 3px}.tagedit h3{font-size:14px;margin-top:10px}
 .lang{display:flex;align-items:center;gap:6px;margin-right:8px;font-size:14px;white-space:nowrap}.lang select{padding:3px 6px 2px;max-width:160px}
 .icon{display:grid;place-items:center;padding:6px 8px}
-.card form button{flex:none}
 /* The same route line outside the left list: menus on the map and dialogs. */
-.pop .item,.card .item{padding-left:4px}.card ul{margin:0 -8px}div.pop{gap:0}.item{min-width:0}.item>button{min-width:0}
+.pop .item{padding-left:4px}div.pop{gap:0}.item{min-width:0}.item>button{min-width:0}
 dialog .item{padding:0;gap:6px;font-size:13px!important;font-weight:400!important;background:none}dialog .item small{margin-left:auto;flex:none}dialog label.item:hover{background:var(--fill)}
 .preview td:first-child{width:44%;max-width:0}.preview table{width:100%}

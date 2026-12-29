@@ -9,7 +9,8 @@ import { shown } from './lang';
 import { Badge, count } from './parts';
 import { RouteItem } from './RouteItem';
 
-export function RouteList({ app }: { app: App }) {
+/** `covered`: another panel lies over it, so it must not take the keyboard. It stays in place to keep its scroll position. */
+export function RouteList({ app, covered }: { app: App; covered: boolean }) {
   const [q, setQ] = useState(''), [found, setFound] = useState<Area[] | null>(null), [showModes, setShowModes] = useState(false);
   const rows = app.routes(), all = rows.length > 0 && rows.every(r => app.checked.has(r.id));
   const b = app.view().bbox, l = app.loadedView;
@@ -24,7 +25,7 @@ export function RouteList({ app }: { app: App }) {
     if (i !== undefined) groups[i].items.push(r); else { at.set(key, groups.length); groups.push({ key, master: m, items: [r] }); }
   }
   return (
-    <aside className="list">
+    <aside className="list" inert={covered}>
       <section className="load">
         <button className={'main wide' + (moved || (!l && !app.area) ? '' : ' done')} onClick={() => { setFound(null); app.loadView(); }}>{moved ? 'Show routes in the new view' : 'Show routes in this view'}</button>
         {app.backend.areas && (

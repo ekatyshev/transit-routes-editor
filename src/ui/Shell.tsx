@@ -73,6 +73,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
   }, []);
 
   const langs = [...new Set([...app.languages(), app.lang])].filter(Boolean);
+  const picking = app.tool === 'pick' || !!app.picked;
   const n = app.ds.edits.size, stepBack = app.ds.past.at(-1)?.label, stepOn = app.ds.future.at(-1)?.label;
   return (
     <div className={'app' + (app.route ? ' has-route' : '')}>
@@ -89,11 +90,11 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
         {!demo && app.canSave && (app.user ? <button className="quiet" onClick={() => app.logout()} title="Sign out">{app.user}</button> : <button className="quiet" onClick={() => (app.canSignIn ? app.login() : app.set({ dialog: { kind: 'settings' } }))}>Sign in</button>)}
         <button className="main" disabled={!n} onClick={() => app.set({ dialog: { kind: 'save' } })}>{n ? `Review ${count(n, 'change')}` : 'No changes'}</button>
       </header>
-      <RouteList app={app} />
+      <RouteList app={app} covered={picking} />
+      {picking && <PickPanel app={app} />}
       <main>
         <div className="map" ref={el} />
         {app.tool !== 'none' && app.tool !== 'drive' && app.tool !== 'pick' && <div className="hint"><span>{HINT[app.tool]}</span><button onClick={() => app.setTool('none')}>Done</button></div>}
-        {(app.tool === 'pick' || app.picked) && <PickPanel app={app} />}
         {app.drive && <DrivePanel app={app} />}
         {app.route && app.tool === 'none' && !app.busy && !app.reading && <div className="reading">{app.closeUp ? <><b>Click</b> a stop or road to add it, <b>Shift + click</b> to remove it</> : <><b>Shift + click</b> removes a stop or road. Zoom in to add them</>}</div>}
         {app.reading && !app.busy && <div className="reading" role="status">Reading streets…</div>}
