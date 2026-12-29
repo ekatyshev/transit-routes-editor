@@ -7,7 +7,7 @@ import { RAIL_FOR, wayCost } from '../model/router';
 import { legCoords, traceRoute } from '../model/trace';
 import type { BBox, LonLat, OsmWay } from '../osm/types';
 
-export interface Pick { at: { x: number; y: number }; lonlat: LonLat; routes: number[]; stop?: { type: 'node' | 'way' | 'relation'; id: number }; way?: number; member?: number; drive?: { key: string; edges: number }; split?: number }
+export interface Pick { at: { x: number; y: number }; lonlat: LonLat; routes: number[]; stop?: { type: 'node' | 'way' | 'relation'; id: number }; way?: number; member?: number; drive?: { key: string; edges: number }; split?: number; own: { way: number; index: number }[] }
 type FC = { type: 'FeatureCollection'; features: any[] };
 const fc = (features: any[] = []): FC => ({ type: 'FeatureCollection', features });
 const line = (coordinates: LonLat[] | LonLat[][], properties: object, multi = false) => ({ type: 'Feature', geometry: { type: multi ? 'MultiLineString' : 'LineString', coordinates }, properties });
@@ -31,6 +31,7 @@ export class MapView {
       },
     });
     this.map.touchZoomRotate.disableRotation();
+    this.map.boxZoom.disable(); // Shift + click removes things from the route
     this.map.addControl(new maplibregl.AttributionControl({ compact: false }), 'bottom-right');
     this.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
     this.map.addControl(new maplibregl.ScaleControl(), 'bottom-left');
@@ -78,21 +79,22 @@ export class MapView {
     const near = (p: { x: number; y: number }, layers: string[], r: number) => m.queryRenderedFeatures([[p.x - r, p.y - r], [p.x + r, p.y + r]], { layers });
     m.on('click', e => {
       const p = e.point, tool = this.app.tool, sel = near(p, ['selstops'], 4)[0], stop = near(p, ['stops'], 6)[0];
-      const roads = tool === 'road' ? near(p, ['roads', 'sel'], 6) : tool === 'pick' ? near(p, ['roads'], 6) : tool === 'none' ? near(p, ['roads', 'sel'], 5) : [];
+      const roads = tool === 'pick' ? near(p, ['roads'], 6) : tool === 'none' ? near(p, ['roads', 'sel'], 5) : [];
       const cut = tool === 'split' ? near(p, ['splitpts'], 5).map(f => ({ f, q: m.project((f.geometry as any).coordinates) })).sort((a, b) => Math.hypot(a.q.x - p.x, a.q.y - p.y) - Math.hypot(b.q.x - p.x, b.q.y - p.y))[0]?.f : undefined;
+      const own = tool === 'none' ? near(p, ['sel'], 4).map(f => ({ way: f.properties.way as number, index: f.properties.index as number })) : [];
       const d = (near(p, ['drive-keys'], 1)[0] ?? near(p, ['drive-pts'], 4).find(f => f.properties.key !== undefined))?.properties as any;
       const s = (sel ?? stop)?.properties as any;
       onPick({
         at: { x: p.x, y: p.y }, lonlat: [e.lngLat.lng, e.lngLat.lat],
         routes: [...new Set(near(p, ['routes'], 5).map(f => f.properties.id as number))],
         stop: s && { type: s.type, id: s.ref }, member: sel?.properties.index as number | undefined,
-        split: cut?.properties.node as number | undefined,
+        own, split: cut?.properties.node as number | undefined,
         drive: d && { key: d.key, edges: d.edges },
         way: roads.length ? this.closest([e.lngLat.lng, e.lngLat.lat], roads.map(f => f.properties.way as number)) : undefined,
       });
     });
     m.on('mousemove', e => {
-      const t = this.app.tool, hit = near(e.point, t === 'road' ? ['roads', 'sel'] : t === 'drive' ? ['drive-keys', 'drive-pts'] : t === 'pick' ? ['stops', 'roads'] : t === 'newstop' ? [] : t === 'split' ? ['splitpts'] : ['selstops', 'stops', ...(t === 'none' ? ['routes', 'roads', 'sel'] : [])], 4);
+      const t = this.app.tool, hit = near(e.point, t === 'drive' ? ['drive-keys', 'drive-pts'] : t === 'pick' ? ['stops', 'roads'] : t === 'newstop' ? [] : t === 'split' ? ['splitpts'] : ['selstops', 'stops', ...(t === 'none' ? ['routes', 'roads', 'sel'] : [])], 4);
       m.getCanvas().style.cursor = t === 'newstop' ? 'crosshair' : hit.length ? 'pointer' : '';
     });
     m.on('moveend', () => { this.app.emit(); this.app.loadForTool(); });
@@ -126,13 +128,13 @@ export class MapView {
 
     if (this.last.area !== app.area) { this.last.area = app.area; this.put('area', app.area?.outline ? [{ type: 'Feature', geometry: app.area.outline, properties: {} }] : []); }
 
-    const mode = modeOf({ route: app.toolMode }), idle = app.tool === 'none' && app.closeUp, any = idle && !sel, rk = app.tool === 'road' || app.tool === 'pick' || idle ? `${ds.rev}|${any ? '*' : mode.id}` : '';
+    const mode = modeOf({ route: app.toolMode }), idle = app.tool === 'none' && app.closeUp, any = idle && !sel, rk = app.tool === 'pick' || idle ? `${ds.rev}|${any ? '*' : mode.id}` : '';
     m.setPaintProperty('roads', 'line-opacity', idle ? 0.16 : 0.4);
     if (rk !== this.last.roads) {
       this.last.roads = rk;
       this.put('roads', !rk ? [] : ([...ds.all('way')] as OsmWay[]).flatMap(w => { const k = wayCost(w.tags, mode) || (any && ANY_RAIL.has(w.tags?.railway ?? '') ? 1 : 0), c = k ? wayCoords(ds, w.id) : []; return c.length > 1 ? [line(c, { way: w.id, odd: k > 20 })] : []; }));
     }
-    const wantStops = app.tool === 'stop' || app.tool === 'newstop' || app.tool === 'pick' || idle, sk = wantStops ? String(ds.rev) : '';
+    const wantStops = app.tool === 'newstop' || app.tool === 'pick' || idle, sk = wantStops ? String(ds.rev) : '';
     if (sk !== this.last.stops) {
       this.last.stops = sk;
       this.put('stops', !wantStops ? [] : app.stopNodes().map(n => point([n.lon, n.lat], { type: 'node', ref: n.id, platform: n.tags!.public_transport !== 'stop_position' })));

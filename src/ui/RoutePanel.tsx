@@ -26,8 +26,6 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
         {siblings.length > 1 && <nav aria-label="Variants of this line">{siblings.map(s => <button key={s.id} aria-pressed={s.id === r.id} onClick={() => app.open(s.id)}>{s.tags?.to ? `to ${ends(s.tags)?.split(' – ').at(-1) ?? shown(s.tags, 'to')}` : routeTitle(s)}</button>)}</nav>}
       </header>
       <div className="tools">
-        <button aria-pressed={app.tool === 'stop'} onClick={() => app.setTool('stop')}>Pick stops</button>
-        <button aria-pressed={app.tool === 'road'} onClick={() => app.setTool('road')}>Pick roads</button>
         <button aria-pressed={app.tool === 'newstop'} onClick={() => app.setTool('newstop')}>New platform</button>
         <button disabled={!legs.length} title="Lay roads from the end of the route with the keyboard" onClick={() => app.continueRoute()}>Continue by keyboard</button>
         <button disabled={stops.length < 2} title="Route along the roads through all stops in order. Replaces the present ways." onClick={() => app.buildPath()}>Build path from stops</button>

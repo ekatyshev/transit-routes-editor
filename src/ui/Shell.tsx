@@ -10,15 +10,13 @@ import { DrivePanel, driveKey, PickPanel } from './Start';
 import { RoutePanel } from './RoutePanel';
 
 const HINT = {
-  stop: 'Click stops to add them, or click one already in the route to remove it',
-  road: 'Click roads to add or remove them. Alt-click adds a road a second time',
   split: 'Click the point where the road should be split. Yellow points are intersections',
   newstop: 'Click where the new platform should be',
 };
 
 export function Shell({ app, demo }: { app: App; demo: boolean }) {
   useApp(app);
-  const el = useRef<HTMLDivElement>(null), view = useRef<MapView | null>(null), alt = useRef(false);
+  const el = useRef<HTMLDivElement>(null), view = useRef<MapView | null>(null), keys = useRef({ alt: false, shift: false });
   const [pick, setPick] = useState<Pick | null>(null);
   const [place, setPlace] = useState<{ at: Pick['at']; lonlat: LonLat } | null>(null);
 
@@ -29,11 +27,15 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
       if (app.tool === 'drive') { if (p.drive) app.driveOn(p.drive.key, p.drive.edges); return; }
       if (app.tool === 'pick') { if (p.stop && p.member === undefined) { const n = app.ds.node(p.stop.id); app.pick(p.stop.type, p.stop.id, n ? [n.lon, n.lat] : p.lonlat); } else if (p.way) app.pick('way', p.way, p.lonlat); return; }
       if (app.tool === 'split') { if (p.split !== undefined) app.splitAt(p.split); return; }
-      if (app.tool === 'road') { if (p.way) app.toggleRoad(p.way, alt.current); return; }
-      if (app.tool === 'stop') { if (p.stop) app.toggleStop(p.stop.type, p.stop.id); return; }
+      if (keys.current.shift && app.route) {
+        // Only what is in the route counts here, so a stop beside its road does not get in the way.
+        if (p.member !== undefined && p.stop) app.touchOff(p.stop.type, p.stop.id, p.member);
+        else { const o = p.own.find(x => x.way === p.way) ?? p.own[0]; if (o) app.touchOff('way', o.way, o.index); else if (p.stop || p.way) app.say('That is not in this route'); }
+        return;
+      }
       if (p.member !== undefined) return app.set({ member: p.member, range: null });
-      if (p.stop) { const n = app.ds.node(p.stop.id); app.touch(p.stop.type, p.stop.id, n ? [n.lon, n.lat] : p.lonlat, alt.current); return; }
-      if (p.way) { app.touch('way', p.way, p.lonlat, alt.current); return; }
+      if (p.stop) { const n = app.ds.node(p.stop.id); app.touch(p.stop.type, p.stop.id, n ? [n.lon, n.lat] : p.lonlat, keys.current.alt); return; }
+      if (p.way) { app.touch('way', p.way, p.lonlat, keys.current.alt); return; }
       if (app.picked) app.unpick();
       if (p.routes.length === 1) { app.open(p.routes[0]); return; }
       if (p.routes.length) setPick(p); else if (app.member !== null || app.range) app.set({ member: null, range: null });
@@ -41,7 +43,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
     const v = (view.current = (window as any).mapView = new MapView(el.current!, app, onPick, demo ? { center: [0, 0], zoom: 14 } : { center: [44.7995, 41.7151], zoom: 12.5 }, demo));
     if (demo) v.map.once('load', () => app.loadView());
     const off = app.subscribe(() => v.render());
-    const click = (e: MouseEvent) => { alt.current = e.altKey; };
+    const click = (e: MouseEvent) => { keys.current = { alt: e.altKey, shift: e.shiftKey }; };
     el.current!.addEventListener('mousedown', click, true);
     const key = (e: KeyboardEvent) => {
       if (driveKey(app, e)) return;
@@ -59,7 +61,6 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
   }, []);
 
   const n = app.ds.edits.size, stepBack = app.ds.past.at(-1)?.label, stepOn = app.ds.future.at(-1)?.label;
-  const low = app.view().zoom < 13;
   return (
     <div className={'app' + (app.route ? ' has-route' : '')}>
       <header className="top">
@@ -76,9 +77,10 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
       <RouteList app={app} />
       <main>
         <div className="map" ref={el} />
-        {app.tool !== 'none' && app.tool !== 'drive' && app.tool !== 'pick' && <div className="hint"><span>{low && app.tool !== 'newstop' && app.tool !== 'split' ? 'Zoom in to load ' + (app.tool === 'road' ? 'roads' : 'stops') : HINT[app.tool]}</span><button onClick={() => app.setTool('none')}>Done</button></div>}
+        {app.tool !== 'none' && app.tool !== 'drive' && app.tool !== 'pick' && <div className="hint"><span>{HINT[app.tool]}</span><button onClick={() => app.setTool('none')}>Done</button></div>}
         {(app.tool === 'pick' || app.picked) && <PickPanel app={app} />}
         {app.drive && <DrivePanel app={app} />}
+        {app.route && app.tool === 'none' && !app.busy && !app.reading && <div className="reading">{app.closeUp ? <><b>Click</b> a stop or road to add it, <b>Shift + click</b> to remove it</> : <><b>Shift + click</b> removes a stop or road. Zoom in to add them</>}</div>}
         {app.reading && !app.busy && <div className="reading" role="status">Reading streets…</div>}
         {app.busy && <div className="busy" role="status"><i />{app.busy}<button className="quiet" onClick={() => app.cancel()}>Cancel</button></div>}
         {pick && (

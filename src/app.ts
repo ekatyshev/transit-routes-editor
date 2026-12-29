@@ -9,7 +9,7 @@ import { piecesOf, repairLate, splitWay } from './model/split';
 import { isClosed, traceRoute, type Leg } from './model/trace';
 import { apiBlockers, fixSafe, validateRoute, worst, type Issue } from './model/validate';
 import { signedFetch, signIn, signOut, whoAmI } from './osm/auth';
-import { DEFAULT_OVERPASS, HttpError, LiveBackend, loadNeighbours, loadParents, prepareSplit, SandboxBackend, type Area, type Backend, type Settings, type Target, type Wanted } from './osm/backend';
+import { DEFAULT_OVERPASS, SMALL, HttpError, LiveBackend, loadNeighbours, loadParents, prepareSplit, SandboxBackend, type Area, type Backend, type Settings, type Target, type Wanted } from './osm/backend';
 import { Dataset, type Edits, type Tx } from './osm/dataset';
 import { rebase, resolve, type Conflict } from './osm/merge';
 import { commitUpload, toOsc } from './osm/osc';
@@ -17,7 +17,7 @@ import { keyOf, type BBox, type LonLat, type Member, type OsmElement, type OsmNo
 import { label, languages, setLang } from './ui/lang';
 import { DemoBackend } from './demo/backend';
 
-export type Tool = 'none' | 'stop' | 'road' | 'newstop' | 'pick' | 'drive' | 'split';
+export type Tool = 'none' | 'newstop' | 'pick' | 'drive' | 'split';
 /** A stop or road chosen on the map, with the routes that use it. */
 export interface Picked { type: OsmElement['type']; id: number; at: LonLat; routes: number[]; checking: boolean }
 /** A route being laid from the keyboard. Nothing is written to the route until it is finished. */
@@ -298,10 +298,10 @@ export class App {
     const wide = grow(0.3);
     const mode = this.toolMode, map = this.tool === 'pick' || this.tool === 'drive', ds = this.ds;
     const jobs: ((s: AbortSignal) => Promise<void>)[] = [], what: string[] = [];
-    if ((this.tool === 'road' || map) && !this.roadsHave.some(h => (h.mode === mode || h.mode === ANY) && inside(h.bbox))) {
+    if (map && !this.roadsHave.some(h => (h.mode === mode || h.mode === ANY) && inside(h.bbox))) {
       what.push('roads'); jobs.push(async s => { ds.load(await this.backend.roads(wide, mode, s), 'overpass'); this.roadsHave.push({ bbox: wide, mode }); });
     }
-    if ((this.tool === 'stop' || this.tool === 'newstop' || this.tool === 'pick') && !this.stopsHave.some(inside)) {
+    if ((this.tool === 'newstop' || this.tool === 'pick') && !this.stopsHave.some(inside)) {
       what.push('stops'); jobs.push(async s => { ds.load(await this.backend.stops(wide, s), 'overpass'); this.stopsHave.push(wide); });
     }
     if (map && !this.routesHave.some(inside)) {
@@ -331,7 +331,10 @@ export class App {
     });
   }
   /** Close enough for single stops and roads to be clicked without choosing a tool first. */
-  get closeUp() { return this.view().zoom >= 15.5; }
+  get closeUp() {
+    const { bbox: b, zoom } = this.view();
+    return zoom >= 15 && (b[2] - b[0]) * (b[3] - b[1]) * 1.09 <= SMALL; // with the narrowest margin it still has to be one request
+  }
   /** With no tool on, the streets in view are read quietly so that they can be clicked. */
   private async readStreets() {
     const { bbox: v } = this.view(), has = (h: BBox) => h[0] <= v[0] && h[1] <= v[1] && h[2] >= v[2] && h[3] >= v[3];
@@ -375,9 +378,20 @@ export class App {
     // Another click on a road the route passes twice goes on to the next pass.
     if (has.length && !again) return this.set({ member: has[(has.indexOf(this.member ?? -1) + 1) % has.length], range: null });
     const t = this.ds.get(keyOf(type, id))?.tags;
-    return (type === 'way' && !isPlatformTags(t) ? this.toggleRoad(id, again) : this.toggleStop(type, id))?.then(() => {
-      if (this.route?.members.some(m => m.type === type && m.ref === id)) this.say(`Added ${label(t) ?? (type === 'way' ? 'an unnamed road' : 'an unnamed stop')}. Press Delete to take it out again`);
+    return (type === 'way' && !isPlatformTags(t) ? this.addRoad(id) : this.addStop(type, id))?.then(() => {
+      if (this.route?.members.some(m => m.type === type && m.ref === id)) this.say(`Added ${nameOf(type, t)}. Shift + click removes it`);
     });
+  }
+  /** Shift + click: take a stop or road out of the open route. `index` is the pass that was clicked, when that is known. */
+  touchOff(type: OsmElement['type'], id: number, index?: number) {
+    const r = this.route;
+    if (!r) return;
+    const has = r.members.flatMap((m, i) => (m.type === type && m.ref === id ? [i] : []));
+    if (!has.length) return this.say('That is not in this route');
+    const at = index !== undefined && has.includes(index) ? index : has.at(-1)!;
+    // A platform and its stop position are shown as one circle, so they go together.
+    const ix = servedStops(this.ds, r).find(s => s.entries.some(e => e.index === at))?.entries.map(e => e.index) ?? [at], name = nameOf(type, this.ds.get(keyOf(type, id))?.tags);
+    return this.remove(ix)?.then(() => this.say(`Removed ${name}${type === 'way' && has.length > 1 ? `. The route still passes it ${has.length === 2 ? 'once' : `${has.length - 1} times`}` : ''}`));
   }
 
   // ---- Splitting a road by hand --------------------------------------------
@@ -518,11 +532,9 @@ export class App {
     await this.open(id);
   }
 
-  toggleStop(type: OsmElement['type'], ref: number) {
+  addStop(type: OsmElement['type'], ref: number) {
     const r = this.route;
     if (!r) return;
-    const has = r.members.flatMap((m, i) => (m.type === type && m.ref === ref ? [i] : []));
-    if (has.length) return this.remove(has);
     const t = this.ds.get(keyOf(type, ref))?.tags, role = isStopTags(t) && !isPlatformTags(t) ? 'stop' : 'platform';
     return this.edit([r.id], 'Add stop', tx => {
       const cur = tx.ds.relation(r.id)!, m: Member = { type, ref, role }, i = stopInsertIndex(tx.ds, cur, memberPoint(tx.ds, m));
@@ -530,13 +542,12 @@ export class App {
       tx.members(r.id, ms => [...ms.slice(0, i), m, ...ms.slice(i)]);
     });
   }
-  toggleRoad(id: number, again = false) {
+  addRoad(id: number) {
     const r = this.route;
     if (!r) return;
     const has = r.members.flatMap((m, i) => (m.type === 'way' && m.ref === id && classify(this.ds, m) === 'path' ? [i] : []));
-    if (has.length && !again) return this.remove(has);
     return this.edit([r.id], 'Add road', tx => {
-      const cur = tx.ds.relation(r.id)!, i = again && has.length ? has.at(-1)! + 1 : wayInsertIndex(tx.ds, cur, id);
+      const cur = tx.ds.relation(r.id)!, i = has.length ? has.at(-1)! + 1 : wayInsertIndex(tx.ds, cur, id);
       this.member = i;
       tx.members(r.id, ms => [...ms.slice(0, i), { type: 'way', ref: id, role: '' }, ...ms.slice(i)]);
     });
@@ -628,7 +639,7 @@ export class App {
     this.listed = [...this.listed, id];
     this.dialog = null;
     await this.open(id);
-    this.setTool('stop');
+    this.loadForTool();
   }
   async planOpposite() {
     const id = this.selected!;
@@ -813,6 +824,7 @@ export class App {
   }
   stopNodes(): OsmNode[] { return ([...this.ds.all('node')] as OsmNode[]).filter(n => n.tags && (isPlatformTags(n.tags) || isStopTags(n.tags))); }
 }
+const nameOf = (type: OsmElement['type'], t?: Tags) => label(t) ?? (type === 'way' ? 'an unnamed road' : 'an unnamed stop');
 /** "3 routes, 1 turn restriction, 1 boundary": what else a road belongs to. */
 function usesOf(rs: OsmRelation[]): string {
   const names: Record<string, string> = { restriction: 'turn restriction', multipolygon: 'area', route: 'route', boundary: 'boundary' }, n = new Map<string, number>();

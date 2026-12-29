@@ -53,7 +53,7 @@ function roadFilter(mode: string): string {
   return `["highway"~"^(${ROAD_CLASSES.join('|')})(_link)?$"]["area"!="yes"]`;
 }
 
-const SMALL = 0.0008; // square degrees, about 2 by 3 km in the middle latitudes
+export const SMALL = 0.0008; // square degrees, about 2 by 3 km in the middle latitudes
 const around = (line: LonLat[], p = 0.006): BBox => { const x = line.map(q => q[0]), y = line.map(q => q[1]); return [Math.min(...x) - p, Math.min(...y) - p, Math.max(...x) + p, Math.max(...y) + p]; };
 const isWanted = (e: Incoming, modes: string[]) => e.type === 'relation' && (e.tags?.type === 'route_master' || (e.tags?.type === 'route' && modes.some(m => (e.tags!.route ?? '').split(';').some(v => v.trim() === m))));
 

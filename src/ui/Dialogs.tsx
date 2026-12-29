@@ -89,7 +89,7 @@ function Create({ app, close }: { app: App; close: () => void }) {
   const clean = Object.fromEntries(Object.entries(t).map(([k, v]) => [k, v.trim()]).filter(([, v]) => v));
   const name = (own ?? (clean.from && clean.to ? autoName(clean, app.nameModel(t.route)) : '')).trim();
   return (
-    <Modal title="New route" onClose={close} foot={<><button onClick={close}>Cancel</button><button className="main" onClick={() => app.createRoute(name ? { ...clean, name } : clean)}>Create and pick stops</button></>}>
+    <Modal title="New route" onClose={close} foot={<><button onClick={close}>Cancel</button><button className="main" onClick={() => app.createRoute(name ? { ...clean, name } : clean)}>Create</button></>}>
       <p>Only the type is needed now. Next, click the platforms in travel order and the path is built along the roads.</p>
       <div className="fields">
         <div><label htmlFor="new-route">Type</label><select id="new-route" value={t.route} onChange={e => set({ ...t, route: e.target.value })}>{MODES.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</select></div>

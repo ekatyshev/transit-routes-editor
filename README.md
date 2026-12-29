@@ -21,7 +21,8 @@ npm run e2e                            # the whole app in Chrome, on the sample 
 ## Clicking on the map
 
 Zoomed in to a few streets, stops and roads can be clicked without choosing a tool. With no route open, a click shows the routes
-that use it. With a route open, a click adds it, or selects it when it is already there; `Delete` takes the selected member out.
+that use it. With a route open, a click adds it, or only selects it when it is already there.
+`Shift` + click removes it, at any zoom. `Alt` + click adds a road a second time, for routes that pass it twice.
 
 ## Splitting roads
 

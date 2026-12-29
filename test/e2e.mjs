@@ -58,8 +58,8 @@ try {
   await step('creates a route by clicking stops on the map', async () => {
     await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); await p.keyboard.press('Escape');
     await p.evaluate(() => app.flyTo([-0.014, -0.010, 0.014, 0.010])); await p.waitForTimeout(900);
-    await p.getByRole('button', { name: 'New route' }).click(); await p.getByLabel('Number').fill('99'); await p.getByRole('button', { name: 'Create and pick stops' }).click(); await idle(); await p.waitForTimeout(800);
-    await p.evaluate(() => app.flyTo([-0.017, -0.010, 0.017, 0.010])); await p.waitForTimeout(900);
+    await p.getByRole('button', { name: 'New route' }).click(); await p.getByLabel('Number').fill('99'); await p.getByRole('button', { name: 'Create', exact: true }).click(); await idle(); await p.waitForTimeout(800);
+    await p.evaluate(() => mapView.map.jumpTo({ center: [-0.0082, 0.0015], zoom: 15.05 })); await p.waitForTimeout(900); assert.ok(await st(() => app.closeUp));
     const pts = await st(() => { const n = app.stopNodes(), f = s => n.find(x => x.tags.name === s); return ['High / West', 'High / Chapel', 'High / School'].map(s => f(s)).map(n => [n.lon, n.lat]); });
     for (const q of pts) { const xy = await p.evaluate(q => window.mapView.map.project(q), q); const box = await p.locator('.map').boundingBox(); await p.mouse.click(box.x + xy.x, box.y + xy.y); await p.waitForTimeout(500); }
     assert.equal(await st(() => app.route.members.length), 3); await shot('8-pick');
@@ -113,6 +113,13 @@ try {
       const w = [...app.ds.all('way')].filter(w => w.tags?.highway && !used.has('w' + w.id)).map(w => { const a = app.ds.coord(w.nodes[0]), b = app.ds.coord(w.nodes[1]); return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; }).sort((a, b) => near(a) - near(b))[0]; return { s, w }; });
     await p.evaluate(() => mapView.map.setZoom(16)); await p.waitForTimeout(700); const q = await spot();
     await click(q.s); await p.waitForFunction(n => app.route.members.length === n + 1, n); await p.keyboard.press('Delete'); await p.waitForFunction(n => app.route.members.length === n, n);
+    const shiftClick = async q => { await p.keyboard.down('Shift'); await click(q); await p.keyboard.up('Shift'); };
+    await click(q.s); await p.waitForFunction(n => app.route.members.length === n + 1, n); await p.waitForTimeout(500); await shiftClick(q.s); await p.waitForFunction(n => app.route.members.length === n, n); await p.waitForTimeout(400);
+    await shiftClick(q.w); await p.waitForTimeout(300); assert.equal(await st(() => app.route.members.length), n);
+    await click(q.w); await p.waitForFunction(n => app.route.members.length === n + 1, n); await p.waitForTimeout(500); await shiftClick(q.w); await p.waitForFunction(n => app.route.members.length === n, n); await p.waitForTimeout(400);
+    // The same with the map zoomed far out, where nothing can be added.
+    await click(q.w); await p.waitForFunction(n => app.route.members.length === n + 1, n); await p.evaluate(q => mapView.map.jumpTo({ center: q, zoom: 13.5 }), q.w); await p.waitForTimeout(700); await shiftClick(q.w); await p.waitForFunction(n => app.route.members.length === n, n);
+    await p.evaluate(q => mapView.map.jumpTo({ center: q, zoom: 16 }), q.w); await p.waitForTimeout(700);
     await click(q.w); await p.waitForFunction(n => app.route.members.length === n + 1, n); await p.waitForTimeout(300); await click(q.w); await p.waitForTimeout(300); assert.equal(await st(() => app.route.members.length), n + 1); await shot('21-touch');
     await p.keyboard.press('Delete'); await p.waitForFunction(n => app.route.members.length === n, n);
   });
