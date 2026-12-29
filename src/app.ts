@@ -70,7 +70,9 @@ export class App {
 
   constructor(demo?: Backend) {
     const saved = store.get<Partial<Settings>>('settings');
-    this.settings = { ...defaults(), ...saved, clientId: { ...defaults().clientId, ...saved?.clientId } };
+    const d = defaults().clientId, own = saved?.clientId;
+    // An ID left empty in Settings must not hide the one built into the site.
+    this.settings = { ...defaults(), ...saved, clientId: { live: own?.live || d.live, sandbox: own?.sandbox || d.sandbox } };
     this.useBackend(demo);
   }
   private useBackend(b?: Backend) {
