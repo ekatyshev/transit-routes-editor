@@ -3,7 +3,7 @@ import { project } from './model/geo';
 import { buildFlow, Driver, type Choice } from './model/drive';
 import { applyStep, planStep, seatOf, type Stand, type Step } from './model/lay';
 import { cancelReroute, endReroute, findJoin, isRest, joinCuts, keptStand, joinOld, oldLegs, rerouted, restOf, standOf, startReroute, stepOnto, type Join } from './model/reroute';
-import { applyV2, autoName, createMaster, createOpposite, duplicateRoute, isOneDirection, masterOf, matchOpposite, normaliseV2, planV2, type Match } from './model/create';
+import { applyV2, autoName, createMaster, createOpposite, duplicateRoute, isOneDirection, masterOf, matchOpposite, normaliseV2, planV2, removeRelation, type Match } from './model/create';
 import { classify, pathIndexes, isPlatformTags, isStopTags, memberName, memberPoint, servedStops, stopEntries } from './model/members';
 import { colorOf, isRoute, modeOf, MODES } from './model/modes';
 import { deleteStop, shapeNodes } from './model/stops';
@@ -11,7 +11,7 @@ import { syncTags, variantsOf } from './model/sync';
 import { learnRules, nameParts, PLAIN, setNameRules, type NameRule } from './model/names';
 import { applyGap, applySegment, countGaps, cutsFor, moveMember, planGap, planSegment, planTurn, realisePath, removeMembers, setPath, stopInsertIndex, wayInsertIndex, type SegmentPlan } from './model/paths';
 import { Router, type Edge, type Path } from './model/router';
-import { piecesOf, repairLate, splitWay } from './model/split';
+import { piecesOf, repairLate, splitWay, unsureTurns } from './model/split';
 import { isClosed, traceRoute, type Leg } from './model/trace';
 import { apiBlockers, fixSafe, validateRoute, worst, type Issue } from './model/validate';
 import { finishSignIn, inOwnTab, leaveToSignIn, signedFetch, signIn, signOut, whoAmI } from './osm/auth';
@@ -38,7 +38,7 @@ export type Dialog =
   | { kind: 'opposite'; route: number; matches: Match[] }
   | { kind: 'segment'; route: number }
   | { kind: 'sync'; master: number }
-  | { kind: 'split'; roads: { way: number; name: string; uses: string; cuts: { at: LonLat; cross: string }[] }[]; turns: boolean; answer: (ok: boolean) => void }
+  | { kind: 'split'; roads: { way: number; name: string; uses: string; unsure: { id: number; rule: string }[]; cuts: { at: LonLat; cross: string }[] }[]; turns: boolean; answer: (ok: boolean) => void }
   | { kind: 'conflicts'; list: Conflict[] };
 export interface Toast { id: number; text: string; tone: 'info' | 'error'; about?: string }
 
@@ -490,6 +490,20 @@ export class App {
         this.ds.load(await this.backend.current({ relations: need }), 'api');
         const lost = need.filter(i => this.ds.isDeleted('r' + i));
         if (lost.length) this.say(`${lost.length} routes have been deleted in OSM meanwhile`);
+      }
+      return true;
+    }));
+  }
+  /** Everything that contains a route: its line, and lines, networks or collections around that. */
+  private async readParents(id: number): Promise<boolean> {
+    return !!(await this.job('Checking which relations contain this route', async () => {
+      const seen = new Set<number>(), todo = [id];
+      for (let i; (i = todo.pop()) !== undefined; ) {
+        if (seen.has(i)) continue;
+        seen.add(i);
+        if (i > 0) this.ds.load(await this.backend.parents('relation', i), 'api');
+        // An empty line is deleted along with its last route, so what contains it matters as well.
+        todo.push(...this.ds.parents('relation', i).filter(p => p.tags?.type === 'route_master').map(p => p.id));
       }
       return true;
     }));
@@ -1056,9 +1070,10 @@ export class App {
       const changed = await this.job('Checking the roads to split', () => prepareSplit(this.backend, this.ds, [...p.cuts.keys()]));
       if (!changed) return null;
       if (changed.length) continue;
+      const unsure = unsureTurns(this.ds, p.cuts).flatMap(i => this.ds.relation(i) ?? []);
       const roads = [...p.cuts].map(([way, at]) => {
         const w = this.ds.way(way)!, own = w.tags?.name;
-        return { way, name: label(w.tags) ?? 'Unnamed road', uses: usesOf(this.ds.parents('way', way)), cuts: at.flatMap(i => {
+        return { way, name: label(w.tags) ?? 'Unnamed road', uses: usesOf(this.ds.parents('way', way)), unsure: unsure.filter(r => r.members.some(m => m.type === 'way' && m.ref === way)).map(r => ({ id: r.id, rule: ruleOf(r.tags) })), cuts: at.flatMap(i => {
           const node = w.nodes[i], q = this.ds.coord(node), names = ([...this.ds.all('way')] as OsmWay[]).filter(o => o.id !== way && o.nodes.includes(node) && o.tags?.name !== own).map(o => label(o.tags));
           return q ? [{ at: q, cross: [...new Set(names.filter((n): n is string => !!n))].slice(0, 2).join(', ') }] : [];
         }) };
@@ -1157,6 +1172,7 @@ export class App {
   }
   async applyOpposite(route: number, matches: Match[]) {
     this.dialog = null;
+    if (!(await this.refresh([route])) || !(await this.readParents(route))) return;
     const id = await this.edit([route], 'Create opposite direction', tx => createOpposite(tx, tx.ds.relation(route)!, matches));
     if (id === undefined) return;
     this.listed = [...this.listed, id];
@@ -1167,7 +1183,7 @@ export class App {
   async convertToV2() {
     this.retry('path');
     const id = this.selected!;
-    if (!(await this.refresh([id])) || !(await this.downloadMembers(true)) || this.selected !== id) return;
+    if (!(await this.refresh([id])) || !(await this.downloadMembers(true)) || !(await this.readParents(id)) || this.selected !== id) return;
     if (isOneDirection(this.ds, this.route!, this.leftHand)) {
       await this.edit([id], 'Convert to PTv2', tx => {
         normaliseV2(tx, id);
@@ -1202,19 +1218,14 @@ export class App {
     this.emit();
   }
   async duplicate() {
+    if (!(await this.refresh([this.selected!])) || !(await this.readParents(this.selected!))) return;
     const id = await this.edit([this.selected!], 'Duplicate route', tx => duplicateRoute(tx, tx.ds.relation(this.selected!)!));
     if (id !== undefined) { this.listed = [...this.listed, id]; await this.open(id, false, true); this.say('This is the copy. The original is unchanged'); }
   }
   async deleteRoute() {
     const id = this.selected!;
-    await this.edit([id], 'Delete route', tx => {
-      for (const p of tx.ds.parents('relation', id)) {
-        const rest = p.members.filter(m => !(m.type === 'relation' && m.ref === id));
-        if (!rest.length && p.tags?.type === 'route_master' && tx.ds.fresh.has('r' + p.id)) tx.remove('relation', p.id);
-        else tx.members(p.id, () => rest);
-      }
-      tx.remove('relation', id);
-    });
+    if (!(await this.refresh([id])) || !(await this.readParents(id))) return;
+    if (await this.edit([id], 'Delete route', tx => { removeRelation(tx, id); return true; }) === undefined) return;
     this.say(`Route marked for deletion${this.canSave ? '. Nothing changes in OSM until you save' : ''}`);
   }
   newMaster(ids: number[]) { return this.edit(ids, 'Create route_master', tx => createMaster(tx, ids)); }
@@ -1364,6 +1375,8 @@ export class App {
   stopNodes(): OsmNode[] { return ([...this.ds.all('node')] as OsmNode[]).filter(n => n.tags && (isPlatformTags(n.tags) || isStopTags(n.tags))); }
 }
 const nameOf = (type: OsmElement['type'], t?: Tags) => label(t) ?? (type === 'way' ? 'an unnamed road' : 'an unnamed stop');
+/** "no u turn", or the kind of relation when it says no more. */
+const ruleOf = (t: Tags = {}) => (Object.entries(t).find(([k]) => /^restriction(:|$)/.test(k))?.[1] ?? t.type ?? 'turn rule').replace(/_/g, ' ');
 /** "3 routes, 1 turn restriction, 1 boundary": what else a road belongs to. */
 function usesOf(rs: OsmRelation[]): string {
   const names: Record<string, string> = { public_transport: 'stop area', route_master: 'route_master', restriction: 'turn restriction', multipolygon: 'area', route: 'route', boundary: 'boundary' }, n = new Map<string, number>();
