@@ -7,8 +7,8 @@ import { shown } from './lang';
 import { Badge, icon, routeTitle } from './parts';
 
 /** Badge and name of a route on one line. Every place that names a route in a list uses this. */
-export const RouteLabel = ({ r }: { r: OsmRelation }) => <>
-  <Badge r={r} />
+export const RouteLabel = ({ r, plain }: { r: OsmRelation; plain?: boolean }) => <>
+  {!plain && <Badge r={r} />}
   <span className="t" title={[routeTitle(r), [modeOf(r.tags).label, shown(r.tags, 'operator')].filter(Boolean).join(' · ')].join('\n')}>{routeTitle(r)}</span>
 </>;
 
@@ -38,13 +38,13 @@ function Flag({ app, r }: { app: App; r: OsmRelation }) {
   return w === 'warning' ? <span className="flag" title={warnings.map(i => i.title).join('\n')}>{warnings.length}</span> : w === 'blocker' ? <span className="flag stop" title={is[0].title}>!</span> : null;
 }
 
-/** A route to open: one line, highlighted on the map while pointed at. With `check` it can be ticked, with `actions` it has buttons. */
-export function RouteItem({ app, r, onOpen, check, actions }: { app: App; r: OsmRelation; onOpen: () => void; check?: string; actions?: boolean }) {
+/** A route to open: one line, highlighted on the map while pointed at. With `check` it can be ticked, with `actions` it has buttons, and `plain` leaves out the badge where the panel already shows it. */
+export function RouteItem({ app, r, onOpen, check, actions, plain }: { plain?: boolean; app: App; r: OsmRelation; onOpen: () => void; check?: string; actions?: boolean }) {
   const hold = useRef(onHold(() => app.toggleCheck(r.id)));
   return (
     <div className={'item' + (app.selected === r.id && !app.onLine ? ' on' : '')} onMouseEnter={() => app.set({ hover: r.id })} onMouseLeave={() => app.set({ hover: null })} {...(check && hold.current)}>
       {check && <input type="checkbox" aria-label={check} checked={app.checked.has(r.id)} onChange={() => app.toggleCheck(r.id)} />}
-      <button aria-current={(app.selected === r.id && !app.onLine) || undefined} onClick={onOpen}><RouteLabel r={r} /></button>
+      <button aria-current={(app.selected === r.id && !app.onLine) || undefined} onClick={onOpen}><RouteLabel r={r} plain={plain} /></button>
       {actions && <Actions app={app} id={r.id} name={routeTitle(r)} />}
       <Flag app={app} r={r} />
       {app.ds.edits.has('r' + r.id) && <Edited />}

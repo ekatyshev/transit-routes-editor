@@ -243,7 +243,7 @@ try {
     const pic = async n => { if (shots) await q.screenshot({ path: `${shots}/${n}.png` }); }, get = f => q.evaluate(f), whole = q.locator('.panel nav .whole > button'), variant = i => q.locator('.panel nav .item:not(.whole) > button').nth(i), done = q.getByRole('button', { name: 'Done', exact: true }), sync = q.getByRole('button', { name: 'Sync…' }), field = k => q.locator('#tag-' + k), apply = q.getByRole('button', { name: 'Apply', exact: true });
     await q.locator('.rows .item > button').filter({ hasText: 'Bus 2' }).first().click(); await q.waitForTimeout(1200);
     // Looking stays looking.
-    await whole.click(); assert.ok(await q.locator('.tagview').getByText('Town Transit').isVisible()); assert.equal(await done.count(), 0); assert.equal(await q.locator('.panel nav .on').count(), 1); await pic('30-line');
+    await whole.click(); assert.ok(await q.locator('.tagview').getByText('Town Transit').isVisible()); assert.equal(await done.count(), 0); assert.equal(await q.locator('.panel nav .on').count(), 1); assert.equal(await q.locator('.panel nav .badge').count(), 0); assert.equal(await q.locator('.panel header .badge').count(), 1); await pic('30-line');
     await variant(1).click(); await q.waitForTimeout(900); assert.equal(await done.count(), 0); assert.ok(await q.getByRole('tab', { name: /^Stops/ }).isVisible());
     // Editing stays editing, on the line and on each variant.
     await whole.click(); await q.keyboard.press('Control+e'); await done.waitFor(); assert.ok(await field('operator').isVisible()); assert.equal(await field('from').count(), 0); assert.equal(await sync.count(), 0);

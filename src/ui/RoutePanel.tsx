@@ -31,11 +31,11 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
   const nav = master && (
     <nav aria-label="This line">
       <div className={'item whole' + (app.onLine ? ' on' : '')} onMouseEnter={() => app.set({ hover: siblings.map(s => s.id) })} onMouseLeave={() => app.set({ hover: null })}>
-        <button aria-current={app.onLine || undefined} title="Properties of the whole line (route_master)" onClick={() => app.showLine()}><Badge r={badgeOf(master, r)} /><span className="t">{lineTitle(master)}</span></button>
+        <button aria-current={app.onLine || undefined} title="Properties of the whole line (route_master)" onClick={() => app.showLine()}><span className="t">{lineTitle(master)}</span></button>
         <small>{count(siblings.length + unread, 'variant')}</small>
         {app.ds.edits.has('r' + master.id) && <Edited />}
       </div>
-      <div className={app.checked.size ? 'ticking' : ''}>{siblings.map(s => <RouteItem key={s.id} app={app} r={s} onOpen={() => app.open(s.id, false, app.editMode)} check={`Select variant ${routeTitle(s)}`} />)}</div>
+      <div className={app.checked.size ? 'ticking' : ''}>{siblings.map(s => <RouteItem key={s.id} plain app={app} r={s} onOpen={() => app.open(s.id, false, app.editMode)} check={`Select variant ${routeTitle(s)}`} />)}</div>
       {unread > 0 && app.variants && <p>{app.variants === 'reading' ? `Reading ${unread} more…` : <>{unread} more could not be read. <button className="link" onClick={() => app.readVariants()}>Try again</button></>}</p>}
     </nav>
   );
