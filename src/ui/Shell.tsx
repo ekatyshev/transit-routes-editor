@@ -72,7 +72,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
     const click = (e: MouseEvent) => { keys.current = { alt: e.altKey, shift: e.shiftKey }; };
     el.current!.addEventListener('mousedown', click, true);
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && document.querySelector('.menu:popover-open')) return; // closes the menu only
+      if (e.key === 'Escape' && document.querySelector('.menu:popover-open, .more')) return; // closes the menu only
       const mod = e.ctrlKey || e.metaKey;
       // Ctrl + S is Done. The page itself is nothing to save, so the browser's own dialog never opens.
       if (e.code === 'KeyS' && mod && !e.shiftKey && !e.altKey) { e.preventDefault(); if (app.editMode && !app.dialog) finish(app); return; }
@@ -144,7 +144,7 @@ function Fetch({ app }: { app: App }) {
   if (app.busy || app.waiting || app.reading) return (
     <div className="fetch" role="status">
       <Spinner />{app.busy ?? (app.waiting ? 'Fetching routes' : 'Fetching streets')}
-      {app.busy && <button className="quiet" onClick={() => app.cancel()} aria-label="Cancel" title="Cancel">✕</button>}
+      <button className="quiet" onClick={() => app.cancel()} aria-label="Cancel" title="Cancel">✕</button>
     </div>
   );
   if (app.tool !== 'none' || can === 'have' || can === 'soon') return null;

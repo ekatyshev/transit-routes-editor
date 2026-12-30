@@ -53,7 +53,7 @@ try {
       const m = mapView.map; if (m.isMoving()) return false; if (Math.abs(m.getZoom() - z) > 0.01) { m.jumpTo({ zoom: z }); return false; }
       return ['selstops', 'selstops-n'].map(l => m.queryRenderedFeatures({ layers: [l] }).length > 0).join() === want;
     }, [z, want], { timeout: 8000 }).catch(async e => { throw new Error(`zoom ${z}: ${JSON.stringify(await st(() => [mapView.map.getZoom(), mapView.map.isMoving(), mapView.map.loaded(), app.selected, ...['selstops', 'selstops-n'].map(l => mapView.map.queryRenderedFeatures({ layers: [l] }).length)]))}`, { cause: e }); });
-    const z = await st(() => mapView.map.getZoom()); await seen(12.9, 'true,false'); await shot('1d-far'); await seen(13.1, 'true,true'); await p.evaluate(z => mapView.map.jumpTo({ zoom: z }), z); await p.waitForTimeout(500); await p.keyboard.press('Escape');
+    const z = await st(() => mapView.map.getZoom()); await seen(12.9, 'true,false'); await shot('1d-far'); await seen(13.1, 'false,true'); await p.evaluate(z => mapView.map.jumpTo({ zoom: z }), z); await p.waitForTimeout(500); await p.keyboard.press('Escape');
   });
   await step('only looks at a route until Edit is pressed', async () => {
     await row('Bus 2').click(); await idle(); assert.equal(await st(() => app.editing), false); await p.waitForTimeout(700);
@@ -119,7 +119,9 @@ try {
   });
   await step('creates the opposite direction', async () => {
     await p.locator('.rows .item > button', { has: p.locator('[data-mode=trolleybus]') }).first().click(); await idle(); await edit(); const n = await st(() => app.listed.length);
-    await p.getByRole('button', { name: /^More/ }).click(); await p.getByRole('button', { name: 'Create the opposite direction' }).click();
+    const menu = p.locator('.more'), open = () => p.getByRole('button', { name: /^More/ }).click(); await open(); await menu.waitFor(); await shot('46-more');
+    await p.mouse.click(600, 850); await menu.waitFor({ state: 'detached' }); await open(); await p.keyboard.press('Escape'); await menu.waitFor({ state: 'detached' }); assert.ok(await st(() => app.editing)); await open(); await open(); assert.equal(await menu.count(), 0);
+    await open(); await p.getByRole('button', { name: 'Create the opposite direction' }).click();
     await p.getByRole('button', { name: /^Create with/ }).waitFor(); await shot('6-opposite'); await p.getByRole('button', { name: /^Create with/ }).click();
     await p.waitForFunction(n => app.listed.length === n + 1, n); await p.waitForTimeout(800);
     const ok = p.getByRole('button', { name: 'Split and continue' }); if (await ok.isVisible()) await ok.click();
@@ -169,6 +171,11 @@ try {
     await jump(10); await far.waitFor(); assert.equal(await ask.count(), 0); await jump(10.1); await ask.waitFor(); await shot('43-ask'); await jump(12.9, [0.1, 0.1]); await ask.waitFor(); await p.waitForTimeout(1000); assert.ok(await ask.isVisible());
     // From 13 it goes by itself after a moment. A cancelled or failed one is not repeated until the map moves.
     await p.evaluate(() => { const real = app.backend.routes.bind(app.backend); window.asked = 0; app.backend.routes = async (t, m, s) => { asked++; await new Promise((f, no) => { setTimeout(f, 600); s.addEventListener('abort', () => no(new Error('stop'))); }); if (window.fail) throw new Error('Too much data, zoom in'); return real(t, m, s); }; });
+    // It can be cancelled from the first moment, before anything has been asked for, and the badge keeps its size.
+    // The wait is short, so this happens inside the page.
+    const early = (c, stop) => p.evaluate(async ([c, stop]) => { mapView.map.jumpTo({ center: c, zoom: 13 }); await new Promise(f => setTimeout(f, 100)); const x = document.querySelector('.fetch [aria-label=Cancel]'), wide = document.querySelector('.fetch').offsetWidth, was = app.waiting; if (stop) x.click(); else { while (!app.busy) await new Promise(f => setTimeout(f, 20)); await new Promise(f => setTimeout(f, 60)); } return [was, !!x, wide, document.querySelector('.fetch').offsetWidth]; }, [c, stop]);
+    assert.deepEqual((await early([0.3, 0.3], true)).slice(0, 2), [true, true]); await ask.waitFor(); await p.waitForTimeout(1200); assert.equal(await st(() => asked), 0);
+    const [was, x, before, after] = await early([0.3, 0.2], false); assert.ok(was && x); assert.equal(after, before); await st(() => app.cancel()); await st(() => { asked = 0; });
     await jump(13, [0.2, 0.2]); await p.locator('.fetch .spinner').waitFor(); assert.equal(await ask.count(), 0); await p.waitForFunction(() => asked === 1 && app.busy); await shot('44-fetching'); await p.getByRole('button', { name: 'Cancel' }).click(); await ask.waitFor(); await p.waitForTimeout(1200); assert.equal(await st(() => asked), 1);
     await st(() => { fail = true; }); await jump(13.2, [0.2, 0.21]); await p.locator('.toasts .error').waitFor(); await ask.waitFor(); await p.waitForTimeout(1200); assert.equal(await st(() => asked), 2);
     await st(() => { fail = false; app.toasts = []; }); await jump(14, [0, 0]); await p.waitForFunction(() => !app.waiting && !app.busy && app.fetching === 'have'); assert.ok(await st(() => app.listed.length > 5)); assert.equal(await p.locator('.fetch').count(), 0);
@@ -237,7 +244,7 @@ const had = await st(() => app.drive.laid.length); await click(at); await p.wait
     await p.keyboard.press('Delete'); await p.waitForFunction(n => app.route.members.length === n, n);
   });
   await step('shows the line of travel and splits a road by hand', async () => {
-    await p.getByRole('tab', { name: /^Ways/ }).click(); await shot('21-ways'); assert.equal(await p.locator('.ways .rail path').count(), 0); const rows = await p.locator('.ways li').count(); assert.equal(await p.locator('.ways .rail').count(), rows); assert.equal(await p.locator('.ways .rail.brk').count(), 0);
+    await p.getByRole('tab', { name: /^Ways/ }).click(); await shot('21-ways'); assert.deepEqual(await p.locator('.ways .rail title').allTextContents(), ['The route starts here', 'The route ends here']); const rows = await p.locator('.ways li').count(); assert.equal(await p.locator('.ways .rail').count(), rows); assert.equal(await p.locator('.ways .rail.brk').count(), 0);
     const i = await st(() => [...document.querySelectorAll('.ways li')].findIndex((_, k) => { const w = app.route.members.filter(m => m.type === 'way')[k]; return app.ds.way(w.ref).nodes.length > 3; })); assert.ok(i >= 0);
     await p.locator('.ways .text').nth(i).click(); await p.waitForTimeout(700); await p.getByRole('button', { name: 'Split…' }).click(); await p.waitForTimeout(900); await shot('22-split');
     await click(await st(() => app.splitPoints().find(q => q.junction).at)); const ok = p.getByRole('button', { name: 'Split and continue' }); await ok.waitFor(); await shot('23-confirm'); await ok.click();

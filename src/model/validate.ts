@@ -1,7 +1,7 @@
 import type { Dataset, Tx } from '../osm/dataset';
 import { keyOf, type OsmElement, type OsmRelation, type Tags } from '../osm/types';
 import { autoName, createMaster, masterOf } from './create';
-import { canonicalRole, classify, guessSchema, servedStops } from './members';
+import { canonicalRole, classify, guessSchema, isCircular, servedStops } from './members';
 import { FALLBACK, modeOf } from './modes';
 import { countGaps, planTurn, repairOrder, stopPositions, stopsFirst } from './paths';
 import { onewayFor, traceLine, traceRoute } from './trace';
@@ -98,7 +98,8 @@ export function validateRoute(ds: Dataset, r: OsmRelation): Issue[] {
       const like = (masterOf(ds, r.id)?.members ?? []).map(m => ds.relation(m.ref)?.tags).find(x => x?.name && x.route === t.route), name = autoName(t, like, masterOf(ds, r.id)?.tags?.name);
       out.push({ code: 'name', severity: 'maybe', title: 'No name', detail: name, fix: { label: 'Use this name', run: setTag(r, x => { x.name = name; }) } });
     }
-    if (!masterOf(ds, r.id)) out.push({ code: 'master', severity: 'maybe', title: 'Not in a route_master', fix: { label: 'Create one', run: tx => { createMaster(tx, [r.id]); } } });
+    // A circular route has no other direction to be joined with.
+    if (!masterOf(ds, r.id) && !isCircular(ds, r)) out.push({ code: 'master', severity: 'maybe', title: 'Not in a route_master', fix: { label: 'Create one', run: tx => { createMaster(tx, [r.id]); } } });
   }
   const rank = { blocker: 0, problem: 1, maybe: 2 };
   return out.sort((x, y) => rank[x.severity] - rank[y.severity]);

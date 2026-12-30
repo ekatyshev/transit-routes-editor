@@ -39,8 +39,15 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
   useEffect(() => { if (app.member !== null) setTab(stops.some(s => s.index === app.member) ? 'stops' : legs.some(l => l.index === app.member) ? 'ways' : tab); }, [app.member]);
   // Only when the download that follows selecting a route was cancelled or failed.
   const lack = app.busy || app.settling === r.id || app.filling === r.id ? 0 : app.missing(r.id).length;
+  const moreMenu = useRef<HTMLDivElement>(null), moreBtn = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!more) return;
+    const out = (e: Event) => { const t = e.target as Node; if (!moreMenu.current?.contains(t) && !moreBtn.current?.contains(t)) setMore(false); }, esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { setMore(false); moreBtn.current?.focus(); } };
+    window.addEventListener('pointerdown', out, true); window.addEventListener('keydown', esc);
+    return () => { window.removeEventListener('pointerdown', out, true); window.removeEventListener('keydown', esc); };
+  }, [more]);
   const act = (f: () => unknown) => () => { setMore(false); f(); };
-  const others = (id: number, text = 'in') => editorLinks(id, app.backend.name).map(l => <a key={l.name} className="link" href={l.url} target="_blank" rel="noreferrer" title={`Open the version saved in OSM${l.name === 'JOSM' ? '. JOSM has to be running with Remote Control on' : ''}`}>{text} {l.name}</a>);
+  const others = (id: number, text = 'in') => editorLinks(id, app.backend.name).map(l => <a key={l.name} className={text === 'in' ? 'link' : undefined} onClick={() => setMore(false)} href={l.url} target="_blank" rel="noreferrer" title={`Open the version saved in OSM${l.name === 'JOSM' ? '. JOSM has to be running with Remote Control on' : ''}`}>{text} {l.name}</a>);
   const nav = master && (
     <nav aria-label="This line">
       <div className={'item whole' + (app.onLine ? ' on' : '')} onMouseEnter={() => app.set({ hover: siblings.map(s => s.id) })} onMouseLeave={() => app.set({ hover: null })}>
@@ -90,12 +97,13 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
         <button disabled={!legs.length} title="Lay roads from the end of the route with the keyboard" onClick={() => app.continueRoute()}>Continue by keyboard</button>
         <button disabled={stops.length < 2} title="Route along the roads through all stops in order. Replaces the present ways." onClick={() => app.buildPath()}>Build path from stops</button>
         {schema !== 'v2' && <button title="One route for each direction under a route_master, stops first in travel order, ways without forward and backward" onClick={() => app.convertToV2()}>Convert to PTv2</button>}
-        <button aria-expanded={more} onClick={() => setMore(!more)}>More {more ? '▴' : '▾'}</button>
-        {more && <div className="more">
+        <button ref={moreBtn} aria-expanded={more} onClick={() => setMore(!more)}>More {more ? '▴' : '▾'}</button>
+        {more && <div className="more" ref={moreMenu}>
           <button onClick={act(() => app.planOpposite())}>Create the opposite direction</button>
           <button onClick={act(() => app.duplicate())}>Duplicate as a new variant</button>
           <button onClick={act(() => app.zoomTo(r.id))}>Zoom to the route</button>
           {others(r.id, 'Open in')}
+          <hr />
           <button className="danger" onClick={act(() => app.deleteRoute())}>Delete this route</button>
         </div>}
       </div>}
@@ -193,7 +201,7 @@ function Ways({ app, r }: { app: App; r: OsmRelation }) {
           const more = [t.junction, m.role && `role ${m.role}`, l.lane > 0 && `pass ${l.lane + 1}`].filter(Boolean).join(' · ');
           return (
             <WayRow key={l.index} at={app.member === l.index ? on : undefined} className={ticked || app.member === l.index ? 'on' : ''} onHold={() => app.editing && tick([l.index], !app.chosen.has(l.index))}>
-              {links[n].map(k => <Rail key={k.rail} k={k} two={two} warn={app.showMaybe} />)}
+              {links[n].map(k => <Rail key={k.rail} k={k} two={two} warn={app.showMaybe} end={k.rail ? undefined : !n ? 'first' : n === legs.length - 1 ? 'last' : undefined} />)}
               {l.gapBefore && !two && <Gap app={app} r={r} at={l.index} leg={n} />}
               {app.editing && <input type="checkbox" aria-label={`Select ${name}`} checked={ticked} onChange={e => { if (!upTo(l.index, (e.nativeEvent as MouseEvent).shiftKey)) tick([l.index], !ticked); }} />}
               <button className="text" onClick={e => click(l.index, e.shiftKey)}>
@@ -218,11 +226,12 @@ function Gap({ app, r, at, leg }: { app: App; r: OsmRelation; at: number; leg: n
   return <div className="gap"><button className="text" title="Show on the map" onClick={() => app.zoomToGap(leg)}>{turn ? 'Turns off partway along the road' : 'Gap'}</button>{app.editing && <button onClick={() => app.fillGap(at)}>{turn ? 'Split there' : 'Fill along roads'}</button>}</div>;
 }
 /** One row of the line of travel. With possible issues shown it is orange where it goes against one-way. */
-function Rail({ k, two, warn }: { k: Link; two: boolean; warn: boolean }) {
-  const text = [two && (k.rail ? 'Backward line' : 'Forward line'), k.missing ? 'not downloaded' : k.ring ? 'roundabout' : k.dir === 1 ? 'along the direction of the road' : 'against the direction of the road', k.against && 'against one-way', k.gap && 'gap before this road'].filter(Boolean).join(', ');
+function Rail({ k, two, warn, end }: { k: Link; two: boolean; warn: boolean; end?: 'first' | 'last' }) {
+  const text = [end && `${end} way of the route`, two && (k.rail ? 'Backward line' : 'Forward line'), k.missing ? 'not downloaded' : k.ring ? 'roundabout' : k.dir === 1 ? 'along the direction of the road' : 'against the direction of the road', k.against && 'against one-way', k.gap && 'gap before this road'].filter(Boolean).join(', ');
   return (
     <span className={['rail', k.first && 'first', k.last && 'last', k.gap && 'brk', k.missing && 'missing', warn && k.against && 'against'].filter(Boolean).join(' ')} style={{ left: k.rail ? 35 : 15 }} role="img" aria-label={text}>
-      {(k.missing || k.ring) && <svg viewBox="0 0 20 20">{k.missing ? <text x="10" y="15" textAnchor="middle" fontWeight="800">?</text> : <circle cx="10" cy="10" r="6" fill="#fff" stroke={warn && k.against ? 'var(--warn)' : 'var(--way)'} strokeWidth="3" />}</svg>}
+      {end && !k.missing ? <svg viewBox="0 0 20 20"><title>{end === 'first' ? 'The route starts here' : 'The route ends here'}</title><circle cx="10" cy="10" r="8" fill="var(--soft)" />{end === 'first' ? <path d="M6.500 7.500h7L10 13.800z" fill="#fff" stroke="#fff" strokeLinejoin="round" /> : <rect x="6.800" y="6.800" width="6.400" height="6.400" rx="1" fill="#fff" />}</svg>
+        : (k.missing || k.ring) && <svg viewBox="0 0 20 20">{k.missing ? <text x="10" y="15" textAnchor="middle" fontWeight="800">?</text> : <circle cx="10" cy="10" r="6" fill="#fff" stroke={warn && k.against ? 'var(--warn)' : 'var(--way)'} strokeWidth="3" />}</svg>}
     </span>
   );
 }

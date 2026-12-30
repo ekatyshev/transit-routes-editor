@@ -91,5 +91,11 @@ export function servedStops(ds: Dataset, r: OsmRelation): ServedStop[] {
   }
   return out;
 }
+/** The route ends at the stop it starts from: the same object, or one of the same name close by, such as the platform across the street. */
+export function isCircular(ds: Dataset, r: OsmRelation): boolean {
+  const s = servedStops(ds, r), a = s[0], b = s[s.length - 1];
+  if (s.length < 3) return false;
+  return a.entries.some(x => b.entries.some(y => x.member.type === y.member.type && x.member.ref === y.member.ref)) || (!!a.name && a.name === b.name && near(a.at, b.at));
+}
 const near = (a?: LonLat, b?: LonLat) => !!a && !!b && Math.hypot((a[0] - b[0]) * Math.cos((a[1] * Math.PI) / 180), a[1] - b[1]) * 111320 < 120;
 export const pathIndexes = (ds: Dataset, r: OsmRelation) => r.members.flatMap((m, i) => (classify(ds, m) === 'path' ? [i] : []));

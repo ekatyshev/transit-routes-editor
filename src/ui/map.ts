@@ -74,8 +74,10 @@ export class MapView {
     m.setLayerZoomRange('sel-arrow', 14, 24);
     L('gaps', 'gaps', 'line', { 'line-color': '#d00000', 'line-width': 3, 'line-dasharray': [1, 2] });
     L('stops', 'stops', 'circle', { 'circle-radius': byZoom(2, 6), 'circle-color': ['case', ['get', 'platform'], '#fff', '#14213d'], 'circle-stroke-color': '#14213d', 'circle-stroke-width': 1.8 });
-    L('selstops', 'selstops', 'circle', { 'circle-radius': ['step', ['zoom'], ['case', ['get', 'active'], 7, 4.5], NUMBERS, ['case', ['get', 'active'], 13, 11]], 'circle-color': ['case', ['get', 'active'], '#ffc93c', ['get', 'color']] });
-    L('selstops-n', 'selstops', 'symbol', { 'text-color': ['case', ['get', 'active'], '#14213d', ['get', 'ink']] }, { 'text-field': ['get', 'n'], 'text-size': 12, 'text-font': ['Overpass Variable', 'sans-serif'], 'text-allow-overlap': true });
+    // Circle and number are one picture, so that a stop lying over another one covers its number as well.
+    L('selstops', 'selstops', 'circle', { 'circle-radius': ['case', ['get', 'active'], 7, 4.5], 'circle-color': ['case', ['get', 'active'], '#ffc93c', ['get', 'color']] });
+    m.setLayerZoomRange('selstops', 0, NUMBERS);
+    L('selstops-n', 'selstops', 'symbol', {}, { 'icon-image': ['get', 'mark'], 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'symbol-sort-key': ['get', 'over'] });
     m.setLayerZoomRange('selstops-n', NUMBERS, 24);
     // Laying a route: what is laid, each direction up to the nearest intersection, dotted on to where routes turn.
     const part = (k: string) => ['==', ['get', 'part'], k];
@@ -88,10 +90,12 @@ export class MapView {
     L('drive-keys-n', 'drivekeys', 'symbol', { 'text-color': '#ffc93c' }, { 'text-field': ['get', 'key'], 'text-size': 16, 'text-font': ['Overpass Variable', 'sans-serif'], 'text-allow-overlap': true });
     L('splitpts', 'splitpts', 'circle', { 'circle-radius': ['case', ['get', 'junction'], 9, 5], 'circle-color': ['case', ['get', 'junction'], '#ffc93c', '#fff'], 'circle-stroke-color': '#14213d', 'circle-stroke-width': 2 });
     this.ready = true;
+    // Marks drawn before the font has arrived are drawn again.
+    document.fonts.load(FONT, '0123456789').then(() => { for (const id of this.marks) { const [, n, color, radius] = id.split(' '); m.updateImage(id, stopMark(n, color, Number(radius))); } }, () => {});
 
     const near = (p: { x: number; y: number }, layers: string[], r: number) => m.queryRenderedFeatures([[p.x - r, p.y - r], [p.x + r, p.y + r]], { layers });
     m.on('click', e => {
-      const p = e.point, tool = this.app.tool, sel = near(p, ['selstops'], 4)[0], stop = near(p, ['stops'], 6)[0];
+      const p = e.point, tool = this.app.tool, sel = near(p, ['selstops', 'selstops-n'], 4)[0], stop = near(p, ['stops'], 6)[0];
       const roads = tool === 'pick' ? near(p, ['roads'], 6) : tool === 'none' ? near(p, ['roads', 'sel'], 5) : [];
       const cut = tool === 'split' ? near(p, ['splitpts'], 5).map(f => ({ f, q: m.project((f.geometry as any).coordinates) })).sort((a, b) => Math.hypot(a.q.x - p.x, a.q.y - p.y) - Math.hypot(b.q.x - p.x, b.q.y - p.y))[0]?.f : undefined;
       const own = tool === 'none' ? near(p, ['sel'], 4).map(f => ({ way: f.properties.way as number, index: f.properties.index as number })) : [];
@@ -112,7 +116,7 @@ export class MapView {
     const box = m.getCanvasContainer(); let timer = 0, from = { x: 0, y: 0 }, pressed = 0;
     const menu = (x: number, y: number, r: number) => {
       const c = box.getBoundingClientRect(), p = { x: x - c.left, y: y - c.top }, l = m.unproject([p.x, p.y]), at: LonLat = [l.lng, l.lat];
-      const s = (near(p, ['selstops'], r)[0] ?? near(p, ['stops'], r + 2)[0])?.properties as any;
+      const s = (near(p, ['selstops', 'selstops-n'], r)[0] ?? near(p, ['stops'], r + 2)[0])?.properties as any;
       let ways = s ? [] : near(p, ['roads', 'sel'], r + 1).map(f => f.properties.way as number);
       // Zoomed out only whole routes are drawn, so the road is one of theirs.
       if (!s && !ways.length) ways = near(p, ['routes'], r + 1).map(f => f.properties.way as number);
@@ -134,10 +138,10 @@ export class MapView {
     box.addEventListener('mouseleave', hide); m.on('movestart', hide);
     m.on('mousemove', e => {
       if (m.isMoving()) return;
-      const f = hovers.matches && !m.isMoving() ? near(e.point, ['selstops', 'stops'], 3)[0] : undefined, s = f?.properties as any;
+      const f = hovers.matches && !m.isMoving() ? near(e.point, ['selstops', 'selstops-n', 'stops'], 3)[0] : undefined, s = f?.properties as any;
       tip.hidden = !s;
       if (f) { const q = m.project((f.geometry as any).coordinates); tip.textContent = label(this.app.ds.get(keyOf(s.type, s.ref))?.tags) ?? 'Unnamed stop'; tip.style.left = `${q.x}px`; tip.style.top = `${q.y - (f.layer.id === 'stops' ? 10 : 16)}px`; }
-      const t = this.app.tool, hit = near(e.point, t === 'drive' ? ['drive-keys', 'drive-pts'] : t === 'pick' ? ['stops', 'roads'] : t === 'newstop' ? [] : t === 'split' ? ['splitpts'] : ['selstops', 'stops', ...(t === 'none' ? ['routes', 'roads', 'sel'] : [])], 4);
+      const t = this.app.tool, hit = near(e.point, t === 'drive' ? ['drive-keys', 'drive-pts'] : t === 'pick' ? ['stops', 'roads'] : t === 'newstop' ? [] : t === 'split' ? ['splitpts'] : ['selstops', 'selstops-n', 'stops', ...(t === 'none' ? ['routes', 'roads', 'sel'] : [])], 4);
       m.getCanvas().style.cursor = t === 'newstop' ? 'crosshair' : hit.length ? 'pointer' : '';
     });
     m.on('movestart', () => { this.app.moving = true; });
@@ -228,6 +232,13 @@ export class MapView {
     }
     return c[c.length - 1];
   }
+  private marks = new Set<string>();
+  /** The name of a picture of a stop: a filled circle with its number. Drawn when it is needed for the first time. */
+  private mark(n: string, color: string, radius: number): string {
+    const id = `stop ${n} ${color} ${radius}`;
+    if (!this.marks.has(id)) { this.marks.add(id); if (this.map.hasImage(id)) this.map.removeImage(id); this.map.addImage(id, stopMark(n, color, radius), { pixelRatio: MARK }); }
+    return id;
+  }
   private renderSelected() {
     const { app } = this, ds = app.ds, r = app.route;
     const ask = app.dialog?.kind === 'split' ? app.dialog.roads.map(r => wayCoords(ds, r.way)).filter(c => c.length > 1).map(c => line(c, {})) : [];
@@ -237,7 +248,7 @@ export class MapView {
       if (cut.length > 1) this.put('range', [line(cut, {})]);
       const p = app.picked;
       if (ask.length) this.put('range', ask); else if (p) this.put('range', p.type === 'way' && wayCoords(ds, p.id).length > 1 ? [line(wayCoords(ds, p.id), {})] : []);
-      if (p && p.type !== 'way') this.put('selstops', [point(p.at, { n: '', color: '#14213d', index: -1, type: p.type, ref: p.id, active: true })]);
+      if (p && p.type !== 'way') this.put('selstops', [point(p.at, { mark: this.mark('', '#ffc93c', 13), over: 0, index: -1, type: p.type, ref: p.id, active: true })]);
       return;
     }
     const color = colorOf(r.tags), legs = traceRoute(ds, r), side = app.leftHand ? -1 : 1, gaps: any[] = [];
@@ -255,8 +266,24 @@ export class MapView {
     this.put('gaps', gaps);
     const cutting = app.splitting !== null ? wayCoords(ds, app.splitting) : [];
     this.put('range', ask.length ? ask : cutting.length > 1 ? [line(cutting, {})] : legs.filter(l => !l.missing && (app.chosen.size ? app.chosen.has(l.index) : l.index === app.member)).map(l => line(legCoords(ds, l), {})));
-    this.put('selstops', servedStops(ds, r).flatMap((s, i) => (s.at ? [point(s.at, { n: String(i + 1), color, ink: inkOn(color), index: s.entries[0].index, type: s.entries[0].member.type, ref: s.entries[0].member.ref, active: s.entries.some(e => e.index === app.member) })] : [])));
+    this.put('selstops', servedStops(ds, r).flatMap((s, i) => {
+      if (!s.at) return [];
+      const active = s.entries.some(e => e.index === app.member);
+      return [point(s.at, { mark: active ? this.mark(String(i + 1), '#ffc93c', 13) : this.mark(String(i + 1), color, 11), over: active ? 1e6 : i, color, index: s.entries[0].index, type: s.entries[0].member.type, ref: s.entries[0].member.ref, active })];
+    }));
   }
+}
+const MARK = 3, FONT = '750 11px "Overpass Variable"';
+function stopMark(n: string, color: string, radius: number) {
+  const s = radius * 2 * MARK, c = document.createElement('canvas'); c.width = c.height = s;
+  const x = c.getContext('2d')!, gap = 0.4; x.scale(MARK, MARK);
+  x.fillStyle = color; x.beginPath(); x.arc(radius, radius, radius, 0, Math.PI * 2); x.fill();
+  x.font = `${FONT}, sans-serif`; x.fillStyle = inkOn(color); x.textBaseline = 'alphabetic';
+  // Digit by digit, because not every browser can space letters on a canvas.
+  const w = [...n].map(d => x.measureText(d).width), box = x.measureText('0');
+  let at = radius - (w.reduce((a, b) => a + b, 0) + gap * (n.length - 1)) / 2;
+  [...n].forEach((d, i) => { x.fillText(d, at, radius + (box.actualBoundingBoxAscent - box.actualBoundingBoxDescent) / 2); at += w[i] + gap; });
+  return x.getImageData(0, 0, s, s);
 }
 function arrow() {
   const s = 28, c = document.createElement('canvas'); c.width = c.height = s;

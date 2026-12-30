@@ -181,7 +181,12 @@ export class App {
     catch (e) { if (!a.signal.aborted) { this.errors++; this.say((e as Error).message, 'error', about); } return undefined; }
     finally { if (this.abort === a) { this.busy = null; this.drawing = false; this.abort = null; if (this.tool === 'none') setTimeout(() => { if (this.tool === 'none') { this.readStreets(); this.fetchHere(); } }); } this.emit(); }
   }
-  cancel() { this.halfDrawn = false; if (this.finding) this.declined = this.view().bbox.join(); this.abort?.abort(); this.busy = null; this.emit(); }
+  /** Stops what the badge on the map is about: work under way, routes about to be fetched, or streets being read. */
+  cancel() {
+    if (!this.busy && !this.waiting) { this.quiet?.abort(); this.quiet = null; this.reading = false; return this.emit(); }
+    clearTimeout(this.still);
+    this.halfDrawn = false; if (this.finding || this.waiting) this.declined = this.view().bbox.join(); this.waiting = false; this.abort?.abort(); this.busy = null; this.emit();
+  }
 
   // ---- Browsing ----------------------------------------------------------
   setLanguage(l: string) { this.lang = l; setLang(l); store.set('lang', l || null); this.emit(); }

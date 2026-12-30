@@ -1,4 +1,6 @@
 import { expect, it } from 'vitest';
+import { isCircular } from '../src/model/members';
+import { validateRoute } from '../src/model/validate';
 import { deleteStop } from '../src/model/stops';
 import { describeChanges } from '../src/osm/describe';
 import { N, Rel, W, world } from './helpers';
@@ -21,4 +23,11 @@ it('a stop on the road leaves its point, the road and the turn restriction as th
 it('a renamed stop is named in the changeset comment', () => {
   const d = world(N(1, 0, 0, stop)); d.change('x', tx => tx.tags('node', 1, t => ({ ...t, name: 'Mill Lane' })));
   expect(describeChanges(d)).toBe('Update name of 1 stop');
+});
+
+it('a route that ends where it starts is circular and is not asked for a route_master', () => {
+  const at = (id: number, x: number, name: string) => N(id, x, 0, { ...stop, name }), d = world(at(1, 0, 'A'), at(2, 1, 'B'), at(3, 2, 'C'), at(4, 0.0003, 'A'), at(5, 9, 'A'),
+    Rel(1, 'n1@platform n2@platform n3@platform n1@platform'), Rel(2, 'n1@platform n2@platform n3@platform'), Rel(3, 'n1@platform n2@platform n3@platform n4@platform'), Rel(4, 'n1@platform n2@platform n3@platform n5@platform'));
+  expect([1, 2, 3, 4].map(i => isCircular(d, d.relation(i)!))).toEqual([true, false, true, false]);
+  expect([1, 2].map(i => validateRoute(d, d.relation(i)!).some(x => x.code === 'master'))).toEqual([false, true]);
 });
