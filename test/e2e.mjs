@@ -343,5 +343,5 @@ const had = await st(() => app.drive.laid.length); await click(at); await p.wait
     const m = await q.locator('.map').boundingBox(); await hold(m.x + 40, m.y + 80); assert.ok(await q.locator('.context').isVisible()); if (shots) await q.screenshot({ path: `${shots}/29-phone-menu.png` }); await c.close();
   });
   assert.deepEqual(errors, []);
-} catch (e) { await shot('fail'); console.error(e.message, errors); process.exitCode = 1; }
+} catch (e) { await shot('fail'); console.error(e.message, (e.stack ?? '').match(/e2e\.mjs:\d+:\d+/g), errors); process.exitCode = 1; }
 await b.close();
