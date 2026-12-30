@@ -174,3 +174,6 @@ dialog.side .plain small{margin:0}
 .avatar{width:30px;height:30px;min-height:0;padding:1px 0 0;border:0;border-radius:50%;background:var(--blue);color:#fff;font-weight:600;overflow:hidden;display:grid;place-items:center}.avatar:hover:not(:disabled){background:var(--blue60)}.avatar img{width:100%;height:calc(100% + 1px);margin-top:-1px;object-fit:cover;display:block}
 .menu>a{display:flex;align-items:center;min-height:30px;padding:2px 12px 0;text-decoration:none}.menu>a:hover{background:var(--gray20)}.menu button.danger{color:var(--red)}
 label.check{font-weight:400;cursor:pointer}
+.card h3{font-size:12px;font-weight:600;color:var(--soft);margin:0}.card li:has(>.check){display:flex;align-items:center;justify-content:space-between;gap:8px}.card .check{white-space:normal;overflow-wrap:anywhere;display:flex;align-items:center;gap:8px}.card .check input{flex:none}
+.adds .check input:checked{background-color:var(--green60);border-color:var(--green60)}.drops .check input:checked{background-color:var(--red);border-color:var(--red)}
+.card ul{max-height:34vh;overflow:auto}

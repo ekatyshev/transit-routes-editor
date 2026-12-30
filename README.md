@@ -52,7 +52,7 @@ named in a message. Based on the [Public transport](https://wiki.openstreetmap.o
 
 A stop can be renamed or deleted, whether or not it is in the open route: right click it and choose "Edit stop", or select it in the Stops tab. Before a stop is deleted the editor asks OSM what uses it and names it. A stop that is a point of a road loses only its stop tags, so the road stays whole. Platforms drawn as a shape can be renamed but not deleted here.
 
-Issues are red when something in the relation is certainly wrong, such as a gap in the path, and yellow when it may be fine or cannot be changed in the relation, such as travel against one-way. Yellow ones are hidden until "Show possible issues" is pressed, and are not counted in the list until then.
+Issues are red when something in the relation is certainly wrong, such as a gap in the path, and yellow when it may be fine or cannot be changed in the relation, such as travel against one-way. Settings, Validation decides whether the yellow ones are shown and counted; they are unless this is turned off. In the panel of a route they can be shown or hidden separately.
 
 Where a route turns off partway along a road, the Ways tab offers "Split there", which keeps only the part that is driven.
 "Split…" on any way lets you choose the point yourself. Routes, areas and boundaries keep all parts in order;
@@ -86,7 +86,11 @@ that road is set aside: it stays visible, faint, on the map and in the list, but
 keyboard, old ones included. A clicked road that is met partway is followed towards the side that was clicked, and cut where the route enters it.
 Each time the new roads meet the old route, "Join the old route" (`Enter`) goes on along it from there and leaves out only what lies between.
 "End route here" drops all of the old rest, and "Cancel" brings it back. Changes cannot be saved while a route is being rerouted.
-Stops are not touched, so check them afterwards. See `src/model/reroute.ts`.
+Stops are not touched, but suggestions follow (see below). See `src/model/reroute.ts`.
+
+## Suggestions while editing
+
+After a change of the ways of a route, the editor suggests the stops along the new path on the side where passengers board, and to take out those that only the old path passed. After a change of its stops, it suggests a path past a stop that is off the way, or a shorter one when the stop that caused a detour is gone or the route now ends sooner. Suggestions are drawn on the map, green for what comes and red for what goes. Nothing changes until one is accepted, only the changed part is touched, and roads are split only after the usual question. Relations that hold both directions get no suggestions for now. See `src/model/suggest.ts`.
 
 ## Names of routes
 

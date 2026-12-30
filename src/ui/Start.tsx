@@ -66,6 +66,31 @@ export const ReroutePanel = ({ app }: { app: App }) => (
   </section>
 );
 
+const metres = (m: number) => (m < 950 ? `${Math.round(m / 50) * 50 || 50} m` : `${(m / 1000).toFixed(1)} km`);
+/** After a change of the ways, the stops that go with it; after a change of the stops, a path. Shown on the map as well. */
+export function OfferPanel({ app }: { app: App }) {
+  const o = app.offer!, end = <div className="row"><button className="main" onClick={() => app.takeOffer()}>{o.kind === 'path' ? 'Use this path' : 'Apply'}</button><button className="ghost" onClick={() => app.dismissOffer()}>Dismiss</button></div>;
+  if (o.kind === 'path') {
+    const names = [...new Set(o.off.filter(Boolean))], who = names.length ? names.slice(0, 2).join(', ') + (names.length > 2 ? ` and ${names.length - 2} more` : '') : o.off.length > 1 ? 'the changed stops' : 'this stop', far = metres(Math.abs(o.longer)), cut = o.cuts.size;
+    return <section className="card" aria-label="Suggested path">
+      <h2>Suggested path</h2>
+      <p>{o.add.length && o.longer > -150 ? <>Goes past <b>{who}</b>{o.longer > 50 && <>, {far} longer</>}.</> : o.add.length ? <>The direct way without <b>{who}</b>, {far} shorter.</> : <>Without <b>{who}</b> the route can be {far} shorter.</>}{cut > 0 && ` ${count(cut, 'road')} will be split.`}</p>
+      {end}
+    </section>;
+  }
+  const list = (l: typeof o.add, sign: string, title: string) => l.length > 0 && <><h3>{title}</h3><ul className={sign === '+' ? 'adds' : 'drops'}>{l.map(x => { const k = keyOf(x.member.type, x.member.ref); return <li key={k}>
+    <label className="check"><input type="checkbox" checked={!app.offerOff.has(k)} onChange={() => app.skipOffer(k)} />{label(app.ds.get(k)?.tags) ?? 'Unnamed stop'}{x.member.role.startsWith('stop') && <small>stop position</small>}</label>
+    <button className="quiet icon" aria-label="Show on the map" data-tip="Show on the map" onClick={() => app.flyTo(x.at)}>{TARGET}</button>
+  </li>; })}</ul></>;
+  return <section className="card" aria-label="Suggested stops">
+    <h2>Suggested stops</h2>
+    {list(o.add, '+', 'Add along the new path')}
+    {list(o.drop, '-', 'Take out, no longer on the path')}
+    {end}
+  </section>;
+}
+const TARGET = <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="6" /><path d="M12 2v5M12 17v5M2 12h5M17 12h5" /></svg>;
+
 export function DrivePanel({ app }: { app: App }) {
   const v = app.drive!, laid = v.laid, km = laid.reduce((s, e) => s + e.len, 0) / 1000;
   useEffect(() => { (document.activeElement as HTMLElement | null)?.blur?.(); }, []); // the keys belong to the map now

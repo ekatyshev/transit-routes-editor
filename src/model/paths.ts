@@ -11,15 +11,15 @@ const asMember = (ref: number): Member => ({ type: 'way', ref, role: '' });
 
 /**
  * Where ways must be cut for the path to use whole ways only.
- * `loose` leaves the first and last road uncut beyond the terminus, as mappers usually do; with 'end' only the last one.
+ * `loose` leaves the first and last road uncut beyond the terminus, as mappers usually do; with 'end' only the last one, with 'start' only the first.
  */
-export type Loose = boolean | 'end';
+export type Loose = boolean | 'end' | 'start';
 export function cutsFor(ds: Dataset, path: Path, loose: Loose): Map<number, number[]> {
   const cuts = new Map<number, number[]>();
   path.spans.forEach((s, k) => {
     const w = ds.way(s.way);
     if (!w || isClosed(w)) return;
-    const pts = [...(loose === true && k === 0 ? [] : [s.from]), ...(loose && k === path.spans.length - 1 ? [] : [s.to])]
+    const pts = [...((loose === true || loose === 'start') && k === 0 ? [] : [s.from]), ...((loose === true || loose === 'end') && k === path.spans.length - 1 ? [] : [s.to])]
       .filter(i => i > 0 && i < w.nodes.length - 1);
     if (pts.length) cuts.set(s.way, [...new Set([...(cuts.get(s.way) ?? []), ...pts])]);
   });
@@ -104,13 +104,13 @@ export function planTurn(ds: Dataset, r: OsmRelation, legIndex: number): (GapPla
   }
   return best;
 }
-export function applyGap(tx: Tx, id: number, plan: GapPlan) {
+export function applyGap(tx: Tx, id: number, plan: GapPlan, loose: Loose = false) {
   const r = tx.ds.relation(id)!, marks = r.members.map((_, i) => i);
   const head = r.members.slice(0, plan.first), tail = r.members.slice(plan.last + 1);
   const between = marks.slice(plan.first, plan.last + 1).map(i => r.members[i]).filter(m => classify(tx.ds, m) !== 'path');
   // Take the route's own members out first, so splitting does not repair a stretch that is being replaced.
   tx.put({ ...r, members: [...head, { type: 'relation', ref: 0, role: '\0hole' }, ...tail] });
-  const ms = realisePath(tx, plan.path, false);
+  const ms = realisePath(tx, plan.path, loose);
   tx.members(id, cur => cur.flatMap(m => (m.role === '\0hole' ? [...between, ...ms] : [m])));
 }
 
@@ -191,7 +191,13 @@ export function stopInsertIndex(ds: Dataset, r: OsmRelation, at: LonLat | undefi
   const line = traceLine(ds, traceRoute(ds, r));
   if (!at || line.length < 2 || !stops.length) return end;
   const me = passes(at, line, 80).sort((a, b) => a.d - b.d)[0];
-  if (!me) return end;
+  if (!me) {
+    // Off the path: between the two stops where it is the least way round, or before the first or after the last.
+    const on = servedStops(ds, r).filter(s => s.at), extra = on.map((s, i) => (i ? dist(on[i - 1].at!, at) + dist(at, s.at!) - dist(on[i - 1].at!, s.at!) : dist(at, s.at!)));
+    if (!on.length) return end;
+    const best = extra.reduce((b, x, i) => (x < extra[b] ? i : b), 0);
+    return dist(on.at(-1)!.at!, at) <= extra[best] ? end : on[best].entries[0].index;
+  }
   const pos = stopPositions(line, stops);
   const after = pos.findIndex(p => p.along !== null && p.inOrder && p.along > me.along);
   return after < 0 ? end : stops[after].index;

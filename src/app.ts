@@ -1,3 +1,4 @@
+import { afterPath, isSettled, offerPath, offerStops, shapeOf, whereNew, whereRoads, withStops, type Offer, type PathOffer, type Shape, type StopChange } from './model/suggest';
 import { applyTagOp, type TagOp } from './model/bulk';
 import { project } from './model/geo';
 import { buildFlow, Driver, type Choice } from './model/drive';
@@ -168,7 +169,7 @@ export class App {
   }
   subscribe = (f: () => void) => { this.subs.add(f); return () => { this.subs.delete(f); }; };
   snapshot = () => this.version;
-  emit() { this.version++; this.subs.forEach(f => f()); }
+  emit() { this.follow(); this.version++; this.subs.forEach(f => f()); }
   set(p: Partial<Pick<App, 'query' | 'onlyIssues' | 'leftHand' | 'member' | 'chosen' | 'hover' | 'dialog' | 'stopEdit'>>) { Object.assign(this, p); if (p.member != null) this.onLine = false; this.emit(); }
 
   /** `about` names the action that failed, so that the note goes away once that is tried again. */
@@ -515,7 +516,7 @@ export class App {
   }
   undo() {
     if (this.lastLaid) return this.driveBack();
-    const l = this.ds.undo(); if (l) { this.clampSelection(); this.replan(); this.saveDraft(); this.say(`Undid: ${l}`); }
+    const l = this.ds.undo(); if (l) { this.clampSelection(); this.suits(false); this.replan(); this.saveDraft(); this.say(`Undid: ${l}`); }
   }
   redo() {
     const v = this.drive, u = v?.undone.at(-1);
@@ -524,12 +525,12 @@ export class App {
       v.undone.pop(); v.laid.push(u);
       this.replan(); this.emit(); return this.lookAhead();
     }
-    const l = this.ds.redo(); if (l) { this.clampSelection(); this.replan(); this.saveDraft(); this.say(`Redid: ${l}`); }
+    const l = this.ds.redo(); if (l) { this.clampSelection(); this.suits(false); this.replan(); this.saveDraft(); this.say(`Redid: ${l}`); }
   }
 
   // ---- Editing one route --------------------------------------------------
   setTags(tags: Tags) { const id = this.selected!; return this.edit([id], 'Edit tags', tx => tx.tags('relation', id, () => tags)); }
-  fix(i: Issue) { const id = this.selected!; return this.edit([id], i.fix!.label, tx => { const now = validateRoute(tx.ds, tx.ds.relation(id)!).find(x => x.code === i.code && x.fix); now?.fix!.run(tx); }); }
+  fix(i: Issue) { const id = this.selected!; return this.edit([id], i.fix!.label, tx => { const now = validateRoute(tx.ds, tx.ds.relation(id)!).find(x => x.code === i.code && x.fix); now?.fix!.run(tx); this.suitsNext = true; }); }
   setRole(i: number, role: string) { const id = this.selected!; return this.edit([id], 'Change role', tx => tx.members(id, ms => ms.map((m, k) => (k === i ? { ...m, role } : m)))); }
   remove(ix: number[]) { const id = this.selected!; this.member = null; this.chosen = new Set(); return this.edit([id], ix.length > 1 ? `Remove ${ix.length} members` : 'Remove member', tx => removeMembers(tx, id, new Set(ix))); }
   unpick() { this.picked = null; this.emit(); }
@@ -908,7 +909,7 @@ export class App {
       if (!plan || this.selected !== id) return;
       if ((await this.edit([id], 'Join the old route', tx => { joinOld(tx, id, plan); return true; })) === undefined) return;
       this.rerouteDone();
-      this.say(`Rerouted. ${plan.dropped ? `${plan.dropped} old ${plan.dropped === 1 ? 'road was' : 'roads were'} taken out. ` : ''}Check that the stops still fit`);
+      this.say(`Rerouted. ${plan.dropped ? `${plan.dropped} old ${plan.dropped === 1 ? 'road was' : 'roads were'} taken out. ` : ''}`);
     } finally { if (v) v.busy = false; this.emit(); }
   }
   async endReroute() {
@@ -1091,7 +1092,7 @@ export class App {
     });
     if (!path) { if (failed) this.say(failed, 'error', 'path'); return; }
     await this.edit([id], 'Build path from stops', tx => setPath(tx, id, path));
-    this.chosen = new Set(); this.emit();
+    this.suits(); this.chosen = new Set(); this.emit();
   }
   /** `memberIndex` is the way that comes right after the gap. */
   async fillGap(memberIndex: number) {
@@ -1115,6 +1116,85 @@ export class App {
     await this.edit([id], 'Fill gap', tx => applyGap(tx, id, plan));
     const left = countGaps(traceRoute(this.ds, this.ds.relation(id)!));
     this.say(left ? `Gap filled, ${left} left` : 'Gap filled. The path is continuous');
+  }
+
+  // ---- Suggestions ---------------------------------------------------------
+  /** What would suit the last change of the route being edited: stops for its new ways, or a path for its new stops. */
+  offer: Offer | null = null;
+  /** Suggested stops that are not wanted. */
+  offerOff = new Set<string>();
+  /** For the route being edited, what it was like when its stops and ways last suited each other, by the step of editing. */
+  private suited: { route: number; at: Map<unknown, { members: OsmRelation['members']; geo: number; shape: Shape }>; now: { members: OsmRelation['members']; geo: number; shape: Shape }; key: string; rev: OsmRelation; asked: Set<string> } | null = null;
+  private suitsNext = false;
+  private thinking = 0;
+  private lookup: AbortController | null = null;
+  private asItIs() { const r = this.route!; return { members: r.members, geo: this.ds.geoRev, shape: shapeOf(this.ds, r) }; }
+  /** From here on the stops and ways are taken to suit each other. With `always` off, only when nothing is known about this step. */
+  private suits(always = true) {
+    const f = this.suited, step = this.ds.past.at(-1);
+    if (!f || f.route !== this.selected || !this.route || (!always && f.at.has(step))) return;
+    f.at.set(step, this.asItIs()); this.offer = null; f.key = '';
+  }
+  /** Called with every change on the screen, so it only looks whether there is something to think about. */
+  private follow() {
+    const id = this.editing && this.route ? this.selected : null;
+    if (id === null) { this.suitsNext = false; this.suited = null; this.offer = null; clearTimeout(this.thinking); this.lookup?.abort(); return; }
+    const step = this.ds.past.at(-1), r = this.route!;
+    if (this.suited?.route !== id) { const now = this.asItIs(); this.suited = { route: id, at: new Map([[step, now]]), now, key: '', rev: r, asked: new Set() }; this.offer = null; }
+    const f = this.suited;
+    if (this.suitsNext) { this.suitsNext = false; this.suits(); }
+    f.now = f.at.get(step) ?? f.now;
+    // Members may still be on their way when editing begins.
+    if (f.now.geo !== this.ds.geoRev && (f.now.members === r.members || JSON.stringify(f.now.members) === JSON.stringify(r.members))) f.now = this.asItIs();
+    f.at.set(step, f.now);
+    if (f.rev !== r) { f.rev = r; this.offer = null; } // positions in it may have moved
+    const quiet = this.tool === 'none' && !this.rest && !this.busy && !this.dialog, k = quiet ? `${this.ds.rev}|${this.ds.geoRev}|${this.leftHand}` : '';
+    if (!quiet && !this.dialog && !this.busy) this.offer = null;
+    if (k === f.key) return;
+    f.key = k; clearTimeout(this.thinking); this.lookup?.abort();
+    if (k && f.now.members !== r.members) this.thinking = window.setTimeout(() => this.think(), 150);
+  }
+  private async think() {
+    const f = this.suited, r = this.route, ds = this.ds;
+    if (!f || !r || f.route !== r.id) return;
+    const was = f.now.shape, a = (this.lookup = new AbortController()), same = () => !a.signal.aborted && this.suited === f && this.route === r;
+    const box = (p: LonLat[], m: number): BBox => [Math.min(...p.map(q => q[0])) - m, Math.min(...p.map(q => q[1])) - m, Math.max(...p.map(q => q[0])) + m, Math.max(...p.map(q => q[1])) + m];
+    const within = (l: BBox[], b: BBox) => l.some(h => h[0] <= b[0] && h[1] <= b[1] && h[2] >= b[2] && h[3] >= b[3]);
+    /** Read what is not known yet, once. Without it there is just less to suggest. */
+    const read = async (what: string, b: BBox, ask: () => Promise<OsmElement[]>) => {
+      const k = `${what}|${b}`;
+      if (f.asked.has(k)) return;
+      try { const got = await ask(); if (a.signal.aborted || ds !== this.ds) return; f.asked.add(k); ds.load(got, 'overpass'); } catch { if (!a.signal.aborted) f.asked.add(k); }
+    };
+    const roads = whereRoads(ds, r, was), mode = modeOf(r.tags).id === 'other' ? 'bus' : modeOf(r.tags).id;
+    if (roads && !within(this.roadsHave.filter(h => h.mode === mode || h.mode === ANY).map(h => h.bbox), box(roads, 0.002))) await read('roads', box(roads, 0.002), () => this.backend.roadsAlong(roads, mode, a.signal));
+    if (!same()) return;
+    let o: Offer | null = offerPath(ds, r, was, this.leftHand);
+    const fresh = o ? null : whereNew(ds, r, was), b = fresh && box(fresh, 0.0006);
+    if (b && b[2] - b[0] < 0.4 && b[3] - b[1] < 0.4 && !within(this.stopsHave, b)) { await read('stops', b, () => this.backend.stops(b, a.signal)); if (!same()) return; }
+    o ??= offerStops(ds, r, was, this.leftHand);
+    if (!o && isSettled(ds, r, was)) { f.at.set(ds.past.at(-1), this.asItIs()); f.now = f.at.get(ds.past.at(-1))!; }
+    const said = JSON.stringify(o);
+    if (said !== JSON.stringify(this.offer)) { this.offer = o; this.offerOff = new Set(); }
+    this.emit();
+  }
+  skipOffer(k: string) { const s = new Set(this.offerOff); s.has(k) ? s.delete(k) : s.add(k); this.offerOff = s; this.emit(); }
+  dismissOffer() { this.suits(); this.offer = null; this.emit(); }
+  async takeOffer() {
+    const o = this.offer, id = this.selected, was = this.suited?.now.shape;
+    if (!o || !was || id === null) return;
+    this.retry('path');
+    if (o.kind === 'stops') {
+      const on = (l: StopChange[]) => l.filter(x => !this.offerOff.has(keyOf(x.member.type, x.member.ref))), add = on(o.add), drop = on(o.drop);
+      if (add.length + drop.length) await this.edit([id], 'Change stops to suit the path', tx => { this.suitsNext = true; this.member = null; tx.members(id, () => withStops(tx.ds, tx.ds.relation(id)!, add, drop)); });
+      return add.length + drop.length ? undefined : this.dismissOffer();
+    }
+    const plan = await this.confirmSplits<PathOffer>(() => { const r = this.ds.relation(id), p = r && offerPath(this.ds, r, was, this.leftHand); return p ? { plan: p, cuts: p.cuts } : null; });
+    if (!plan || this.selected !== id || !this.editing) return;
+    await this.edit([id], 'Change path to suit the stops', tx => { this.member = null; applyGap(tx, id, plan.plan, plan.plan.loose); });
+    const f = this.suited;
+    if (f && this.route) { f.at.set(this.ds.past.at(-1), { ...this.asItIs(), members: [], shape: afterPath(this.ds, this.route, was) }); f.key = ''; }
+    this.emit();
   }
 
   // ---- Creating routes ----------------------------------------------------
@@ -1197,6 +1277,7 @@ export class App {
       return { ids: applyV2(tx, id, p, path => realisePath(tx, path, false)), stops: p.unused, ways: p.leftWays };
     });
     if (!res) return;
+    this.suits();
     if (res.ids[1] !== null) this.listed = [...this.listed, res.ids[1]];
     const n = res.stops.length, names = [...new Set(res.stops.map(m => memberName(this.ds, m)).filter(Boolean))].slice(0, 3).join(', ');
     const left = [n && `${n} ${n === 1 ? 'stop' : 'stops'}${names && ` (${names}${n > 3 ? '…' : ''})`}`, res.ways && `${res.ways} ${res.ways === 1 ? 'way' : 'ways'}`].filter(Boolean).join(' and ');
@@ -1295,7 +1376,7 @@ export class App {
       this.say(`Restored ${this.changes} unsaved changes`);
     }), 0);
   }
-  discardAll() { this.ds.change('Discard all changes', tx => { tx.ds.edits = new Map(); }); this.clampSelection(); this.saveDraft(); this.dialog = null; this.say('All changes discarded. Undo brings them back'); }
+  discardAll() { this.ds.change('Discard all changes', tx => { tx.ds.edits = new Map(); }); this.clampSelection(); this.suits(); this.saveDraft(); this.dialog = null; this.say('All changes discarded. Undo brings them back'); }
   blockers() { return [...this.ds.edits].flatMap(([k, e]) => (e ? apiBlockers(e).map(text => ({ key: k, text, name: e.tags?.name ?? e.tags?.ref ?? k })) : [])); }
   osc() { return toOsc(this.ds); }
   async login() {
@@ -1355,7 +1436,7 @@ export class App {
     this.checked = new Set([...this.checked].map(real));
     if (this.editId !== null) this.editId = real(this.editId);
     if (this.selected !== null) this.selected = real(this.selected);
-    this.clampSelection();
+    this.clampSelection(); this.suited = null;
     this.dialog = null; this.lastChangeset = String(result.changeset);
     this.saveDraft();
     this.say(this.backend.name === 'demo' ? 'Saved in this sample only. Nothing was sent to OSM' : `Saved as changeset ${result.changeset}`);

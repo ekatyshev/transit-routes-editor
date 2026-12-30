@@ -39,6 +39,8 @@ export interface Edge { id: number; way: number; dir: 1 | -1; i: number; j: numb
 /** A stretch of one way, as indexes into way.nodes in travel order. */
 export interface Span { way: number; from: number; to: number }
 export interface Path { spans: Span[]; length: number }
+/** A road and the direction in which it is driven. */
+interface Drive { way: number; dir: 1 | -1 }
 interface Seat { edge: Edge; along: number; penalty: number }
 
 export class Router {
@@ -144,11 +146,12 @@ export class Router {
     return toPath(list);
   }
 
-  private seats(p: LonLat, nodeId: number | undefined, leftHand: boolean): Seat[] {
+  private seats(p: LonLat, nodeId: number | undefined, leftHand: boolean, on?: Drive): Seat[] {
     let found: Seat[] = [];
     for (const reach of [45, 120]) {
       const dLat = reach / 111320, dLon = dLat / Math.cos((p[1] * Math.PI) / 180);
       for (const edge of this.edges) {
+        if (on && (edge.way !== on.way || edge.dir !== on.dir)) continue;
         if (!edge.coords.some((c, i) => {
           const q = edge.coords[Math.max(0, i - 1)];
           return Math.min(c[0], q[0]) - dLon <= p[0] && Math.max(c[0], q[0]) + dLon >= p[0] && Math.min(c[1], q[1]) - dLat <= p[1] && Math.max(c[1], q[1]) + dLat >= p[1];
@@ -169,11 +172,11 @@ export class Router {
   }
 
   /** Best single path through all points in order. `failedAt` tells which stop could not be reached. */
-  through(points: { at: LonLat; node?: number }[], leftHand = false): { path: Path } | { failedAt: number } {
+  through(points: { at: LonLat; node?: number; on?: Drive }[], leftHand = false): { path: Path } | { failedAt: number } {
     type State = { seat: Seat; cost: number; back: { state: State; edges: Edge[] } | null };
     let layer: State[] = [];
     for (let p = 0; p < points.length; p++) {
-      const seats = this.seats(points[p].at, points[p].node, leftHand);
+      const seats = this.seats(points[p].at, points[p].node, leftHand, points[p].on);
       if (!seats.length) return { failedAt: p };
       if (p === 0) { layer = seats.map(seat => ({ seat, cost: seat.penalty, back: null })); continue; }
       const nextLayer = new Map<Seat, State>();

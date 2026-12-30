@@ -31,7 +31,7 @@ export class MapView {
   map: maplibregl.Map;
   private ready = false;
   private drawn: OsmWay[] = [];
-  private last = { hover: '', use: '', roads: '', stops: '', sel: '', drive: '', split: '', area: null as unknown, visible: null as unknown, base: false };
+  private last = { hover: '', use: '', roads: '', stops: '', sel: '', drive: '', split: '', area: null as unknown, visible: null as unknown, offer: null as unknown, offerOff: null as unknown, base: false };
   constructor(el: HTMLElement, private app: App, onPick: (p: Pick) => void, start: { center: LonLat; zoom: number }, private demo: boolean, private onMenu: (p: Pick) => void) {
     maplibregl.setWorkerUrl(workerUrl);
     this.map = new maplibregl.Map({
@@ -54,7 +54,7 @@ export class MapView {
 
   private setup(onPick: (p: Pick) => void) {
     const m = this.map;
-    for (const s of ['base', 'area', 'routes', 'use', 'hover', 'roads', 'range', 'old', 'sel', 'gaps', 'stops', 'selstops', 'drive', 'drivepts', 'drivekeys', 'splitpts']) m.addSource(s, { type: 'geojson', data: fc() });
+    for (const s of ['base', 'area', 'routes', 'use', 'hover', 'roads', 'range', 'old', 'sel', 'gaps', 'stops', 'selstops', 'offer', 'offerpts', 'drive', 'drivepts', 'drivekeys', 'splitpts']) m.addSource(s, { type: 'geojson', data: fc() });
     const L = (id: string, source: string, type: string, paint: any, layout: any = {}, filter?: any) => m.addLayer({ id, source, type, paint, layout: { ...(type === 'line' ? { 'line-cap': 'round', 'line-join': 'round' } : {}), ...layout }, ...(filter && { filter }) } as any);
     L('base-case', 'base', 'line', { 'line-color': '#c9cdc2', 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 2, 18, ['*', 22, ['get', 'w']]] });
     L('base-line', 'base', 'line', { 'line-color': '#ffffff', 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 1, 18, ['*', 18, ['get', 'w']]] });
@@ -73,6 +73,10 @@ export class MapView {
     L('sel-arrow', 'sel', 'symbol', {}, { 'icon-image': ['get', 'arrow'], 'symbol-placement': 'line', 'symbol-spacing': 80, 'icon-size': SIZE, 'icon-offset': ['interpolate', ['linear'], ['zoom'], 11, ['literal', [0, 0]], 14, ['array', 'number', 2, ['get', 's14']], 18, ['array', 'number', 2, ['get', 's18']]], 'icon-allow-overlap': true, 'icon-rotation-alignment': 'map' }, ['has', 'arrow']);
     m.setLayerZoomRange('sel-arrow', 14, 24);
     L('gaps', 'gaps', 'line', { 'line-color': '#d00000', 'line-width': 3, 'line-dasharray': [1, 2] });
+    // What is suggested: green comes, red goes.
+    L('offer-case', 'offer', 'line', { 'line-color': '#fff', 'line-width': byZoom(6, 11) }, {}, ['!=', ['get', 'part'], 'gone']);
+    L('offer-add', 'offer', 'line', { 'line-color': '#528500', 'line-width': byZoom(3, 6), 'line-dasharray': [1.2, 1.6] }, {}, ['!=', ['get', 'part'], 'gone']);
+    L('offer-gone', 'offer', 'line', { 'line-color': '#c03316', 'line-width': byZoom(2, 4), 'line-dasharray': [0.1, 2] }, {}, ['==', ['get', 'part'], 'gone']);
     L('stops', 'stops', 'circle', { 'circle-radius': byZoom(2, 6), 'circle-color': ['case', ['get', 'platform'], '#fff', '#303240'], 'circle-stroke-color': '#303240', 'circle-stroke-width': 1.8 });
     // Circle and number are one picture, so that a stop lying over another one covers its number as well.
     // From afar the same marks as below, without numbers: the picked stop is yellow inside a ring of the route's colour.
@@ -81,6 +85,10 @@ export class MapView {
     for (const l of ['selstops', 'selstops-on']) m.setLayerZoomRange(l, 0, NUMBERS);
     L('selstops-n', 'selstops', 'symbol', {}, { 'icon-image': ['get', 'mark'], 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'symbol-sort-key': ['get', 'over'] });
     m.setLayerZoomRange('selstops-n', NUMBERS, 24);
+    // Suggested stops.
+    const goes = ['==', ['get', 'part'], 'gone'];
+    L('offer-pts', 'offerpts', 'circle', { 'circle-radius': 9.5, 'circle-color': ['case', goes, '#c03316', '#528500'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5 });
+    L('offer-signs', 'offerpts', 'symbol', { 'text-color': '#fff' }, { 'text-field': ['case', goes, '−', '+'], 'text-size': 17, 'text-font': ['Overpass Variable', 'sans-serif'], 'text-allow-overlap': true, 'text-ignore-placement': true });
     // Laying a route: what is laid, each direction up to the nearest intersection, dotted on to where routes turn.
     const part = (k: string) => ['==', ['get', 'part'], k];
     L('drive-far', 'drive', 'line', { 'line-color': '#303240', 'line-width': byZoom(3, 5), 'line-dasharray': [0.1, 2] }, {}, part('far'));
@@ -209,6 +217,13 @@ export class MapView {
     const k2 = `${ds.rev}|${app.selected}|${app.member}|${[...app.chosen]}|${app.leftHand}|${app.picked?.type}${app.picked?.id}|${app.splitting}|${ask.map(r => r.way)}|${app.drive?.laid.at(-1)?.stand.node}|${app.rest?.id}`;
     if (k2 !== this.last.sel) { this.last.sel = k2; this.renderSelected(); }
     this.renderDrive();
+    const o = app.offer;
+    if (o !== this.last.offer || app.offerOff !== this.last.offerOff) {
+      this.last.offer = o; this.last.offerOff = app.offerOff;
+      const dot = (part: string) => (x: { at: LonLat; member: { type: 'node' | 'way' | 'relation'; ref: number } }) => (app.offerOff.has(keyOf(x.member.type, x.member.ref)) ? [] : [point(x.at, { part })]);
+      this.put('offer', o?.kind === 'path' ? [...o.gone.map(c => line(c, { part: 'gone' })), ...o.add.map(c => line(c, { part: 'add' }))] : []);
+      this.put('offerpts', o?.kind === 'stops' ? [...o.add.flatMap(dot('add')), ...o.drop.flatMap(dot('gone'))] : []);
+    }
     const pk = ask.length ? `ask|${ask.map(r => r.way)}` : app.splitting === null ? '' : `${ds.rev}|${app.splitting}`;
     if (pk !== this.last.split) { this.last.split = pk; this.put('splitpts', ask.length ? ask.flatMap(r => r.cuts.map(c => point(c.at, { junction: true }))) : app.splitPoints().map(p => point(p.at, { node: p.node, junction: p.junction })).sort((a, b) => Number((a.properties as any).junction) - Number((b.properties as any).junction))); }
   }

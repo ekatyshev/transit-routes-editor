@@ -8,7 +8,7 @@ import { count, icon, Spinner, useApp } from './parts';
 import { RouteItem } from './RouteItem';
 import { label, languageName } from './lang';
 import { RouteList } from './RouteList';
-import { DrivePanel, driveKey, PickPanel, ReroutePanel } from './Start';
+import { DrivePanel, driveKey, PickPanel, OfferPanel, ReroutePanel } from './Start';
 import { finish, RoutePanel } from './RoutePanel';
 import { startTips } from './tips';
 
@@ -143,7 +143,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
           {app.tool !== 'none' && app.tool !== 'drive' && app.tool !== 'pick' && <div className="hint"><span>{HINT[app.tool]}</span><button onClick={() => app.setTool('none')}>Done</button></div>}
           <Fetch app={app} />
         </div>
-        {app.drive ? <DrivePanel app={app} /> : app.rest && app.tool === 'none' && <ReroutePanel app={app} />}
+        {app.drive ? <DrivePanel app={app} /> : app.rest && app.tool === 'none' ? <ReroutePanel app={app} /> : app.offer && !app.dialog && <OfferPanel app={app} />}
         {app.editing && app.tool === 'none' && !app.busy && !app.reading && <div className="reading">{matchMedia('(hover: none)').matches ? (app.closeUp ? <><b>Tap</b> a stop or road to add it, or tap one of the route to remove it in the panel</> : 'Zoom in to add stops and roads') : app.closeUp ? <><b>Click</b> a stop or road to add it, <b>Shift + click</b> to remove it</> : <><b>Shift + click</b> removes a stop or road. Zoom in to add them</>}</div>}
         {menu && <ContextMenu app={app} p={menu} close={() => setMenu(null)} onStop={() => {
           // Close enough to put it beside the right road.
