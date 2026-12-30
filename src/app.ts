@@ -25,13 +25,13 @@ export type Tool = 'none' | 'newstop' | 'pick' | 'drive' | 'split';
 /** A stop or road chosen on the map, with the routes that use it. */
 export interface Picked { type: OsmElement['type']; id: number; at: LonLat; routes: number[]; checking: boolean }
 /** A route being laid from the keyboard. Nothing is written to the route until it is finished. */
-export interface Drive { route: number | null; tags: Tags; stop: Member | null; start: { at: LonLat; way?: number; node?: number } | null; steps: Edge[][]; choices: Choice[]; sure: boolean }
+export interface Drive { route: number; start: { at: LonLat; way?: number; node?: number } | null; steps: Edge[][]; choices: Choice[]; sure: boolean }
 export type Dialog =
-  | { kind: 'save' } | { kind: 'settings' } | { kind: 'bulk' } | { kind: 'create' }
+  | { kind: 'save' } | { kind: 'settings' } | { kind: 'bulk' }
   | { kind: 'opposite'; route: number; matches: Match[] }
   | { kind: 'segment'; route: number }
   | { kind: 'sync'; master: number }
-  | { kind: 'split'; roads: { name: string; uses: string }[]; turns: boolean; answer: (ok: boolean) => void }
+  | { kind: 'split'; roads: { way: number; name: string; uses: string; cuts: { at: LonLat; cross: string }[] }[]; turns: boolean; answer: (ok: boolean) => void }
   | { kind: 'conflicts'; list: Conflict[] };
 export interface Toast { id: number; text: string; tone: 'info' | 'error' }
 
@@ -45,6 +45,9 @@ const store = {
   get<T>(k: string): T | null { try { return JSON.parse(localStorage.getItem('tre:' + k) ?? 'null'); } catch { return null; } },
   set(k: string, v: unknown) { try { v === null ? localStorage.removeItem('tre:' + k) : localStorage.setItem('tre:' + k, JSON.stringify(v)); } catch { /* storage is a convenience */ } },
 };
+
+/** The step that makes a new, empty route. */
+const BLANK = 'New route';
 
 export class App {
   ds = new Dataset();
@@ -279,6 +282,9 @@ export class App {
   }
   /** Opens a route to look at, or with `edit` to change it. The one being edited stays so when it is opened again. */
   async open(id: number | null, zoom = false, edit = false) {
+    // Roads laid by keyboard are not in the route until they are finished, so leaving them asks once.
+    if (id !== this.selected && this.drive?.steps.length && !this.drive.sure) { this.drive.sure = true; return this.emit(); }
+    if (id !== this.selected) this.dropBlank();
     if (edit) this.editId = id; else if (this.editId !== id) this.editId = null;
     this.selected = id; this.member = null; this.chosen = new Set(); this.hover = null; this.onLine = false; this.stopEdit = null;
     if (['pick', 'drive', 'split'].includes(this.tool) || id === null) this.leaveTool();
@@ -350,7 +356,7 @@ export class App {
   /** All edits go through here: fresh data first, then one undoable step. */
   private async edit<T>(ids: number[], label: string, fn: (tx: Tx) => T, join = false): Promise<T | undefined> {
     if (!(await this.refresh(ids))) return undefined;
-    try { const out = this.ds.change(label, fn, join); this.clampSelection(); this.saveDraft(); this.emit(); return out; }
+    try { const out = this.ds.change(label, fn, join); this.clampSelection(); this.replan(); this.saveDraft(); this.emit(); return out; }
     catch (e) { this.say((e as Error).message, 'error'); return undefined; }
   }
   private clampSelection() {
@@ -362,8 +368,8 @@ export class App {
     this.listed = this.listed.filter(i => this.ds.relation(i) || this.ds.base.has('r' + i));
   }
   undo() {
-    if (this.drive) return this.driveBack();
-    const l = this.ds.undo(); if (l) { this.clampSelection(); this.saveDraft(); this.say(`Undid: ${l}`); }
+    if (this.drive?.steps.length) return this.driveBack();
+    const l = this.ds.undo(); if (l) { this.clampSelection(); this.replan(); this.saveDraft(); this.say(`Undid: ${l}`); }
   }
   redo() { if (this.drive) return; const l = this.ds.redo(); if (l) { this.clampSelection(); this.saveDraft(); this.say(`Redid: ${l}`); } }
 
@@ -379,14 +385,13 @@ export class App {
     const next = this.tool === t ? 'none' : t;
     this.leaveTool();
     this.tool = next;
-    if (next === 'pick') { this.selected = null; this.onLine = false; this.member = null; this.chosen = new Set(); }
+    if (next === 'pick') { this.dropBlank(); this.startMode = 'bus'; this.selected = null; this.onLine = false; this.member = null; this.chosen = new Set(); }
     this.emit();
     this.loadForTool();
   }
   private leaveTool() { this.tool = 'none'; this.drive = null; this.picked = null; this.splitting = null; }
-  setStartMode(id: string) { this.startMode = id; this.picked = null; this.emit(); this.loadForTool(); }
   /** The route type whose roads the current tool works with. */
-  get toolMode() { const m = this.drive ? modeOf(this.drive.tags).id : this.tool === 'pick' || !this.route ? this.startMode : modeOf(this.route.tags).id; return m === 'other' ? 'bus' : m; }
+  get toolMode() { const m = this.tool === 'pick' || !this.route ? this.startMode : modeOf(this.route.tags).id; return m === 'other' ? 'bus' : m; }
   /** Stops and roads are fetched only while a tool needs them and the view is close enough. */
   async loadForTool() {
     if (this.tool === 'none' || this.tool === 'split') return this.readStreets();
@@ -456,10 +461,13 @@ export class App {
   private list(ids: number[]) { this.listed = [...new Set([...this.listed, ...ids])]; }
 
   // ---- Starting from the map, laying a route from the keyboard --------------
-  async pick(type: OsmElement['type'], id: number, at: LonLat) {
+  /** A new route starting here has to suit the road or track that was clicked. */
+  private suit(type: OsmElement['type'], id: number) {
     const rail = this.ds.get(keyOf(type, id))?.tags?.railway;
-    // A new route starting here has to suit the road or track that was clicked.
     if (type === 'way' && !!rail !== modeOf({ route: this.startMode }).rail) this.startMode = !rail ? 'bus' : MODES.some(m => m.id === rail) ? rail : 'train';
+  }
+  async pick(type: OsmElement['type'], id: number, at: LonLat) {
+    this.suit(type, id);
     const p: Picked = (this.picked = { type, id, at, routes: [], checking: true });
     const using = () => { p.routes = this.ds.parents(type, id).filter(r => isRoute(r.tags)).map(r => r.id); this.list(p.routes); };
     using(); this.emit();
@@ -576,27 +584,33 @@ export class App {
     const { router, d } = this.driving(), last = v.steps.at(-1)?.at(-1);
     if (last) { const h = router.arriving(last.way, last.dir, last.j); v.choices = h ? d.next([h]) : []; }
     else if (v.start) v.choices = d.begin(router.startAt(v.start.at, v.start, this.leftHand));
-    else { const r = this.ds.relation(v.route!); v.choices = r ? d.next(d.headsOf(r)) : []; }
+    else { const r = this.ds.relation(v.route); v.choices = r ? d.next(d.headsOf(r)) : []; }
   }
-  /** "New route from here": what is there already, the number of the new route, and then its way by keyboard. */
-  startFrom(type: OsmElement['type'], id: number, at: LonLat) {
-    this.open(null);
-    this.tool = 'pick';
-    const picked = this.pick(type, id, at);
-    if (this.view().zoom < 15) this.flyTo(at); else this.loadForTool();
-    return picked;
+  /**
+   * Start a new route and open it for editing at once. With a stop or road to start from, its way is laid from
+   * there by keyboard. The number, type and the rest are filled in in the panel, whenever that suits.
+   */
+  async newRoute(from?: { type: OsmElement['type']; id: number; at: LonLat }) {
+    if (from) this.suit(from.type, from.id); else this.startMode = 'bus';
+    const t = from && this.ds.get(keyOf(from.type, from.id))?.tags;
+    const stop: Member | null = !from || (from.type === 'way' && !isPlatformTags(t)) ? null : { type: from.type, ref: from.id, role: isStopTags(t) && !isPlatformTags(t) ? 'stop' : 'platform' };
+    this.dropBlank();
+    const id = await this.edit([], BLANK, tx => tx.create({ type: 'relation', tags: { type: 'route', route: this.startMode, 'public_transport:version': '2', ...(stop && t?.name && { from: t.name }) }, members: stop ? [stop] : [] }));
+    if (id === undefined) return;
+    this.list([id]);
+    await this.open(id, false, true);
+    if (!from) return this.loadForTool();
+    if (this.selected !== id) return;
+    this.setTool('drive');
+    this.drive = { route: id, start: { at: from.at, ...(stop ? (from.type === 'node' ? { node: from.id } : {}) : { way: from.id }) }, steps: [], choices: [], sure: false };
+    this.replan(); this.emit(); this.lookAhead();
   }
-  /** Lay a new route from the picked stop or road. */
-  startNew(ref: string) {
-    const p = this.picked;
-    if (!p) return;
-    const t = this.ds.get(keyOf(p.type, p.id))?.tags, stop = p.type === 'way' && !isPlatformTags(t) ? null : { type: p.type, ref: p.id, role: isStopTags(t) && !isPlatformTags(t) ? 'stop' : 'platform' };
-    const tags: Tags = { type: 'route', route: this.startMode, 'public_transport:version': '2', ...(ref.trim() && { ref: ref.trim() }), ...(stop && t?.name && { from: t.name }) };
-    this.tool = 'drive'; this.picked = null;
-    this.drive = { route: null, tags, stop, start: { at: p.at, ...(stop ? (p.type === 'node' ? { node: p.id } : {}) : { way: p.id }) }, steps: [], choices: [], sure: false };
-    this.replan();
-    if (!this.drive.choices.length) { this.drive = null; this.tool = 'pick'; this.picked = p; return this.say(this.busy || this.reading ? 'The roads here are still being read. Try again in a moment' : 'No road for this route type was found next to it', 'error'); }
-    this.emit(); this.lookAhead();
+  /** A new route that was left before anything was done to it goes away without a trace. */
+  private dropBlank() {
+    const id = this.selected, last = this.ds.past.at(-1);
+    if (id === null || id > 0 || last?.label !== BLANK || last.after !== this.ds.edits || last.before.has('r' + id)) return;
+    this.ds.undo(); this.ds.future.pop();
+    this.listed = this.listed.filter(i => i !== id); this.selected = null; this.editId = null; this.leaveTool(); this.saveDraft();
   }
   /** Go on from the end of the open route. */
   async continueRoute() {
@@ -605,7 +619,7 @@ export class App {
     const now = this.ds.relation(r.id)!, legs = traceRoute(this.ds, now), end = legs.at(-1)?.nodes.at(-1), at = end !== undefined ? this.ds.coord(end) : undefined;
     if (!at) return this.say(legs.length ? 'The last road of this route is not available' : 'This route has no roads yet. Pick its first road, or build the path from its stops');
     this.setTool('drive');
-    this.drive = { route: r.id, tags: now.tags ?? {}, stop: null, start: null, steps: [], choices: [], sure: false };
+    this.drive = { route: r.id, start: null, steps: [], choices: [], sure: false };
     this.flyTo(at); this.replan(); this.emit(); this.loadForTool();
   }
   /** Take a direction: up to the nearest intersection, to where many routes turn, or to a chosen point on the way. */
@@ -639,24 +653,20 @@ export class App {
     const v = this.drive;
     if (!v) return;
     if (!v.steps.length) return this.setTool('none');
-    if (v.route !== null && !(await this.refresh([v.route]))) return;
+    if (!(await this.refresh([v.route]))) return;
+    // The first and last road stay whole: a route may end partway along a road without having it split.
+    const loose = v.start ? true : 'end';
     let moved = false;
     const path = await this.confirmSplits<Path>(() => {
       const p = drivenPath(this.ds, v.steps.flat());
       moved = !p;
-      return p && { plan: p, cuts: cutsFor(this.ds, p, false) };
+      return p && { plan: p, cuts: cutsFor(this.ds, p, loose) };
     });
     if (this.drive !== v) return;
-    if (!path) { if (moved) { this.replan(); this.say('One of these roads has just been changed in OSM. Step back and lay the last part again', 'error'); } return; }
-    const id = await this.edit(v.route === null ? [] : [v.route], v.route === null ? 'New route' : 'Continue route', tx => {
-      const id = v.route ?? tx.create({ type: 'relation', tags: v.tags, members: v.stop ? [v.stop] : [] });
-      appendPath(tx, id, path);
-      return id;
-    });
-    if (id === undefined) return;
-    this.list([id]);
-    this.leaveTool();
-    await this.open(id, false, true);
+    if (!path) { this.lookAhead(); if (moved) { this.replan(); this.say('One of these roads has just been changed in OSM. Step back and lay the last part again', 'error'); } return; }
+    this.drive = null; // or the edit below would plan on from roads that may just have been split
+    if (await this.edit([v.route], v.start ? 'Lay the route' : 'Continue route', tx => { appendPath(tx, v.route, path, loose); return true; })) { this.leaveTool(); await this.open(v.route, false, true); }
+    else { this.drive = v; this.replan(); this.emit(); }
   }
 
   addStop(type: OsmElement['type'], ref: number) {
@@ -760,7 +770,15 @@ export class App {
       const changed = await this.job('Checking the roads to split', () => prepareSplit(this.backend, this.ds, [...p.cuts.keys()]));
       if (!changed) return null;
       if (changed.length) continue;
-      const roads = [...p.cuts.keys()].map(w => ({ name: label(this.ds.way(w)?.tags) ?? `Unnamed road (${w})`, uses: usesOf(this.ds.parents('way', w)) }));
+      const roads = [...p.cuts].map(([way, at]) => {
+        const w = this.ds.way(way)!, own = w.tags?.name;
+        return { way, name: label(w.tags) ?? 'Unnamed road', uses: usesOf(this.ds.parents('way', way)), cuts: at.flatMap(i => {
+          const node = w.nodes[i], q = this.ds.coord(node), names = ([...this.ds.all('way')] as OsmWay[]).filter(o => o.id !== way && o.nodes.includes(node) && o.tags?.name !== own).map(o => label(o.tags));
+          return q ? [{ at: q, cross: [...new Set(names.filter((n): n is string => !!n))].slice(0, 2).join(', ') }] : [];
+        }) };
+      });
+      const x = roads.flatMap(r => r.cuts.map(c => c.at[0])), y = roads.flatMap(r => r.cuts.map(c => c.at[1])), m = 0.0008;
+      if (x.length) this.flyTo([Math.min(...x) - m, Math.min(...y) - m, Math.max(...x) + m, Math.max(...y) + m]);
       const ok = await new Promise<boolean>(answer => { this.dialog = { kind: 'split', roads, turns, answer }; this.emit(); });
       this.dialog = null; this.emit();
       return ok ? p.plan : null;
@@ -838,14 +856,6 @@ export class App {
     if (!t.ref) return '';
     const { route_master: route = '', type: _, ...rest } = t;
     return nameParts(this.suggestName({ ...rest, route, from: 'A', to: 'B' }))?.prefix.replace(/[:：]\s*$/, '') ?? '';
-  }
-  async createRoute(tags: Tags) {
-    const id = await this.edit([], 'New route', tx => tx.create({ type: 'relation', tags: { type: 'route', 'public_transport:version': '2', ...tags }, members: [] }));
-    if (id === undefined) return;
-    this.listed = [...this.listed, id];
-    this.dialog = null;
-    await this.open(id, false, true);
-    this.loadForTool();
   }
   async planOpposite() {
     const id = this.selected!;

@@ -56,8 +56,9 @@ turn restrictions and similar relations keep the part at their junction.
 
 ## Drawing a route from the keyboard
 
-Right-click a stop or a road and choose "New route from here", or press `N` and click it: you see the routes that use it
-and can start a new one there.
+Right-click a stop or a road and choose "New route from here". Or press `N` and click it: you see the routes that use it
+and can start a new one there. The route opens in edit mode at once, with its number and type in the Info tab. If you leave it
+before doing anything, it is dropped.
 "Continue by keyboard" goes on from the end of an open route.
 
 | Key | What it does |
@@ -70,7 +71,8 @@ and can start a new one there.
 | `Enter`, `Esc` | Finish, or leave without changes |
 
 Every circle on the map can be clicked too. Small ones are yards and service roads, which do not count as intersections
-unless existing routes use them. "Many" means at least a quarter of the routes on that road. Roads are split only when you finish.
+unless existing routes use them. "Many" means at least a quarter of the routes on that road. Roads are split only when you finish,
+and only where the route turns on to or off a road partway. The first and the last road stay whole.
 
 ## Names of routes
 

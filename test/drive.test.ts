@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildTown } from '../src/demo/town';
 import { buildFlow, drivenPath, Driver, type Choice } from '../src/model/drive';
 import { MODES } from '../src/model/modes';
-import { appendPath, countGaps } from '../src/model/paths';
+import { appendPath, countGaps, cutsFor } from '../src/model/paths';
 import { Router } from '../src/model/router';
 import { traceRoute } from '../src/model/trace';
 import { Dataset } from '../src/osm/dataset';
@@ -126,4 +126,18 @@ it('random drives give an unbroken route and leave every other route as it was',
     for (const [i, ns, g] of before) { expect(countGaps(traceRoute(d, d.relation(i)!))).toBeLessThanOrEqual(g); if (!g) expect(nodes(d, d.relation(i)!).join()).toBe(ns); }
   }
   expect(splits).toBeGreaterThan(80);
+});
+
+it('ending partway along a road does not split it, turning off partway does', () => {
+  const lay = (...picks: number[]) => {
+    const d = street(Rel(9, 'w1')), { dr, cs } = begin(d, [3, 0], 1); // from between 1 and 2, partway along Main
+    let c = cs.find(c => end(c) === 2)!, laid = c.edges.slice(0, c.near);
+    for (const to of picks) { c = dr.next([laid.at(-1)!]).find(c => end(c) === to)!; laid = [...laid, ...c.edges.slice(0, c.near)]; }
+    const path = drivenPath(d, laid)!, cuts = [...cutsFor(d, path, true)].map(([w, at]) => [w, at.map(i => d.way(w)!.nodes[i])]);
+    const id = d.change('x', tx => { const id = tx.create({ type: 'relation', tags: { type: 'route', route: 'bus' }, members: [] }); appendPath(tx, id, path, true); return id; });
+    expect(countGaps(traceRoute(d, d.relation(id)!))).toBe(0);
+    return { cuts, ways: ways(d, id).length, edits: d.edits.size };
+  };
+  expect(lay(3)).toEqual({ cuts: [], ways: 1, edits: 1 }); // stops at the crossing at 3, though Main goes on
+  expect(lay(3, 13)).toMatchObject({ cuts: [[1, [3]]], ways: 2 });
 });

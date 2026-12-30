@@ -23,15 +23,15 @@ export function Dialogs({ app }: { app: App }) {
     case 'save': return <Save app={app} close={close} />;
     case 'settings': return <SettingsForm app={app} close={close} />;
     case 'bulk': return <Bulk app={app} close={close} />;
-    case 'create': return <Create app={app} close={close} />;
     case 'opposite': return <Opposite app={app} d={d} close={close} />;
     case 'sync': return <Sync app={app} master={d.master} close={close} />;
     case 'segment': return <Segment app={app} route={d.route} close={close} />;
     case 'conflicts': return <Conflicts app={app} d={d} close={close} />;
     case 'split': return (
-      <Modal title={`Split ${count(d.roads.length, 'road')}?`} onClose={() => d.answer(false)} foot={<><button onClick={() => d.answer(false)}>Cancel</button><button className="main" onClick={() => d.answer(true)}>Split and continue</button></>}>
-        <p>{d.turns && `The route turns off partway along ${d.roads.length === 1 ? 'this road' : 'these roads'}. Splitting lets it use only the part it needs. `}Routes, areas and boundaries on the road keep both parts, and a turn restriction keeps the part at its junction.</p>
-        <ul className="plain">{d.roads.map((r, i) => <li key={i}><b>{r.name}</b> <small>{r.uses ? `used by ${r.uses}` : 'not used by any relation'}</small></li>)}</ul>
+      // Beside the map, not over it: the roads are marked there.
+      <Modal side title={`Split ${count(d.roads.length, 'road')}?`} onClose={() => d.answer(false)} foot={<><button onClick={() => d.answer(false)}>Cancel</button><button className="main" onClick={() => d.answer(true)}>Split and continue</button></>}>
+        <ul className="plain">{d.roads.map(r => <li key={r.way}><b>{r.name}</b>{r.cuts.some(c => c.cross) && <span>at {[...new Set(r.cuts.map(c => c.cross).filter(Boolean))].join(' and ')}</span>}<small>{r.uses ? `used by ${r.uses}` : 'not used by any relation'}</small></li>)}</ul>
+        <p>{d.turns ? `The route turns on to or off ${d.roads.length === 1 ? 'this road' : 'these roads'} partway, at the yellow ${d.roads.flatMap(r => r.cuts).length === 1 ? 'point' : 'points'} on the map. Splitting there lets it use only the part it needs. ` : 'It is split at the yellow point on the map. '}Routes, areas and boundaries on the road keep both parts, and a turn restriction keeps the part at its junction.</p>
       </Modal>
     );
   }
@@ -82,24 +82,6 @@ function Conflicts({ app, d, close }: { app: App; d: Extract<Dialog, { kind: 'co
       {d.list.map(c => { const e = (c.mine ?? c.theirs)!; return (
         <div className="note" key={c.key}><b>{title(e)}</b><p>{c.reasons.join(', ')}{c.theirs?.user && `. Last edited by ${c.theirs.user}`}</p>
           <div className="row">{c.theirs && <button onClick={() => app.settle(c, 'mine')}>Keep mine</button>}<button onClick={() => app.settle(c, 'theirs')}>{c.theirs ? 'Take theirs' : 'Drop my change'}</button></div></div>); })}
-    </Modal>
-  );
-}
-
-function Create({ app, close }: { app: App; close: () => void }) {
-  const [t, set] = useState<Tags>({ route: 'bus', ref: '', from: '', to: '', operator: '', network: '', colour: '' });
-  const f = (k: string, label: string, hint = '') => <div key={k}><label htmlFor={'new-' + k}>{label}</label><input id={'new-' + k} value={t[k]} placeholder={hint} onChange={e => set({ ...t, [k]: e.target.value })} /></div>;
-  const [own, setOwn] = useState<string | null>(null);
-  const clean = Object.fromEntries(Object.entries(t).map(([k, v]) => [k, v.trim()]).filter(([, v]) => v));
-  const name = (own ?? (clean.from && clean.to ? app.suggestName(clean) : '')).trim();
-  return (
-    <Modal title="New route" onClose={close} foot={<><button onClick={close}>Cancel</button><button className="main" onClick={() => app.createRoute(name ? { ...clean, name } : clean)}>Create</button></>}>
-      <p>Only the type is needed now. Next, click the platforms in travel order and the path is built along the roads.</p>
-      <div className="fields">
-        <div><label htmlFor="new-route">Type</label><select id="new-route" value={t.route} onChange={e => set({ ...t, route: e.target.value })}>{MODES.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</select></div>
-        {f('ref', 'Number')}{f('from', 'From', 'First stop')}{f('to', 'To', 'Last stop')}{f('operator', 'Operator')}{f('network', 'Network')}{f('colour', 'Colour', '#d1495b')}
-      </div>
-      <label htmlFor="new-name">Name</label><input id="new-name" value={own ?? name} onChange={e => setOwn(e.target.value)} placeholder="Filled in from the number, from and to" />
     </Modal>
   );
 }

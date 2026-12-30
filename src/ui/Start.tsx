@@ -1,7 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import type { App } from '../app';
 import type { Choice } from '../model/drive';
-import { MODES } from '../model/modes';
 import { keyOf } from '../osm/types';
 import { label } from './lang';
 import { count } from './parts';
@@ -26,21 +25,15 @@ export function driveKey(app: App, e: KeyboardEvent): boolean {
 }
 
 export function PickPanel({ app }: { app: App }) {
-  const p = app.picked, [ref, setRef] = useState('');
-  useEffect(() => setRef(''), [p?.type, p?.id]);
+  const p = app.picked;
   const close = () => (app.tool === 'pick' ? app.setTool('none') : app.unpick());
   const t = p && app.ds.get(keyOf(p.type, p.id))?.tags;
   return (
     <aside className="over" aria-label="Start on the map" onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } }}>
       <div className="row"><h2 className="grow">{p ? label(t ?? undefined) ?? (p.type === 'way' ? 'Unnamed road' : 'Unnamed stop') : 'Pick on map'}</h2><button className="quiet" onClick={close} aria-label="Back to all routes" title="Back to all routes (Esc)">✕</button></div>
-      {!p && <p>{app.view().zoom < 13 ? 'Zoom in to load roads and stops.' : 'Click a stop or a road to see its routes, and to start a new one there.'}</p>}
-      <label className="row">Route type<select value={app.startMode} onChange={e => app.setStartMode(e.target.value)}>{MODES.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</select></label>
+      {!p && <p>{app.view().zoom < 13 ? 'Zoom in to load roads and stops.' : 'Click a stop or a road to see its routes, or to start a new one there.'}</p>}
       {p && <>
-        <form className="row" onSubmit={e => { e.preventDefault(); app.startNew(ref); }}>
-          <input autoFocus key={p.type + p.id} aria-label="Number of the new route" placeholder="Number of a new route" value={ref} onChange={e => setRef(e.target.value)} />
-          <button className="main">Start here</button>
-        </form>
-        {p.type === 'way' && <button onClick={() => app.startSplit(p.id)}>Split this road</button>}
+        <button autoFocus key={p.type + p.id} onClick={() => app.newRoute(p)}>Create new route</button>
         <p>{p.routes.length ? `${count(p.routes.length, 'route')} ${p.routes.length === 1 ? 'uses' : 'use'} this ${p.type === 'way' ? 'road' : 'stop'}` : p.checking ? '' : `No routes use this ${p.type === 'way' ? 'road' : 'stop'} yet`}{p.checking && ' Checking with OSM…'}</p>
         <ul>{p.routes.map(id => { const r = app.ds.relation(id); return r && <li key={id}><RouteItem app={app} r={r} onOpen={() => app.open(id)} /></li>; })}</ul>
       </>}
@@ -58,7 +51,7 @@ export function DrivePanel({ app }: { app: App }) {
   };
   return (
     <section className="card" aria-label="Lay the route by keyboard">
-      <div className="row"><h2 className="grow">{v.steps.length || v.route !== null ? 'Where next?' : 'Which way does it go?'}</h2>{laid.length > 0 && <small>{km.toFixed(1)} km laid</small>}<button className="quiet" onClick={() => app.driveCancel()} aria-label="Cancel">✕</button></div>
+      <div className="row"><h2 className="grow">{v.steps.length || !v.start ? 'Where next?' : 'Which way does it go?'}</h2>{laid.length > 0 && <small>{km.toFixed(1)} km laid</small>}<button className="quiet" onClick={() => app.driveCancel()} aria-label="Cancel">✕</button></div>
       {v.choices.length ? <ul className="choices">{v.choices.map(c => {
         const busy = c.busy > 0 ? c.points.find(p => p.edges === c.busy) : undefined;
         return (
@@ -67,9 +60,9 @@ export function DrivePanel({ app }: { app: App }) {
             {busy && c.busy > c.near && <button onClick={() => app.driveOn(c.key, 'busy')}><kbd>⇧{c.key}</kbd><span>on to {where(c, c.busy)}<small>{busy.turning ? `${busy.turning} of ${count(busy.total, 'route')} turn there` : 'as far as routes go'}</small></span></button>}
           </li>
         );
-      })}</ul> : <p>{app.busy ? 'Loading roads…' : 'No road goes on from here. Step back, or finish.'}</p>}
+      })}</ul> : <p>{app.busy || app.reading ? 'Loading roads…' : laid.length || !v.start ? 'No road goes on from here. Step back, or finish.' : 'No road for this route type starts here. The type can be changed in the Info tab.'}</p>}
       <p className="keys">{v.choices.some(c => c.straight) && <><kbd>Space</kbd> straight on </>}<kbd>⇧</kbd> with a key: to where many routes turn</p>
-      {v.sure && <p className="warn">{km.toFixed(1)} km would be lost. Press Esc again to drop it, or Enter to keep it.</p>}
+      {v.sure && <p className="warn">{km.toFixed(1)} km would be lost. Do that again to drop it, or press Enter to keep it.</p>}
       <div className="row">
         <button className="main" disabled={!laid.length} onClick={() => app.driveFinish()}>Finish <kbd>Enter</kbd></button>
         <button disabled={!laid.length} onClick={() => app.driveBack()}>Back <kbd>⌫</kbd></button>

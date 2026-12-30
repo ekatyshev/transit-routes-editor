@@ -46,7 +46,7 @@ export function RouteList({ app, covered }: { app: App; covered: boolean }) {
         </div>
         {showModes && types.length > 0 && <div className="modes">{types.map(m => <button key={m.id} aria-pressed={app.modes.has(m.id)} title={count(m.routes, 'route')} style={{ '--c': m.color } as any} onClick={() => app.toggleMode(m.id)}><ModeIcon mode={m.id} />{m.label}</button>)}</div>}
       </section>
-      <div className="new"><button onClick={() => app.set({ dialog: { kind: 'create' } })}>+ New route</button></div>
+      <div className="new"><button onClick={() => app.newRoute()}>Create new route</button></div>
       <div className="row head">
         <label><input type="checkbox" checked={all} disabled={!rows.length} onChange={() => app.checkAll(all ? [] : rows.map(r => r.id))} />{app.checked.size ? `${app.checked.size} selected` : count(groups.length, 'route')}</label>
         <span className="grow" />

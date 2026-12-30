@@ -17,20 +17,24 @@ const lineTitle = (m: OsmRelation) => shown(m.tags, 'name') ?? `Line ${m.tags?.r
 /** A route_master that does not say its type is drawn like the route it belongs to. */
 const badgeOf = (m: OsmRelation, r: OsmRelation) => (modeOf(m.tags).id === 'other' ? { ...m, tags: { ...m.tags, route_master: r.tags?.route ?? '' } } : m);
 
-/** Done: what is typed in the tag form is kept, as if Apply had been pressed first. */
-export function finish(app: App) {
+/** Done: what is typed in the tag form is kept, as if Apply had been pressed first, and so are roads being laid. */
+export async function finish(app: App) {
   const form = document.querySelector<HTMLFormElement>('.panel form.tagedit');
   if (form?.querySelector('.bad')) return app.say('Two tags have the same key. Remove one of them first', 'error');
   if (form?.querySelector('button.main:not(:disabled)')) form.requestSubmit();
+  if (app.drive?.steps.length) { await app.driveFinish(); if (app.drive) return; }
   app.setEditing(false);
 }
 
+const isBlank = (r: OsmRelation) => r.id < 0 && r.members.length < 2 && !r.tags?.ref;
+
 type Tab = 'stops' | 'ways' | 'info';
 export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
-  const [tab, setTab] = useState<Tab>('stops'), [more, setMore] = useState(false);
+  const [tab, setTab] = useState<Tab>(isBlank(r) ? 'info' : 'stops'), [more, setMore] = useState(false);
   const stops = stopEntries(app.ds, r), legs = traceRoute(app.ds, r), issues = app.issuesOf(r.id), schema = guessSchema(app.ds, r), edit = app.editing;
   const master = masterOf(app.ds, r.id), siblings = (master?.members ?? []).filter(m => m.type === 'relation').map(m => app.ds.relation(m.ref)).filter((x): x is OsmRelation => !!x), unread = app.unreadVariants().length;
-  useEffect(() => { setMore(false); }, [r.id]);
+  // A route just made opens at its number and type.
+  useEffect(() => { setMore(false); if (isBlank(r)) setTab('info'); }, [r.id]);
   useEffect(() => { if (app.member !== null) setTab(stops.some(s => s.index === app.member) ? 'stops' : legs.some(l => l.index === app.member) ? 'ways' : tab); }, [app.member]);
   // Only when the download that follows selecting a route was cancelled or failed.
   const lack = app.busy || app.settling === r.id || app.filling === r.id ? 0 : app.missing(r.id).length;

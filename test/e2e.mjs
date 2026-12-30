@@ -119,7 +119,10 @@ try {
   await step('creates a route by clicking stops on the map', async () => {
     await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); await p.keyboard.press('Escape');
     await p.evaluate(() => app.flyTo([-0.014, -0.010, 0.014, 0.010])); await p.waitForTimeout(900);
-    await p.getByRole('button', { name: 'New route' }).click(); await p.getByLabel('Number').fill('99'); await p.getByRole('button', { name: 'Create', exact: true }).click(); await idle(); await p.waitForTimeout(800);
+    const all = await st(() => app.listed.length), edits = await st(() => app.ds.edits.size); await p.getByRole('button', { name: 'Create new route' }).click(); await p.waitForFunction(() => app.editing && app.selected < 0); assert.ok(await p.locator('#tag-ref').isVisible()); assert.equal(await p.locator('dialog').count(), 0); await shot('7-new');
+    // Left as it is, it goes away again.
+    await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); assert.equal(await st(() => app.selected), null); assert.equal(await st(() => app.listed.length), all); assert.equal(await st(() => app.ds.edits.size), edits);
+    await p.getByRole('button', { name: 'Create new route' }).click(); await p.waitForFunction(() => app.editing); await p.locator('#tag-ref').fill('99'); await p.getByRole('button', { name: 'Apply', exact: true }).click(); await idle(); await p.waitForTimeout(500);
     await p.evaluate(() => mapView.map.jumpTo({ center: [-0.0082, 0.0015], zoom: 15.05 })); await p.waitForTimeout(900); assert.ok(await st(() => app.closeUp));
     const pts = await st(() => { const n = app.stopNodes(), f = s => n.find(x => x.tags.name === s); return ['High / West', 'High / Chapel', 'High / School'].map(s => f(s)).map(n => [n.lon, n.lat]); });
     for (const q of pts) { const xy = await p.evaluate(q => window.mapView.map.project(q), q); const box = await p.locator('.map').boundingBox(); await p.mouse.click(box.x + xy.x, box.y + xy.y); await p.waitForTimeout(500); }
@@ -154,19 +157,21 @@ try {
     await p.waitForFunction(() => app.stopNodes().some(n => n.tags.name === 'Test Stop')); await p.getByRole('button', { name: 'Undo', exact: true }).click(); await p.waitForFunction(() => !app.stopNodes().some(n => n.tags.name === 'Test Stop'));
     const stop = await st(() => { const n = app.stopNodes().find(x => x.tags.name === 'Park / West'); return [n.lon, n.lat]; });
     { await settled(); const xy = await p.evaluate(q => mapView.map.project(q), stop), box = await p.locator('.map').boundingBox(); await p.mouse.move(box.x + xy.x + 1, box.y + xy.y); await p.waitForFunction(() => !document.querySelector('.stop-name').hidden); assert.equal(await p.locator('.stop-name').textContent(), 'Park / West'); await shot('29-stop-name'); await p.mouse.move(box.x + xy.x + 60, box.y + xy.y + 45); assert.ok(await p.locator('.stop-name').isHidden()); }
-    assert.deepEqual(await rightClick(stop), ['New route from here', 'Edit stop']); await shot('30-menu-stop'); await p.getByRole('menuitem', { name: 'New route from here' }).click(); await p.waitForFunction(() => app.picked?.type === 'node' && !app.picked.checking); await idle();
+    assert.deepEqual(await rightClick(stop), ['New route from here', 'Edit stop']); await shot('30-menu-stop'); await p.getByRole('menuitem', { name: 'New route from here' }).click(); await p.waitForFunction(() => app.tool === 'drive' && app.editing); await idle();
   });
   await step('lays a route from the keyboard', async () => {
-    await p.keyboard.type('55'); await p.keyboard.press('Enter'); await p.waitForFunction(() => app.drive?.choices.length === 2); await p.waitForTimeout(700); await shot('15-direction');
+    await p.waitForFunction(() => app.drive?.choices.length === 2); assert.equal(await st(() => app.route.members.length), 1);
+    { const c = await p.locator('.card').boundingBox(), r = await p.locator('.panel').boundingBox(); assert.ok(c.x + c.width <= r.x && r.x - c.x - c.width < 30); }
+    await p.locator('#tag-ref').fill('55'); await p.keyboard.press('Enter'); await p.waitForFunction(() => app.route.tags.ref === '55' && app.drive?.choices.length === 2); await p.evaluate(() => document.activeElement.blur()); await p.waitForTimeout(700); await shot('15-direction');
     const go = async k => { await p.keyboard.press(k); await p.waitForTimeout(700); };
     await go(await st(() => app.drive.choices.find(c => c.busy > c.near).key)); assert.equal(await st(() => app.drive.steps.length), 1); await shot('16-options');
     await go('Shift+Space'); await shot('17-busy'); await go('Backspace'); assert.equal(await st(() => app.drive.steps.length), 1);
     await go('Space');
     const side = await st(() => app.drive.choices.find(c => !c.straight && !c.uturn).key); await go('Digit' + side); await go('1');
     assert.equal(await st(() => app.drive.steps.length), 4); await shot('18-laid');
-    await go('Escape'); assert.ok(await p.locator('.card .warn').isVisible());
+    await go('Escape'); assert.ok(await p.locator('.card .warn').isVisible()); const turns = await st(() => { const e = app.drive.steps.flat(); return e.some((x, i) => i && x.way !== e[i - 1].way); }); assert.ok(turns);
     const want = await st(() => app.drive.steps.flat().reduce((s, e) => s + e.len, 0));
-    await go('Enter'); const ok = p.getByRole('button', { name: 'Split and continue' }); if (await ok.isVisible()) { await shot('19-split'); await ok.click(); }
+    await go('Enter'); const ok = p.getByRole('button', { name: 'Split and continue' }); if (await ok.isVisible()) { await p.waitForTimeout(700); assert.ok(await st(() => app.dialog.roads.every(r => r.cuts.length))); assert.ok(await st(() => mapView.map.queryRenderedFeatures({ layers: ['splitpts'] }).length > 0)); await shot('19-split'); await ok.click(); }
     await p.waitForFunction(() => app.tool === 'none' && app.route?.tags.ref === '55'); assert.ok(!(await gaps()));
     const got = await st(() => mapView.map.getSource('sel') && app.route.members.filter(m => m.type === 'way').length); assert.ok(got >= 2 && want > 100);
     assert.equal(await sound(), gapsBefore); await p.waitForTimeout(600); await shot('20-made');

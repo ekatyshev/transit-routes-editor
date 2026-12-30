@@ -11,14 +11,15 @@ const asMember = (ref: number): Member => ({ type: 'way', ref, role: '' });
 
 /**
  * Where ways must be cut for the path to use whole ways only.
- * `loose` leaves the first and last road uncut beyond the terminus, as mappers usually do.
+ * `loose` leaves the first and last road uncut beyond the terminus, as mappers usually do; with 'end' only the last one.
  */
-export function cutsFor(ds: Dataset, path: Path, loose: boolean): Map<number, number[]> {
+export type Loose = boolean | 'end';
+export function cutsFor(ds: Dataset, path: Path, loose: Loose): Map<number, number[]> {
   const cuts = new Map<number, number[]>();
   path.spans.forEach((s, k) => {
     const w = ds.way(s.way);
     if (!w || isClosed(w)) return;
-    const pts = [...(loose && k === 0 ? [] : [s.from]), ...(loose && k === path.spans.length - 1 ? [] : [s.to])]
+    const pts = [...(loose === true && k === 0 ? [] : [s.from]), ...(loose && k === path.spans.length - 1 ? [] : [s.to])]
       .filter(i => i > 0 && i < w.nodes.length - 1);
     if (pts.length) cuts.set(s.way, [...new Set([...(cuts.get(s.way) ?? []), ...pts])]);
   });
@@ -26,7 +27,7 @@ export function cutsFor(ds: Dataset, path: Path, loose: boolean): Map<number, nu
 }
 
 /** Split what needs splitting and return the ways of the path in travel order. */
-export function realisePath(tx: Tx, path: Path, loose: boolean): Member[] {
+export function realisePath(tx: Tx, path: Path, loose: Loose): Member[] {
   const ds = tx.ds, cuts = cutsFor(ds, path, loose), pieces = new Map<number, { id: number; a: number; b: number }[]>();
   for (const [way, at] of cuts) {
     const n = ds.way(way)!.nodes.length, ids = splitWay(tx, way, at);
@@ -113,9 +114,9 @@ export function applyGap(tx: Tx, id: number, plan: GapPlan) {
   tx.members(id, cur => cur.flatMap(m => (m.role === '\0hole' ? [...between, ...ms] : [m])));
 }
 
-/** Continue a route: the path goes after its last road, whole ways only, cut exactly where it starts and ends. */
-export function appendPath(tx: Tx, id: number, path: Path) {
-  const ms = realisePath(tx, path, false), r = tx.ds.relation(id)!, at = pathEnd(tx.ds, r), last = r.members[at - 1], w = tx.ds.way(ms[0]?.ref);
+/** Continue a route: the path goes after its last road, whole ways only. */
+export function appendPath(tx: Tx, id: number, path: Path, loose: Loose = false) {
+  const ms = realisePath(tx, path, loose), r = tx.ds.relation(id)!, at = pathEnd(tx.ds, r), last = r.members[at - 1], w = tx.ds.way(ms[0]?.ref);
   if (w && isRing(w) && last?.type === 'way' && last.ref === w.id) ms.shift(); // already on this roundabout
   tx.members(id, cur => [...cur.slice(0, at), ...ms, ...cur.slice(at)]);
 }

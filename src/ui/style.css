@@ -86,7 +86,7 @@ pre{background:var(--fill);padding:10px;max-height:220px;overflow:auto;font-size
 @media(max-width:1000px){.app,.app.has-route{grid-template:auto 45% 1fr/minmax(0,1fr) minmax(0,1fr)}.top{display:flex;justify-content:space-between;overflow-x:auto}main{grid-column:1/-1;grid-row:2}.list{grid-row:3;grid-column:1/-1}.over{grid-row:3;grid-column:1/-1}.has-route .list{grid-column:1}.has-route .panel{grid-row:3;grid-column:2}}
 @media(max-width:640px){.has-route .list{display:none}.has-route .panel{grid-column:1/-1}.top h1{display:none}.top{padding:6px 10px}.top button,.tag{flex:none}}
 @media(prefers-reduced-motion:reduce){.busy i{animation-duration:3s}}
-.card{position:absolute;left:12px;top:12px;width:310px;max-height:calc(100% - 60px);overflow:auto;background:#fff;border-radius:8px;box-shadow:0 6px 24px #14213d40;padding:12px;display:grid;gap:9px;align-content:start}
+.card{position:absolute;right:12px;top:12px;width:310px;max-height:calc(100% - 124px);overflow:auto;background:#fff;border-radius:8px;box-shadow:0 6px 24px #14213d40;padding:12px;display:grid;gap:9px;align-content:start}
 .card h2{font-size:17px;line-height:1.25}.card>p{color:var(--soft);font-size:14px}.card label{font-size:14px;font-weight:600;white-space:nowrap}
 .choices button{width:100%;display:flex;gap:9px;align-items:center;background:none;text-align:left;white-space:normal;padding:5px 4px;font-weight:550}.choices button:hover{background:var(--fill)}
 .choices li+li{border-top:1px solid var(--line)}
@@ -139,3 +139,9 @@ dialog .tabs{padding:0;margin:0 -20px;padding-inline:20px;position:sticky;top:-4
 @media(max-width:640px){.sync>li{grid-template-columns:1fr}}
 .panel nav>div>.item{padding-left:29px}.panel nav>.whole{padding-left:14px}
 .stop-edit>div:not(.row){display:grid;gap:4px}.stop-edit .row{justify-content:space-between}.stop-edit p{padding:0;color:var(--ink)}
+.card~.toasts{right:334px;top:12px}
+@media(max-width:640px){.card~.toasts{right:12px}}
+/* Shares its place with the panel of keys, and leaves the map clear to look at. */
+dialog.side{width:330px;margin:62px 382px auto auto;max-height:calc(100vh - 124px)}dialog.side::backdrop{background:transparent}dialog.side li{display:grid;padding:6px 0}dialog.side li b{overflow-wrap:anywhere}
+@media(max-width:1000px){dialog.side{margin:62px 12px auto auto}}
+dialog.side .plain small{margin:0}

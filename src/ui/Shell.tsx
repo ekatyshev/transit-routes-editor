@@ -168,7 +168,7 @@ function ContextMenu({ app, p, close, onStop }: { app: App; p: Pick; close: () =
   return (
     <div className="pop context" role="menu" ref={el} style={{ left: `min(${p.at.x + 2}px, calc(100% - 214px))`, top: `min(${p.at.y + 2}px, calc(100% - 150px))` }} onKeyDown={e => walk(e.nativeEvent)} onContextMenu={e => e.preventDefault()}>
       {on && <p className="what">{label(app.ds.get(keyOf(on.type, on.id))?.tags) ?? (p.stop ? 'Unnamed stop' : 'Unnamed road')}</p>}
-      {on && item('New route from here', () => { const n = on.type === 'node' ? app.ds.node(on.id) : undefined; app.startFrom(on.type, on.id, n ? [n.lon, n.lat] : p.lonlat); })}
+      {on && item('New route from here', () => { const n = on.type === 'node' ? app.ds.node(on.id) : undefined; app.newRoute({ type: on.type, id: on.id, at: n ? [n.lon, n.lat] : p.lonlat }); })}
       {p.stop && item('Edit stop', () => app.editStop(p.stop!.type, p.stop!.id))}
       {!p.stop && p.way !== undefined && item('Split', () => app.startSplit(p.way!))}
       {!p.stop && p.way !== undefined && item('Recalculate route from here', () => {}, 'Not available yet')}
