@@ -46,8 +46,8 @@ try {
     await p.locator('.stops .text').nth(2).click(); await p.waitForTimeout(700); await shot('1c-stops'); await p.keyboard.press('Escape'); await p.keyboard.press('Escape');
   });
   await step('drops the stop numbers when zoomed out', async () => {
-    await row('Bus 2').click(); await idle(); const seen = z => p.evaluate(async z => { const m = mapView.map; m.jumpTo({ zoom: z }); await new Promise(r => m.once('idle', r)); return ['selstops', 'selstops-n'].map(l => m.queryRenderedFeatures({ layers: [l] }).length > 0); }, z);
-    const z = await st(() => mapView.map.getZoom()); assert.deepEqual(await seen(11.9), [true, false]); await shot('1d-far'); assert.deepEqual(await seen(12.1), [true, true]); await p.evaluate(z => mapView.map.jumpTo({ zoom: z }), z); await p.waitForTimeout(500); await p.keyboard.press('Escape');
+    await row('Bus 2').click(); await idle(); const seen = (z, want) => p.evaluate(z => { mapView.map.stop(); mapView.map.jumpTo({ zoom: z }); }, z).then(() => p.waitForFunction(([z, want]) => Math.abs(mapView.map.getZoom() - z) < 0.01 && !mapView.map.isMoving() && ['selstops', 'selstops-n'].map(l => mapView.map.queryRenderedFeatures({ layers: [l] }).length > 0).join() === want, [z, want], { timeout: 8000 }));
+    const z = await st(() => mapView.map.getZoom()); await seen(11.9, 'true,false'); await shot('1d-far'); await seen(12.1, 'true,true'); await p.evaluate(z => mapView.map.jumpTo({ zoom: z }), z); await p.waitForTimeout(500); await p.keyboard.press('Escape');
   });
   await step('only looks at a route until Edit is pressed', async () => {
     await row('Bus 2').click(); await idle(); assert.equal(await st(() => app.editing), false); await p.waitForTimeout(700);
