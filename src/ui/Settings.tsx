@@ -26,7 +26,7 @@ function General({ app, s, set }: { app: App; s: Settings; set: Set }) {
   const web = s.server === 'live' ? 'https://www.openstreetmap.org' : 'https://master.apis.dev.openstreetmap.org';
   return <>
     <label htmlFor="server">Server</label>
-    <select id="server" value={s.server} onChange={e => set({ ...s, server: e.target.value as any })}><option value="live">OpenStreetMap{canSave('live') ? '' : ' (saving is off for now)'}</option><option value="sandbox">Practice server (separate test data)</option></select>
+    <select id="server" value={s.server} onChange={e => set({ ...s, server: e.target.value as any })}><option value="live">OpenStreetMap</option><option value="sandbox">Practice server (separate test data)</option></select>
     {canSave(s.server) && <><label htmlFor="cid">OAuth client ID for this server</label>
     <input id="cid" value={s.clientId[s.server]} onChange={e => set({ ...s, clientId: { ...s.clientId, [s.server]: e.target.value.trim() } })} />
     <p><small>Register an application at <a href={`${web}/oauth2/applications/new`} target="_blank" rel="noreferrer">{web.replace('https://', '')}</a> with redirect address <code>{redirectUri()}</code>, the permissions “Read user preferences” and “Modify the map”, and “Confidential application” unticked. Without it you can still edit and download the change file.</small></p></>}

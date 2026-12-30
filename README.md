@@ -100,7 +100,7 @@ disappears together with the text before it. See `src/model/names.ts`.
 ## Sign-in and saving
 
 **Saving to openstreetmap.org is switched off for now** (`LIVE_SAVING` in `src/osm/backend.ts`). Its data can be viewed and
-edited, and the change file downloaded, but only the practice server takes changes.
+edited, and the change file downloaded, but only the practice server takes changes. With the main server chosen, nothing in the editor mentions saving or signing in.
 
 Without sign-in you can do everything except save; the change file can be downloaded and uploaded with JOSM.
 To save directly, register an OAuth 2 application on openstreetmap.org (My Settings, OAuth 2 applications):

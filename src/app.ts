@@ -1018,7 +1018,7 @@ export class App {
     const how = await this.edit(this.ds.parents(type, id).map(r => r.id), 'Delete stop', tx => deleteStop(tx, type, id));
     if (!how) return;
     this.stopEdit = null; this.set({ member: null, chosen: new Set() });
-    this.say(`Deleted ${name}${how === 'untagged' ? `. ${type === 'node' ? 'Its point stays, because it is part of a road' : 'Its shape stays, because it is also something else'}` : ''}. Nothing changes in OSM until you save`);
+    this.say(`Deleted ${name}${how === 'untagged' ? `. ${type === 'node' ? 'Its point stays, because it is part of a road' : 'Its shape stays, because it is also something else'}` : ''}${this.canSave ? '. Nothing changes in OSM until you save' : ''}`);
   }
   /** `names` holds name, name:en and so on. For a new stop it is part of the same step, so that one Undo takes the stop back. */
   nameStop(type: OsmElement['type'], id: number, names: Tags) {
@@ -1215,7 +1215,7 @@ export class App {
       }
       tx.remove('relation', id);
     });
-    this.say('Route marked for deletion. Nothing changes in OSM until you save');
+    this.say(`Route marked for deletion${this.canSave ? '. Nothing changes in OSM until you save' : ''}`);
   }
   newMaster(ids: number[]) { return this.edit(ids, 'Create route_master', tx => createMaster(tx, ids)); }
 

@@ -56,21 +56,21 @@ function Save({ app, close }: { app: App; close: () => void }) {
   return (
     <Modal wide title="Review changes" onClose={close} foot={<>
       <button className="danger" onClick={() => app.discardAll()}>Discard all</button><span className="grow" />
-      {demo ? <button onClick={() => setOsc(osc ? null : app.osc())}>{osc ? 'Hide' : 'Show'} change file</button> : <button onClick={file}>Download .osc</button>}
-      {!app.canSave ? <button className="main" disabled>Saving is off</button> : ready ? <button className="main" disabled={!!bad.length || !comment.trim() || !!app.busy} onClick={() => app.save(comment.trim(), source.trim())}>{app.busy ?? (demo ? 'Save to the sample' : app.backend.name === 'sandbox' ? 'Save to practice server' : 'Save to OpenStreetMap')}</button>
+      {demo ? <button onClick={() => setOsc(osc ? null : app.osc())}>{osc ? 'Hide' : 'Show'} change file</button> : <button className={app.canSave ? '' : 'main'} onClick={file}>Download .osc</button>}
+      {!app.canSave ? null : ready ? <button className="main" disabled={!!bad.length || !comment.trim() || !!app.busy} onClick={() => app.save(comment.trim(), source.trim())}>{app.busy ?? (demo ? 'Save to the sample' : app.backend.name === 'sandbox' ? 'Save to practice server' : 'Save to OpenStreetMap')}</button>
         : <button className="main" onClick={() => (app.canSignIn ? app.login() : app.set({ dialog: { kind: 'settings' } }))}>Sign in to save</button>}
     </>}>
-      {!app.canSave && <div className="note">Saving to OpenStreetMap is switched off for now. To try saving, choose the practice server in Settings.</div>}
+      {!app.canSave && <div className="note">Your changes are kept in this browser. Download them as a change file to open them in JOSM.</div>}
       {bad.length > 0 && <div className="note bad"><b>OSM would refuse this:</b><ul>{bad.map((b, i) => <li key={i}>{b.name}: {b.text}</li>)}</ul></div>}
       {([['Added', s.created], ['Changed', s.modified], ['Deleted', s.deleted]] as const).map(([t, els]) => els.length > 0 && (
         <details key={t} open><summary>{t} <b>{els.length}</b></summary><ul className="changes">{els.slice(0, 200).map(e => { const b = app.ds.base.get(elKey(e)); return <li key={elKey(e)}>{title(e)}{t === 'Changed' && <ul>{diffTags(b?.tags, e.tags)}{members(e)}{e.type === 'way' && b?.type === 'way' && b.nodes.length !== e.nodes.length && <li>shortened by a split</li>}</ul>}</li>; })}</ul></details>
       ))}
       {osc && <pre>{osc.replace(/></g, '>\n<').slice(0, 20000)}</pre>}
-      <label htmlFor="comment">What did you change, and why?</label>
+      {app.canSave && <><label htmlFor="comment">What did you change, and why?</label>
       <textarea id="comment" rows={3} maxLength={255} value={comment} onChange={e => setTyped(e.target.value)} placeholder="Update route 21 after the detour on Mill Lane" />
       {typed !== null && typed !== auto ? <button className="link" onClick={() => setTyped(null)}>Use the automatic description</button> : <small>Written from your changes. Add the reason if it is not obvious.</small>}
       <label htmlFor="source">Source</label>
-      <input id="source" maxLength={255} value={source} onChange={e => setSource(e.target.value)} placeholder="survey, operator website, local knowledge" />
+      <input id="source" maxLength={255} value={source} onChange={e => setSource(e.target.value)} placeholder="survey, operator website, local knowledge" /></>}
     </Modal>
   );
 }

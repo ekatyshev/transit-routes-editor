@@ -107,7 +107,6 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
           <h1>Transit Routes Editor</h1>
           {demo && <span className="tag">Sample town, not real data</span>}
           {app.backend.name === 'sandbox' && <span className="tag">Practice server</span>}
-          {!app.canSave && <span className="tag" title="Saving to OpenStreetMap is switched off for now. Choose the practice server in Settings to save">Saving is off</span>}
         </div>
         <div>
           <button className="quiet icon" disabled={!stepBack} onClick={() => app.undo()} aria-label="Undo" title={stepBack ? `Undo: ${stepBack}` : 'Undo'}>{UNDO}</button>
