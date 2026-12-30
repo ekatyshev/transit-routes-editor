@@ -1,3 +1,4 @@
+import { isRest } from '../model/reroute';
 import type { Dataset } from './dataset';
 import { elKey, keyOf, parseKey, type Key, type Kind, type OsmElement } from './types';
 
@@ -19,6 +20,7 @@ export interface ChangeSummary { created: OsmElement[]; modified: OsmElement[]; 
 export function summarise(ds: Dataset): ChangeSummary {
   const out: ChangeSummary = { created: [], modified: [], deleted: [] };
   for (const [k, e] of ds.edits) {
+    if (isRest(e)) continue; // only a note of this editor
     if (!e) { const b = ds.base.get(k); if (b) out.deleted.push(b); } else (e.id < 0 ? out.created : out.modified).push(e);
   }
   const order: Record<Kind, number> = { node: 0, way: 1, relation: 2 };

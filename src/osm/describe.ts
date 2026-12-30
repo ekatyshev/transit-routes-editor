@@ -68,7 +68,7 @@ function write(ds: Dataset, room: number): string {
   if (stops) out.push(`add ${many(stops, 'stop')}`);
   // A stop on a road is deleted by taking its tags off.
   const was = (e: OsmElement) => ds.base.get(keyOf(e.type, e.id))?.tags, touched = s.modified.filter(e => e.type !== 'relation' && isStop(was(e)) && JSON.stringify(was(e)) !== JSON.stringify(e.tags));
-  const kept = touched.filter(e => isStop(e.tags)), lost = touched.length - kept.length + s.deleted.filter(e => e.type === 'node' && isStop(e.tags)).length;
+  const kept = touched.filter(e => isStop(e.tags)), lost = touched.length - kept.length + s.deleted.filter(e => isStop(e.tags)).length;
   const named = kept.every(e => { const a = was(e)!, b = e.tags ?? {}; return Object.keys({ ...a, ...b }).every(k => a[k] === b[k] || /^name(:|$)/.test(k)); });
   if (kept.length) out.push(`update ${named ? 'name' : 'tags'} of ${many(kept.length, 'stop')}`);
   if (lost) out.push(`delete ${many(lost, 'stop')}`);

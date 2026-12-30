@@ -12,7 +12,7 @@ export const RouteLabel = ({ r, plain }: { r: OsmRelation; plain?: boolean }) =>
   <span className="t" title={[routeTitle(r), [modeOf(r.tags).label, shown(r.tags, 'operator')].filter(Boolean).join(' · ')].join('\n')}>{routeTitle(r)}</span>
 </>;
 
-const PEN = icon('M4 16l.8-3.400L13.200 4.200a1.700 1.700 0 0 1 2.600 2.600L7.400 15.200zM11.800 5.600l2.600 2.600');
+export const PEN = icon('M4 16l.8-3.400L13.200 4.200a1.700 1.700 0 0 1 2.600 2.600L7.400 15.200zM11.800 5.600l2.600 2.600');
 /** Buttons that show while a row is pointed at. */
 export const Actions = ({ app, id, name }: { app: App; id: number; name: string }) => (
   <span className="hover-acts">

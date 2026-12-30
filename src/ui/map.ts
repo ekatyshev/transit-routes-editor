@@ -54,8 +54,7 @@ export class MapView {
 
   private setup(onPick: (p: Pick) => void) {
     const m = this.map;
-    m.addImage('arrow', arrow(), { sdf: true, pixelRatio: 2 });
-    for (const s of ['base', 'area', 'routes', 'use', 'hover', 'roads', 'range', 'sel', 'gaps', 'stops', 'selstops', 'drive', 'drivepts', 'drivekeys', 'splitpts']) m.addSource(s, { type: 'geojson', data: fc() });
+    for (const s of ['base', 'area', 'routes', 'use', 'hover', 'roads', 'range', 'old', 'sel', 'gaps', 'stops', 'selstops', 'drive', 'drivepts', 'drivekeys', 'splitpts']) m.addSource(s, { type: 'geojson', data: fc() });
     const L = (id: string, source: string, type: string, paint: any, layout: any = {}, filter?: any) => m.addLayer({ id, source, type, paint, layout: { ...(type === 'line' ? { 'line-cap': 'round', 'line-join': 'round' } : {}), ...layout }, ...(filter && { filter }) } as any);
     L('base-case', 'base', 'line', { 'line-color': '#c9cdc2', 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 2, 18, ['*', 22, ['get', 'w']]] });
     L('base-line', 'base', 'line', { 'line-color': '#ffffff', 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 1, 18, ['*', 18, ['get', 'w']]] });
@@ -68,9 +67,10 @@ export class MapView {
     L('range', 'range', 'line', { 'line-color': '#ffc93c', 'line-width': byZoom(9, 18) });
     // Each leg is drawn beside the road on the side traffic uses; repeats move further out.
     const offset = ['interpolate', ['linear'], ['zoom'], 11, 0, 14, ['*', ['get', 'off'], 3], 18, ['*', ['get', 'off'], 7]];
+    L('old', 'old', 'line', { 'line-color': ['get', 'color'], 'line-width': byZoom(3, 5.5), 'line-offset': offset });
     L('sel-case', 'sel', 'line', { 'line-color': '#fff', 'line-width': byZoom(5, 9), 'line-offset': offset });
     L('sel', 'sel', 'line', { 'line-color': ['get', 'color'], 'line-width': byZoom(3, 5.5), 'line-offset': offset });
-    L('sel-arrow', 'sel', 'symbol', { 'icon-color': '#fff' }, { 'icon-image': 'arrow', 'symbol-placement': 'line', 'symbol-spacing': 90, 'icon-size': SIZE, 'icon-offset': ['interpolate', ['linear'], ['zoom'], 11, ['literal', [0, 0]], 14, ['array', 'number', 2, ['get', 's14']], 18, ['array', 'number', 2, ['get', 's18']]], 'icon-allow-overlap': true, 'icon-rotation-alignment': 'map' });
+    L('sel-arrow', 'sel', 'symbol', {}, { 'icon-image': ['get', 'arrow'], 'symbol-placement': 'line', 'symbol-spacing': 90, 'icon-size': SIZE, 'icon-offset': ['interpolate', ['linear'], ['zoom'], 11, ['literal', [0, 0]], 14, ['array', 'number', 2, ['get', 's14']], 18, ['array', 'number', 2, ['get', 's18']]], 'icon-allow-overlap': true, 'icon-rotation-alignment': 'map' });
     m.setLayerZoomRange('sel-arrow', 14, 24);
     L('gaps', 'gaps', 'line', { 'line-color': '#d00000', 'line-width': 3, 'line-dasharray': [1, 2] });
     L('stops', 'stops', 'circle', { 'circle-radius': byZoom(2, 6), 'circle-color': ['case', ['get', 'platform'], '#fff', '#303240'], 'circle-stroke-color': '#303240', 'circle-stroke-width': 1.8 });
@@ -86,7 +86,7 @@ export class MapView {
     L('drive-far', 'drive', 'line', { 'line-color': '#303240', 'line-width': byZoom(3, 5), 'line-dasharray': [0.1, 2] }, {}, part('far'));
     L('drive-near-case', 'drive', 'line', { 'line-color': '#fff', 'line-width': byZoom(6, 10) }, {}, part('near'));
     L('drive-near', 'drive', 'line', { 'line-color': '#303240', 'line-width': byZoom(3.5, 6) }, {}, part('near'));
-    L('drive-pts', 'drivepts', 'circle', { 'circle-radius': ['match', ['get', 'kind'], 'minor', 4, 'pass', 5.5, 'near', 7, 'busy', 8, 'far', 14, 9], 'circle-color': ['match', ['get', 'kind'], 'head', ['get', 'color'], 'busy', '#ffc93c', 'far', '#ffc93c', '#fff'], 'circle-stroke-color': ['match', ['get', 'kind'], 'head', '#fff', '#303240'], 'circle-stroke-width': ['match', ['get', 'kind'], 'minor', 1.5, 2.5] });
+    L('drive-pts', 'drivepts', 'circle', { 'circle-radius': ['match', ['get', 'kind'], 'minor', 4, 'pass', 5.5, 'near', 7, 'busy', 8, 'far', 14, 'join', 11, 9], 'circle-color': ['match', ['get', 'kind'], 'head', ['get', 'color'], 'busy', '#ffc93c', 'far', '#ffc93c', 'join', '#ffc93c', '#fff'], 'circle-stroke-color': ['match', ['get', 'kind'], 'head', '#fff', '#303240'], 'circle-stroke-width': ['match', ['get', 'kind'], 'minor', 1.5, 2.5] });
     L('drive-turns', 'drivepts', 'symbol', { 'text-color': '#303240' }, { 'text-field': ['concat', '⇧', ['get', 'key']], 'text-size': 14, 'text-font': ['Overpass Variable', 'sans-serif'], 'text-allow-overlap': true }, ['==', ['get', 'kind'], 'far']);
     L('drive-keys', 'drivekeys', 'circle', { 'circle-radius': 14, 'circle-color': '#303240', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 });
     L('drive-keys-n', 'drivekeys', 'symbol', { 'text-color': '#ffc93c' }, { 'text-field': ['get', 'key'], 'text-size': 16, 'text-font': ['Overpass Variable', 'sans-serif'], 'text-allow-overlap': true });
@@ -103,14 +103,14 @@ export class MapView {
       return far(stop) < far(sel) - 1 ? { stop } : { sel, stop };
     };
     m.on('click', e => {
-      const p = e.point, tool = this.app.tool, { sel, stop } = stopAt(p, 4, 2);
-      const roads = tool === 'pick' ? near(p, ['roads'], 6) : tool === 'none' ? near(p, ['roads', 'sel'], 5) : [];
+      const p = e.point, tool = this.app.tool, free = this.free, { sel, stop } = stopAt(p, 4, 2);
+      const roads = tool === 'pick' ? near(p, ['roads'], 6) : free ? near(p, ['roads', 'old', 'sel'], 5) : [];
       const cut = tool === 'split' ? near(p, ['splitpts'], 5).map(f => ({ f, q: m.project((f.geometry as any).coordinates) })).sort((a, b) => Math.hypot(a.q.x - p.x, a.q.y - p.y) - Math.hypot(b.q.x - p.x, b.q.y - p.y))[0]?.f : undefined;
-      const own = tool === 'none' ? near(p, ['sel'], 4).map(f => ({ way: f.properties.way as number, index: f.properties.index as number })) : [];
+      const own = free ? near(p, ['sel'], 4).map(f => ({ way: f.properties.way as number, index: f.properties.index as number })) : [];
       const d = (near(p, ['drive-keys'], 1)[0] ?? near(p, ['drive-pts'], 4).find(f => f.properties.key !== undefined))?.properties as any;
       const s = (sel ?? stop)?.properties as any;
       // Zoomed out only the routes are drawn, and the road under the click is one of theirs.
-      const road = tool === 'none' && !roads.length ? near(p, ['routes'], 5).map(f => f.properties.way as number) : [];
+      const road = free && !roads.length ? near(p, ['routes'], 5).map(f => f.properties.way as number) : [];
       onPick({
         road: road.length ? this.closest([e.lngLat.lng, e.lngLat.lat], road) : undefined,
         at: { x: p.x, y: p.y }, lonlat: [e.lngLat.lng, e.lngLat.lat],
@@ -125,10 +125,10 @@ export class MapView {
     const menu = (x: number, y: number, r: number) => {
       const c = box.getBoundingClientRect(), p = { x: x - c.left, y: y - c.top }, l = m.unproject([p.x, p.y]), at: LonLat = [l.lng, l.lat];
       const { sel, stop } = stopAt({ x: p.x, y: p.y }, r, 2), s = (sel ?? stop)?.properties as any;
-      let ways = s ? [] : near(p, ['roads', 'sel'], r + 1).map(f => f.properties.way as number);
+      let ways = s ? [] : near(p, ['roads', 'old', 'sel'], r + 1).map(f => f.properties.way as number);
       // Zoomed out only whole routes are drawn, so the road is one of theirs.
       if (!s && !ways.length) ways = near(p, ['routes'], r + 1).map(f => f.properties.way as number);
-      this.onMenu({ at: p, lonlat: at, own: [], stop: s && { type: s.type, id: s.ref }, way: ways.length ? this.closest(at, ways) : undefined });
+      this.onMenu({ at: p, lonlat: at, own: near(p, ['sel'], r).map(f => ({ way: f.properties.way as number, index: f.properties.index as number })), stop: s && { type: s.type, id: s.ref }, way: ways.length ? this.closest(at, ways) : undefined });
     };
     box.addEventListener('contextmenu', e => { e.preventDefault(); if (!timer && Date.now() - pressed > 1000) menu(e.clientX, e.clientY, 4); });
     const stop = () => { clearTimeout(timer); timer = 0; };
@@ -149,7 +149,7 @@ export class MapView {
       const at = hovers.matches && !m.isMoving() ? stopAt(e.point, 3, 0) : undefined, f = at?.sel ?? at?.stop, s = f?.properties as any;
       tip.hidden = !s;
       if (f) { const q = m.project((f.geometry as any).coordinates); tip.textContent = label(this.app.ds.get(keyOf(s.type, s.ref))?.tags) ?? 'Unnamed stop'; tip.style.left = `${q.x}px`; tip.style.top = `${q.y - (f.layer.id === 'stops' ? 10 : 16)}px`; }
-      const t = this.app.tool, hit = near(e.point, t === 'drive' ? ['drive-keys', 'drive-pts'] : t === 'pick' ? ['stops', 'roads'] : t === 'newstop' ? [] : t === 'split' ? ['splitpts'] : ['selstops', 'selstops-n', 'stops', ...(t === 'none' ? ['routes', 'roads', 'sel'] : [])], 4);
+      const t = this.app.tool, hit = near(e.point, t === 'drive' ? ['drive-keys', 'drive-pts', ...(this.free ? ['old', 'roads', 'selstops', 'selstops-n', 'stops'] : [])] : t === 'pick' ? ['stops', 'roads'] : t === 'newstop' ? [] : t === 'split' ? ['splitpts'] : ['selstops', 'selstops-n', 'stops', ...(t === 'none' ? ['routes', 'roads', 'sel'] : [])], 4);
       m.getCanvas().style.cursor = t === 'newstop' ? 'crosshair' : hit.length ? 'pointer' : '';
     });
     m.on('movestart', () => { this.app.moving = true; });
@@ -158,6 +158,8 @@ export class MapView {
     this.app.emit();
     this.app.loadForTool(); this.app.fetchHere();
   }
+  /** Roads and stops can be clicked: no tool is on, or a route is being rerouted. */
+  private get free() { return this.app.tool === 'none' || !!this.app.drive?.reroute; }
   private closest(p: LonLat, ways: number[]): number {
     const q = this.map.project(p);
     const d = (w: number) => { const c = wayCoords(this.app.ds, w).map(x => this.map.project(x)); let b = Infinity; for (let i = 1; i < c.length; i++) { const dx = c[i].x - c[i - 1].x, dy = c[i].y - c[i - 1].y, t = Math.max(0, Math.min(1, ((q.x - c[i - 1].x) * dx + (q.y - c[i - 1].y) * dy) / (dx * dx + dy * dy || 1))); b = Math.min(b, Math.hypot(q.x - c[i - 1].x - t * dx, q.y - c[i - 1].y - t * dy)); } return b; };
@@ -192,7 +194,7 @@ export class MapView {
 
     if (this.last.area !== app.area) { this.last.area = app.area; this.put('area', app.area?.outline ? [{ type: 'Feature', geometry: app.area.outline, properties: {} }] : []); }
 
-    const mode = modeOf({ route: app.toolMode }), idle = app.tool === 'none' && app.closeUp, any = (idle && !app.editing) || app.tool === 'pick', rk = app.tool === 'pick' || idle ? `${ds.rev}|${any ? '*' : mode.id}` : '';
+    const mode = modeOf({ route: app.toolMode }), idle = this.free && app.closeUp, any = (idle && !app.editing) || app.tool === 'pick', rk = app.tool === 'pick' || idle ? `${ds.rev}|${any ? '*' : mode.id}` : '';
     m.setPaintProperty('roads', 'line-color', idle ? ROADS_IDLE : ROADS);
     if (rk !== this.last.roads) {
       this.last.roads = rk;
@@ -204,7 +206,7 @@ export class MapView {
       this.put('stops', !wantStops ? [] : app.stopNodes().map(n => point([n.lon, n.lat], { type: 'node', ref: n.id, platform: n.tags!.public_transport !== 'stop_position' })));
     }
     const ask = app.dialog?.kind === 'split' ? app.dialog.roads : [];
-    const k2 = `${ds.rev}|${app.selected}|${app.member}|${[...app.chosen]}|${app.leftHand}|${app.picked?.type}${app.picked?.id}|${app.splitting}|${ask.map(r => r.way)}|${app.drive?.laid.at(-1)?.stand.node}`;
+    const k2 = `${ds.rev}|${app.selected}|${app.member}|${[...app.chosen]}|${app.leftHand}|${app.picked?.type}${app.picked?.id}|${app.splitting}|${ask.map(r => r.way)}|${app.drive?.laid.at(-1)?.stand.node}|${app.rest?.id}`;
     if (k2 !== this.last.sel) { this.last.sel = k2; this.renderSelected(); }
     this.renderDrive();
     const pk = ask.length ? `ask|${ask.map(r => r.way)}` : app.splitting === null ? '' : `${ds.rev}|${app.splitting}`;
@@ -226,8 +228,10 @@ export class MapView {
       keys.push(point(this.along(join(c.edges.slice(0, c.near)), last || !v.start ? 46 : Infinity), { key: c.key, edges: c.near }));
     }
     const head = last ? ds.coord(last.stand.node) : v.start?.at ?? v.choices[0]?.edges[0].coords[0];
+    const j = v.reroute ? app.join() : null;
     if (head) pts.push(point(head, { kind: 'head', color }));
-    this.put('drive', lines); this.put('drivepts', pts.sort((a, b) => Number(a.properties.kind === 'far') - Number(b.properties.kind === 'far'))); this.put('drivekeys', keys);
+    if (j?.at) pts.push(point(j.at, { kind: 'join', key: 'join', edges: 0 }));
+    this.put('drive', lines); this.put('drivepts', pts.sort((a, b) => Number(a.properties.kind === 'far' || a.properties.kind === 'join') - Number(b.properties.kind === 'far' || b.properties.kind === 'join'))); this.put('drivekeys', keys);
   }
   /** The point that many pixels along a line; on a short line, just before its end. */
   private along(c: LonLat[], px: number): LonLat {
@@ -247,11 +251,16 @@ export class MapView {
     if (!this.marks.has(id)) { this.marks.add(id); if (this.map.hasImage(id)) this.map.removeImage(id); this.map.addImage(id, stopMark(n, color, on), { pixelRatio: MARK }); }
     return id;
   }
+  private arrow(color: string): string {
+    const id = 'arrow ' + color;
+    if (!this.map.hasImage(id)) this.map.addImage(id, arrowMark(color), { pixelRatio: MARK });
+    return id;
+  }
   private renderSelected() {
     const { app } = this, ds = app.ds, r = app.route;
     const ask = app.dialog?.kind === 'split' ? app.dialog.roads.map(r => wayCoords(ds, r.way)).filter(c => c.length > 1).map(c => line(c, {})) : [];
     if (!r) {
-      for (const s of ['sel', 'gaps', 'selstops', 'range']) this.put(s, []);
+      for (const s of ['old', 'sel', 'gaps', 'selstops', 'range']) this.put(s, []);
       const cut = app.splitting !== null ? wayCoords(ds, app.splitting) : [];
       if (cut.length > 1) this.put('range', [line(cut, {})]);
       const p = app.picked;
@@ -266,11 +275,12 @@ export class MapView {
     });
     // While roads are being laid, what the last one has beyond the end of the step is drawn faintly.
     const stand = app.drive?.laid.at(-1)?.stand, end = legs.at(-1), seat = stand && end && !end.missing ? seatOf(ds, r, stand) : null;
-    this.put('sel', legs.filter(l => !l.missing).flatMap(l => { const off = side * (0.8 + l.lane * 1.6); const props = { way: l.way, index: l.index, color, off, s14: [0, (off * 3) / SIZE], s18: [0, (off * 7) / SIZE] }, at = l === end && seat ? l.nodes.lastIndexOf(stand!.node) : -1;
+    this.put('sel', legs.filter(l => !l.missing).flatMap(l => { const off = side * (0.8 + l.lane * 1.6); const props = { way: l.way, index: l.index, color, arrow: this.arrow(color), off, s14: [0, (off * 3) / SIZE], s18: [0, (off * 7) / SIZE] }, at = l === end && seat ? l.nodes.lastIndexOf(stand!.node) : -1;
       if (at < 1 || at > l.nodes.length - 2) return [line(legCoords(ds, l), props)];
       const c = (n: number[]) => n.map(i => ds.coord(i)).filter(Boolean) as LonLat[];
       const parts = [l.nodes.slice(at), l.nodes.slice(0, at + 1)], [rest, done] = l.dir === seat!.dir ? parts : parts.reverse(); // a single road is read the same way whichever end it is entered from
-      return [line(c(rest), { ...props, color: mix(color) }), line(c(done), props)]; }));
+      return [line(c(rest), { ...props, color: mix(color), arrow: this.arrow(mix(color)) }), line(c(done), props)]; }));
+    this.put('old', app.oldRoads().filter(l => !l.missing).map(l => { const off = side * (0.8 + l.lane * 1.6); return line(legCoords(ds, l), { way: l.way, color: mix(color), off }); }));
     this.put('gaps', gaps);
     const cutting = app.splitting !== null ? wayCoords(ds, app.splitting) : [];
     this.put('range', ask.length ? ask : cutting.length > 1 ? [line(cutting, {})] : legs.filter(l => !l.missing && (app.chosen.size ? app.chosen.has(l.index) : l.index === app.member)).map(l => line(legCoords(ds, l), {})));
@@ -295,8 +305,11 @@ function stopMark(n: string, color: string, on: boolean) {
   [...n].forEach((d, i) => { x.fillText(d, at, radius + (box.actualBoundingBoxAscent - box.actualBoundingBoxDescent) / 2); at += w[i] + gap; });
   return x.getImageData(0, 0, s, s);
 }
-function arrow() {
-  const s = 28, c = document.createElement('canvas'); c.width = c.height = s;
-  const x = c.getContext('2d')!; x.beginPath(); x.moveTo(10, 8); x.lineTo(19, 14); x.lineTo(10, 20); x.lineTo(13, 14); x.closePath(); x.fill();
+/** A triangle in the route's colour, wider than the line and with a white border, so that it stands out from the line and the map alike. */
+function arrowMark(color: string) {
+  const w = 14, s = w * MARK, c = document.createElement('canvas'); c.width = c.height = s;
+  const x = c.getContext('2d')!; x.scale(MARK, MARK); x.lineJoin = 'round';
+  x.beginPath(); x.moveTo(3.2, 2.6); x.lineTo(11.4, 7); x.lineTo(3.2, 11.4); x.closePath();
+  x.strokeStyle = '#fff'; x.lineWidth = 3.4; x.stroke(); x.fillStyle = x.strokeStyle = color; x.lineWidth = 0.8; x.stroke(); x.fill();
   return x.getImageData(0, 0, s, s);
 }

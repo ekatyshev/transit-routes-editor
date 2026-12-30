@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { App } from '../app';
 import { colorOf, modeOf } from '../model/modes';
 import { ModeIcon } from './ModeIcon';
@@ -31,6 +31,17 @@ export function Modal({ title, onClose, children, foot, wide, side }: { side?: b
       {foot && <footer>{foot}</footer>}
     </dialog>
   );
+}
+/** A menu under its button. It closes with Escape, and with a click anywhere else. */
+export function useMenu() {
+  const [open, setOpen] = useState(false), menu = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const out = (e: Event) => { const t = e.target as Node; if (!menu.current?.contains(t) && !button.current?.contains(t)) setOpen(false); }, esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(false); button.current?.focus(); } };
+    window.addEventListener('pointerdown', out, true); window.addEventListener('keydown', esc);
+    return () => { window.removeEventListener('pointerdown', out, true); window.removeEventListener('keydown', esc); };
+  }, [open]);
+  return { open, menu, button, close: () => setOpen(false), toggle: () => setOpen(!open) };
 }
 /** The only sign of loading in the app. */
 export const Spinner = () => <i className="spinner" aria-hidden="true" />;

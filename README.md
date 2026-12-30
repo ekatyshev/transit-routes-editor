@@ -20,7 +20,7 @@ npm run e2e                            # the whole app in Chrome, on the sample 
 
 ## Clicking on the map
 
-From zoom 13 routes are fetched by themselves a moment after the map stops. Between 10 and 13 "Show routes in this area" fetches them, and further out nothing is fetched for the view. Around a chosen administrative unit the list stays that of the unit.
+From zoom 13 routes are fetched by themselves a moment after the map stops (15 on the practice server, which returns everything in the view, and closer still where that was too much). Further out, up to zoom 10 (12), "Show routes in this area" fetches them, and further out nothing is fetched for the view. Around a chosen administrative unit the list stays that of the unit.
 
 A click on a road first asks OSM for every route that uses it. They are listed on the left, also when there is only one, and a route opens when it is chosen there.
 
@@ -78,6 +78,15 @@ Every circle on the map can be clicked too. Small ones are yards and service roa
 unless existing routes use them. "Many" means at least a quarter of the routes on that road. Every key press adds its
 roads to the route at once. A road is split only where the route turns on to or off it partway, and that is asked at the turn itself.
 The last road is added whole; the part beyond the place you have reached is drawn faintly.
+
+## Rerouting
+
+Right-click a road of the open route and choose "Reroute from here", or use the same button at the road in the list of ways. What comes after
+that road is set aside: it stays visible, faint, on the map and in the list, but counts as not in the route. New roads are added by click or by
+keyboard, old ones included. A clicked road that is met partway is followed towards the side that was clicked, and cut where the route enters it.
+Each time the new roads meet the old route, "Join the old route" (`Enter`) goes on along it from there and leaves out only what lies between.
+"End route here" drops all of the old rest, and "Cancel" brings it back. Changes cannot be saved while a route is being rerouted.
+Stops are not touched, so check them afterwards. See `src/model/reroute.ts`.
 
 ## Names of routes
 

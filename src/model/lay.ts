@@ -54,7 +54,9 @@ export function applyStep(tx: Tx, id: number, s: Step) {
   }
   const pieces = new Map<number, { id: number; a: number; b: number }[]>();
   tx.put({ ...r, members: [] });
-  const ms = realisePath(tx, s.path, s.loose, pieces);
+  // The last road keeps its role.
+  const made = realisePath(tx, s.path, s.loose, pieces), role = r.members[last].role, own = [r.members[last].ref, ...(pieces.get(r.members[last].ref) ?? []).map(p => p.id)];
+  const ms = made.map((m, i, all) => (role && own.includes(m.ref) && all.slice(0, i).every(x => own.includes(x.ref)) ? { ...m, role } : m));
   tx.members(id, () => r.members.flatMap((m, i) => {
     if (i === last) return ms;
     const ps = m.type === 'way' ? pieces.get(m.ref) : undefined;

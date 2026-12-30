@@ -31,3 +31,19 @@ it('a route that ends where it starts is circular and is not asked for a route_m
   expect([1, 2, 3, 4].map(i => isCircular(d, d.relation(i)!))).toEqual([true, false, true, false]);
   expect([1, 2].map(i => validateRoute(d, d.relation(i)!).some(x => x.code === 'master'))).toEqual([false, true]);
 });
+
+it('a platform drawn as a shape is deleted with the corners that nothing else uses', () => {
+  const p = { public_transport: 'platform', highway: 'platform', name: 'Mill', surface: 'paved' };
+  const d = world(N(1, 0, 0), N(2, 1, 0), N(3, 1, 1), N(4, 0, 1, { natural: 'tree' }), N(5, 2, 0), W(1, [1, 2, 3, 4, 1], { ...p, area: 'yes' }), W(2, [2, 5], { highway: 'footway' }), N(6, 9, 0, stop), Rel(1, 'w1@platform n6@platform w2'));
+  expect(d.change('x', tx => deleteStop(tx, 'way', 1))).toBe('deleted');
+  expect(d.way(1)).toBeUndefined(); expect([1, 2, 3, 4, 5].map(i => !!d.node(i))).toEqual([false, true, false, true, true]); expect(d.relation(1)!.members.map(m => m.ref)).toEqual([6, 2]); expect(describeChanges(d)).toMatch(/delete 1 stop/);
+});
+it('a shape that is also something else, or part of another area, only stops being a platform', () => {
+  const d = world(N(1, 0, 0), N(2, 1, 0), N(3, 2, 0), W(1, [1, 2], { highway: 'footway', public_transport: 'platform', name: 'Mill', lit: 'yes' }), W(2, [2, 3], { railway: 'platform' }), Rel(1, 'w1@platform w2@platform'), Rel(2, 'w2@outer', { type: 'multipolygon', building: 'yes' }));
+  expect(d.change('x', tx => [deleteStop(tx, 'way', 1), deleteStop(tx, 'way', 2)])).toEqual(['untagged', 'untagged']);
+  expect(d.way(1)!.tags).toEqual({ highway: 'footway', lit: 'yes' }); expect(d.relation(1)!.members).toEqual([]); expect(d.relation(2)!.members).toHaveLength(1); expect(d.node(1)).toBeDefined();
+});
+it('a platform that is a multipolygon goes with its bare outlines', () => {
+  const d = world(N(1, 0, 0), N(2, 1, 0), N(3, 1, 1), W(1, [1, 2, 3, 1], {}), Rel(9, 'w1@outer', { type: 'multipolygon', public_transport: 'platform', railway: 'platform' }), Rel(1, 'r9@platform'));
+  expect(d.change('x', tx => deleteStop(tx, 'relation', 9))).toBe('deleted'); expect([d.way(1), d.node(1), d.relation(9)]).toEqual([undefined, undefined, undefined]); expect(d.relation(1)!.members).toEqual([]);
+});

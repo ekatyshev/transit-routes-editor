@@ -7,7 +7,7 @@ import type { Area } from '../osm/backend';
 import type { OsmRelation } from '../osm/types';
 import { shown } from './lang';
 import { ModeIcon } from './ModeIcon';
-import { Badge, Chevron, count } from './parts';
+import { Badge, count, icon, useMenu } from './parts';
 import { Actions, Edited, onHold, RouteItem } from './RouteItem';
 
 /** `covered`: another panel lies over it, so it must not take the keyboard. It stays in place to keep its scroll position. */
@@ -15,11 +15,13 @@ export function RouteList({ app, covered }: { app: App; covered: boolean }) {
   // With hundreds of routes this takes a while, so it is drawn again only when something it shows has changed, not each time the map moves.
   return <List app={app} covered={covered} of={[app.backend, app.routes(), app.checked, app.selected, app.onLine, app.modes, app.query, app.onlyIssues, app.showMaybe, app.judged, app.lang, app.area, app.loadedView]} />;
 }
+const FUNNEL = icon('M3 5h14M5.500 10h9M8 15h4');
 type ListProps = { app: App; covered: boolean; of: unknown[] };
 const List = memo(function List({ app, covered }: ListProps) {
-  const [q, setQ] = useState(''), [found, setFound] = useState<Area[] | null>(null), [showModes, setShowModes] = useState(false);
+  const [q, setQ] = useState(''), [found, setFound] = useState<Area[] | null>(null), menu = useMenu();
   const rows = app.routes(), all = rows.length > 0 && rows.every(r => app.checked.has(r.id));
   const types = app.foundModes(), on = types.filter(m => app.modes.has(m.id)).length;
+  const picked = [on < types.length && `${on} of ${count(types.length, 'route type')}`, app.onlyIssues && 'only with problems'].filter(Boolean).join(', ');
   const choose = (a: Area) => { setFound(null); setQ(a.name); app.loadArea(a); };
 
   useEffect(() => setFound(null), [app.loadedView]);
@@ -44,18 +46,21 @@ const List = memo(function List({ app, covered }: ListProps) {
         {app.area && !found && <p className="where">Inside <b>{app.area.name}</b> <button className="link" onClick={() => app.clearArea()}>Hide outline</button></p>}
       </section>}
       <section className="filter">
-        <input aria-label="Filter routes" placeholder="Filter by number or name" value={app.query} onChange={e => app.set({ query: e.target.value })} />
         <div className="row">
-          {types.length > 0 ? <button className="link" aria-expanded={showModes} onClick={() => setShowModes(!showModes)}>{on === types.length ? 'All route types' : `${on} of ${count(types.length, 'type')}`}<Chevron up={showModes} /></button> : <span />}
-          <label><input type="checkbox" checked={app.onlyIssues} onChange={e => app.set({ onlyIssues: e.target.checked })} />Only with problems</label>
+          <input aria-label="Filter routes" placeholder="Filter by number or name" value={app.query} onChange={e => app.set({ query: e.target.value })} />
+          <button ref={menu.button} className={'icon' + (picked ? ' set' : '')} aria-expanded={menu.open} aria-label="Route types" title={picked ? `Shown: ${picked}` : 'Choose route types'} onClick={menu.toggle}>{FUNNEL}</button>
         </div>
-        {showModes && types.length > 0 && <div className="modes">{types.map(m => <button key={m.id} aria-pressed={app.modes.has(m.id)} title={count(m.routes, 'route')} style={{ '--c': m.color } as any} onClick={() => app.toggleMode(m.id)}><ModeIcon mode={m.id} />{m.label}</button>)}</div>}
+        {menu.open && <div className="more modes" ref={menu.menu}>
+          {types.map(m => <label key={m.id}><input type="checkbox" checked={app.modes.has(m.id)} onChange={() => app.toggleMode(m.id)} /><span className="kind" style={{ background: m.color }}><ModeIcon mode={m.id} /></span>{m.label}<small>{m.routes}</small></label>)}
+          {types.length > 0 && <hr />}
+          <label><input type="checkbox" checked={app.onlyIssues} onChange={e => app.set({ onlyIssues: e.target.checked })} />Only with problems</label>
+        </div>}
       </section>
-      <div className="new"><button onClick={() => app.newRoute()}>Create new route</button></div>
+      <div className="new"><button className="main" onClick={() => app.newRoute()}>Create new route</button></div>
       <div className="row head">
         <label><input type="checkbox" checked={all} disabled={!rows.length} onChange={() => app.checkAll(all ? [] : rows.map(r => r.id))} />{app.checked.size ? `${app.checked.size} selected` : count(groups.length, 'route')}</label>
         <span className="grow" />
-        {app.checked.size > 0 && <button onClick={() => app.set({ dialog: { kind: 'bulk' } })}>Edit selected</button>}
+        {app.checked.size > 0 && <button className="ghost" onClick={() => app.set({ dialog: { kind: 'bulk' } })}>Edit selected</button>}
       </div>
       <div className={'rows' + (app.checked.size ? ' ticking' : '')}>
         {!rows.length && <p className="empty">{app.listed.length ? 'No route matches the filter.' : 'Move the map to a place you know and press “Show routes in this area”. You can also search for an administrative unit, such as a city or a district.'}</p>}

@@ -11,8 +11,8 @@ import type { Issue } from '../model/validate';
 import { editorLinks } from '../osm/backend';
 import { keyOf, type OsmRelation, type Tags } from '../osm/types';
 import { label, languageName, shown } from './lang';
-import { Chevron, Badge, count, routeTitle, Spinner } from './parts';
-import { Edited, onHold, RouteItem } from './RouteItem';
+import { Badge, count, icon, routeTitle, Spinner, useMenu } from './parts';
+import { Edited, onHold, PEN, RouteItem } from './RouteItem';
 
 const lineTitle = (m: OsmRelation) => shown(m.tags, 'name') ?? `Line ${m.tags?.ref ?? ''}`;
 /** A route_master that does not say its type is drawn like the route it belongs to. */
@@ -27,27 +27,27 @@ export function finish(app: App) {
   app.setEditing(false);
 }
 
+const PLATFORM = icon('M5 17V4.500h8v6H5M3 17h5M15.500 12v5M13 14.500h5'), KEYBOARD = icon('M2.500 5.500h15v9.500h-15zM5.500 8.500h.01M8.500 8.500h.01M11.500 8.500h.01M14.500 8.500h.01M6.500 12h7'), CONVERT = icon('M4 7h11.500M12.500 4l3 3-3 3M16 13.500H4.500M7.500 10.500l-3 3 3 3');
+const PATH = icon('M6.500 15.500h5a3 3 0 0 0 0-6h-3a2.700 2.700 0 0 1 0-5.400h4.500M4.500 15.500a1 1 0 1 0 .01 0M15 4.100a1 1 0 1 0 .01 0'), DOTS = icon('M4.500 9.600a.4.4 0 1 0 .01 0M10 9.600a.4.4 0 1 0 .01 0M15.500 9.600a.4.4 0 1 0 .01 0');
+/** A button of the toolbar. The picture alone does not say enough, so the tip has the name and what it does. */
+const Tool = ({ name, about, on, off, f, children }: { name: string; about: string; on?: boolean; off?: boolean; f: () => void; children: ReactNode }) => <button className="quiet icon" aria-label={name} title={`${name}\n${about}`} aria-pressed={on} disabled={off} onClick={f}>{children}</button>;
 const isBlank = (r: OsmRelation) => r.id < 0 && r.members.length < 2 && !r.tags?.ref;
 
 type Tab = 'stops' | 'ways' | 'info';
 export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
-  const [tab, setTab] = useState<Tab>(isBlank(r) ? 'info' : 'stops'), [more, setMore] = useState(false);
+  const [tab, setTab] = useState<Tab>(isBlank(r) ? 'info' : 'stops');
   const stops = stopEntries(app.ds, r), legs = traceRoute(app.ds, r), issues = app.issuesOf(r.id), schema = guessSchema(app.ds, r), edit = app.editing;
   const master = masterOf(app.ds, r.id), siblings = (master?.members ?? []).filter(m => m.type === 'relation').map(m => app.ds.relation(m.ref)).filter((x): x is OsmRelation => !!x), unread = app.unreadVariants().length;
   // A route just made opens at its number and type.
-  useEffect(() => { setMore(false); if (isBlank(r)) setTab('info'); }, [r.id]);
+  useEffect(() => { menuOf.current(); if (isBlank(r)) setTab('info'); }, [r.id]);
   useEffect(() => { if (app.member !== null) setTab(stops.some(s => s.index === app.member) ? 'stops' : legs.some(l => l.index === app.member) ? 'ways' : tab); }, [app.member]);
   // Only when the download that follows selecting a route was cancelled or failed.
   const lack = app.busy || app.settling === r.id || app.filling === r.id ? 0 : app.missing(r.id).length;
-  const moreMenu = useRef<HTMLDivElement>(null), moreBtn = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!more) return;
-    const out = (e: Event) => { const t = e.target as Node; if (!moreMenu.current?.contains(t) && !moreBtn.current?.contains(t)) setMore(false); }, esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { setMore(false); moreBtn.current?.focus(); } };
-    window.addEventListener('pointerdown', out, true); window.addEventListener('keydown', esc);
-    return () => { window.removeEventListener('pointerdown', out, true); window.removeEventListener('keydown', esc); };
-  }, [more]);
-  const act = (f: () => unknown) => () => { setMore(false); f(); };
-  const others = (id: number, text = 'in') => editorLinks(id, app.backend.name).map(l => <a key={l.name} className={text === 'in' ? 'link' : undefined} onClick={() => setMore(false)} href={l.url} target="_blank" rel="noreferrer" title={`Open the version saved in OSM${l.name === 'JOSM' ? '. JOSM has to be running with Remote Control on' : ''}`}>{text} {l.name}</a>);
+  const { open: more, close: closeMore, ...menu } = useMenu();
+  const menuOf = useRef(closeMore); menuOf.current = closeMore;
+  const rerouting = !!app.rest;
+  const act = (f: () => unknown) => () => { closeMore(); f(); };
+  const others = (id: number, text = 'in') => editorLinks(id, app.backend.name).map(l => <a key={l.name} className={text === 'in' ? 'link' : undefined} onClick={() => closeMore()} href={l.url} target="_blank" rel="noreferrer" title={`Open the version saved in OSM${l.name === 'JOSM' ? '. JOSM has to be running with Remote Control on' : ''}`}>{text} {l.name}</a>);
   const nav = master && (
     <nav aria-label="This line">
       <div className={'item whole' + (app.onLine ? ' on' : '')} onMouseEnter={() => app.set({ hover: siblings.map(s => s.id) })} onMouseLeave={() => app.set({ hover: null })}>
@@ -62,7 +62,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
   const uneven = master ? unevenTags(app.ds, master) : [], notable = uneven.filter(t => t.notable).map(t => t.key === 'route' ? 'type' : t.key);
   const differ = notable.length > 0 && <div className="lack"><span title={notable.join(', ')}>{notable.length > 2 ? `${notable.length} tags differ` : `${notable.join(' and ')} ${notable.length > 1 ? 'differ' : 'differs'}`} within this line</span>{app.editMode && <button onClick={() => app.set({ dialog: { kind: 'sync', master: master!.id } })}>Sync…</button>}</div>;
   const mode = app.editMode ? <div className="editing"><b>Editing</b><span className="grow" /><button className="main" title="Ctrl + S" aria-keyshortcuts="Control+S Meta+S" onClick={() => finish(app)}>Done</button></div> : null;
-  const start = <button className="main" title="Ctrl + E" aria-keyshortcuts="Control+E Meta+E" onClick={() => app.setEditing(true)}>Edit</button>;
+  const start = <button className="main" title="Ctrl + E" aria-keyshortcuts="Control+E Meta+E" onClick={() => app.setEditing(true)}>{PEN}Edit</button>;
   // The title stands for the whole line, so it stays the same whichever variant is open.
   const first = siblings[0] ?? r, whole = master && { ...badgeOf(master, first), tags: { ...(first.tags?.ref && { ref: first.tags.ref }), ...(first.tags?.colour && { colour: first.tags.colour }), ...badgeOf(master, first).tags } };
   const top = <div className="row"><Badge r={whole ?? r} /><h2>{master ? lineTitle(master) : routeTitle(r)}</h2><button className="quiet" onClick={() => app.open(null)} aria-label="Close route">✕</button></div>;
@@ -93,12 +93,13 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
       </div>}
       {mode}
       {edit && <div className="tools">
-        <button aria-pressed={app.tool === 'newstop'} onClick={() => app.setTool('newstop')}>New platform</button>
-        <button disabled={!legs.length} title="Lay roads from the end of the route with the keyboard" onClick={() => app.continueRoute()}>Continue by keyboard</button>
-        <button disabled={stops.length < 2} title="Route along the roads through all stops in order. Replaces the present ways." onClick={() => app.buildPath()}>Build path from stops</button>
-        {schema !== 'v2' && <button title="One route for each direction under a route_master, stops first in travel order, ways without forward and backward" onClick={() => app.convertToV2()}>Convert to PTv2</button>}
-        <button ref={moreBtn} aria-expanded={more} onClick={() => setMore(!more)}>More<Chevron up={more} /></button>
-        {more && <div className="more" ref={moreMenu}>
+        <Tool name="New platform" about="Click the map where the platform is" on={app.tool === 'newstop'} f={() => app.setTool('newstop')}>{PLATFORM}</Tool>
+        <Tool name="Continue by keyboard" about="Lay roads from the end of the route" off={!legs.length || rerouting} f={() => app.continueRoute()}>{KEYBOARD}</Tool>
+        <Tool name="Build path from stops" about="Along the roads through all stops in order. Replaces the present ways" off={stops.length < 2 || rerouting} f={() => app.buildPath()}>{PATH}</Tool>
+        {schema !== 'v2' && <Tool name="Convert to PTv2" about="One route for each direction under a route_master, stops first in travel order, ways without forward and backward" off={rerouting} f={() => app.convertToV2()}>{CONVERT}</Tool>}
+        <span className="grow" />
+        <button className="quiet icon" ref={menu.button} aria-label="More" title="More" disabled={rerouting} aria-expanded={more} onClick={menu.toggle}>{DOTS}</button>
+        {more && <div className="more" ref={menu.menu}>
           <button onClick={act(() => app.planOpposite())}>Create the opposite direction</button>
           <button onClick={act(() => app.duplicate())}>Duplicate as a new variant</button>
           <button onClick={act(() => app.zoomTo(r.id))}>Zoom to the route</button>
@@ -173,7 +174,7 @@ function Role({ value, options, onChange }: { value: string; options: string[]; 
 }
 
 function Ways({ app, r }: { app: App; r: OsmRelation }) {
-  const on = useRef<HTMLLIElement>(null), last = useRef<number | null>(null), legs = traceRoute(app.ds, r), links = linksOf(app.ds, r, legs), two = links.some(l => l.some(x => x.rail === 1));
+  const on = useRef<HTMLLIElement>(null), last = useRef<number | null>(null), legs = traceRoute(app.ds, r), links = linksOf(app.ds, r, legs), two = links.some(l => l.some(x => x.rail === 1)), old = app.oldRoads();
   useEffect(() => { on.current?.scrollIntoView({ block: 'nearest' }); }, [app.member]);
   if (!legs.length) return <p className="empty">{app.editing ? 'No ways yet. Build the path from the stops, or zoom in and click roads on the map.' : 'This route has no ways yet. Press Edit to add them.'}</p>;
   const n = app.chosen.size, all = n === legs.length, first = legs.findIndex(l => app.chosen.has(l.index)), whole = n > 0 && legs.slice(first, first + n).every(l => app.chosen.has(l.index));
@@ -193,7 +194,7 @@ function Ways({ app, r }: { app: App; r: OsmRelation }) {
       <div className="row head">
         {app.editing ? <label><input type="checkbox" aria-label="Select all ways" checked={all} onChange={() => tick(legs.map(l => l.index), !all)} />{n ? `${n} selected` : count(legs.length, 'way')}</label> : count(legs.length, 'way')}
         <span className="grow" />
-        {n > 0 && <><button disabled={!whole} title={whole ? undefined : 'Only for ways that follow each other'} onClick={() => app.set({ dialog: { kind: 'segment', route: r.id } })}>Apply to other routes</button><button onClick={() => app.remove([...app.chosen])}>Remove</button></>}
+        {n > 0 && <><button className="ghost" disabled={!whole} title={whole ? undefined : 'Only for ways that follow each other'} onClick={() => app.set({ dialog: { kind: 'segment', route: r.id } })}>Apply to other routes</button><button className="ghost" onClick={() => app.remove([...app.chosen])}>Remove</button></>}
       </div>
       <ol className={'ways' + (app.editing ? ' tickable' : '') + (two ? ' two' : '') + (n ? ' ticking' : '')}>
         {legs.map((l, n) => {
@@ -207,9 +208,14 @@ function Ways({ app, r }: { app: App; r: OsmRelation }) {
               <button className="text" onClick={e => click(l.index, e.shiftKey)}>
                 <span>{name}</span>{more && <small>{more}</small>}
               </button>
-              {app.editing && app.member === l.index && <span className="acts"><Role value={m.role} options={['', 'hail_and_ride', 'forward', 'backward']} onChange={v => app.setRole(l.index, v)} />{!l.missing && <button onClick={() => app.startSplit(l.way)}>Split…</button>}<button onClick={() => app.remove([l.index])}>Remove</button></span>}
+              {app.editing && app.member === l.index && <span className="acts"><Role value={m.role} options={['', 'hail_and_ride', 'forward', 'backward']} onChange={v => app.setRole(l.index, v)} />{!l.missing && <button onClick={() => app.startSplit(l.way)}>Split…</button>}<button onClick={() => app.remove([l.index])}>Remove</button>{!l.missing && !app.rest && n < legs.length - 1 && <button title="Give the route a new shape after this road" onClick={() => app.startReroute(l.index)}>Reroute from here</button>}</span>}
             </WayRow>
           );
+        })}
+        {old.length > 0 && <li className="was">Old route from here. Click a road to use it again</li>}
+        {old.map(l => {
+          const name = label(app.ds.way(l.way)?.tags) ?? 'Unnamed', c = legCoords(app.ds, l);
+          return <li key={'old' + l.index} className="old"><span className="rail" style={{ left: 15 }} /><button className="text" title="Add this road to the new part" disabled={l.missing || app.drive?.busy} onClick={() => app.addRoad(l.way, c[c.length >> 1])}><span>{name}</span></button></li>;
         })}
       </ol>
     </>
