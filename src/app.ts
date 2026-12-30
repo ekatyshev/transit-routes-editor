@@ -24,8 +24,8 @@ import { DemoBackend } from './demo/backend';
 
 export type Tool = 'none' | 'newstop' | 'pick' | 'drive' | 'split';
 /** A stop or road chosen on the map, with the routes that use it. */
-/** `pop`: shown beside the click instead of over the list. `failed`: OSM could not be asked, so there may be more routes. */
-export interface Picked { type: OsmElement['type']; id: number; at: LonLat; routes: number[]; checking: boolean; failed?: boolean; pop?: { x: number; y: number } }
+/** `failed`: OSM could not be asked, so there may be more routes. */
+export interface Picked { type: OsmElement['type']; id: number; at: LonLat; routes: number[]; checking: boolean; failed?: boolean }
 /** Zoom up to which routes cannot be fetched for the view, and zoom from which they are fetched without asking. */
 export const TOO_FAR = 10, BY_ITSELF = 13;
 /** A route being laid from the keyboard. Nothing is written to the route until it is finished. */
@@ -39,7 +39,7 @@ export type Dialog =
   | { kind: 'sync'; master: number }
   | { kind: 'split'; roads: { way: number; name: string; uses: string; cuts: { at: LonLat; cross: string }[] }[]; turns: boolean; answer: (ok: boolean) => void }
   | { kind: 'conflicts'; list: Conflict[] };
-export interface Toast { id: number; text: string; tone: 'info' | 'error' }
+export interface Toast { id: number; text: string; tone: 'info' | 'error'; about?: string }
 
 const ANY = '*'; // roads of every kind are loaded
 const env = (import.meta as any).env ?? {};
@@ -99,8 +99,8 @@ export class App {
   toasts: Toast[] = [];
   dialog: Dialog | null = null;
   loadedView: BBox | null = null;
-  /** How far the work named by `busy` is, from 0 to 1, when that is known. */
-  progress: number | null = null;
+  /** Listed routes are being drawn. */
+  drawing = false;
   /** Routes for the view are about to be fetched, once the map has been still for a moment. */
   waiting = false;
   /** The map is being moved, so work that can wait does. */
@@ -148,7 +148,7 @@ export class App {
   private useBackend(b?: Backend) {
     this.backend = b ?? (this.settings.server === 'sandbox' ? new SandboxBackend(this.settings) : new LiveBackend(this.settings));
     this.ds = new Dataset();
-    this.listed = []; this.selected = null; this.onLine = false; this.member = null; this.chosen = new Set(); this.checked.clear(); this.area = null; this.roadsHave = []; this.stopsHave = []; this.routesHave = []; this.driver = null; this.picked = null; this.drive = null; this.splitting = null; this.quiet?.abort(); this.issues.clear(); this.unjudged.clear(); this.loadedView = null; this.views = []; this.finding = null; this.declined = ''; this.tool = 'none'; this.settling = this.filling = this.filled = null;
+    this.listed = []; this.selected = null; this.onLine = false; this.member = null; this.chosen = new Set(); this.checked.clear(); this.area = null; this.roadsHave = []; this.stopsHave = []; this.routesHave = []; this.driver = null; this.picked = null; this.drive = null; this.splitting = null; this.quiet?.abort(); this.issues.clear(); this.unjudged.clear(); this.loadedView = null; this.views = []; this.askedUses.clear(); this.finding = null; this.declined = ''; this.tool = 'none'; this.settling = this.filling = this.filled = null;
     if (this.backend.name !== 'demo') {
       this.restoreDraft();
       whoAmI(this.settings).then(u => { this.user = u; this.emit(); }).catch(() => {});
@@ -159,23 +159,27 @@ export class App {
   emit() { this.version++; this.subs.forEach(f => f()); }
   set(p: Partial<Pick<App, 'query' | 'onlyIssues' | 'leftHand' | 'member' | 'chosen' | 'hover' | 'dialog' | 'stopEdit'>>) { Object.assign(this, p); if (p.member != null) this.onLine = false; this.emit(); }
 
-  say(text: string, tone: Toast['tone'] = 'info') {
+  /** `about` names the action that failed, so that the note goes away once that is tried again. */
+  say(text: string, tone: Toast['tone'] = 'info', about?: string) {
     const id = ++this.toastId;
     // A new note replaces the last one; errors stay until read.
-    this.toasts = [...this.toasts.filter(t => t.tone === 'error' && t.text !== text).slice(-2), { id, text, tone }];
+    this.toasts = [...this.toasts.filter(t => t.tone === 'error' && t.text !== text).slice(-2), { id, text, tone, about }];
     this.emit();
     setTimeout(() => this.dismiss(id), tone === 'error' ? 12000 : Math.max(5000, text.length * 80));
   }
+  /** An action starts: what it said when it failed before no longer holds. */
+  retry(about: string) { if (this.toasts.some(t => t.about === about)) { this.toasts = this.toasts.filter(t => t.about !== about); this.emit(); } }
   dismiss(id: number) { this.toasts = this.toasts.filter(t => t.id !== id); this.emit(); }
 
   /** Run one background job at a time, with a label the user sees and can cancel. */
-  private async job<T>(label: string, fn: (s: AbortSignal) => Promise<T>): Promise<T | undefined> {
+  private async job<T>(label: string, fn: (s: AbortSignal) => Promise<T>, about = label.replace(/\d+ /, '')): Promise<T | undefined> {
+    this.retry(about);
     this.abort?.abort();
     const a = (this.abort = new AbortController());
-    this.busy = label; this.progress = null; this.emit();
+    this.busy = label; this.drawing = false; this.emit();
     try { return await fn(a.signal); }
-    catch (e) { if (!a.signal.aborted) { this.errors++; this.say((e as Error).message, 'error'); } return undefined; }
-    finally { if (this.abort === a) { this.busy = null; this.progress = null; this.abort = null; if (this.tool === 'none') setTimeout(() => { if (this.tool === 'none') { this.readStreets(); this.fetchHere(); } }); } this.emit(); }
+    catch (e) { if (!a.signal.aborted) { this.errors++; this.say((e as Error).message, 'error', about); } return undefined; }
+    finally { if (this.abort === a) { this.busy = null; this.drawing = false; this.abort = null; if (this.tool === 'none') setTimeout(() => { if (this.tool === 'none') { this.readStreets(); this.fetchHere(); } }); } this.emit(); }
   }
   cancel() { this.halfDrawn = false; if (this.finding) this.declined = this.view().bbox.join(); this.abort?.abort(); this.busy = null; this.emit(); }
 
@@ -197,7 +201,7 @@ export class App {
   toggleMode(id: string) {
     this.modes = new Set(this.modes); this.modes.has(id) ? this.modes.delete(id) : this.modes.add(id); this.emit();
     // Routes of a type that was off were listed but not drawn. A drawing under way takes them in by itself.
-    if (this.modes.has(id) && !this.busy && this.undrawn().length) this.job('Drawing routes', s => this.draw(s));
+    if (this.modes.has(id) && !this.busy && this.undrawn().length) this.job('Drawing routes', s => this.draw(s), 'routes');
   }
   async loadView() {
     const { bbox } = this.view();
@@ -228,7 +232,7 @@ export class App {
     const was = this.waiting, { bbox: v } = this.view(), known = this.fetching === 'soon' || this.fetching === 'ask' ? !this.area && this.views.find(x => within(x.bbox, v)) : undefined;
     this.waiting = false;
     if (known) { this.loadedView = known.bbox; this.show(known.ids); this.halfDrawn = this.undrawn().length > 0; this.emit(); }
-    if (this.halfDrawn && !this.busy && this.tool === 'none') return void this.job('Drawing routes', s => this.draw(s));
+    if (this.halfDrawn && !this.busy && this.tool === 'none') return void this.job('Drawing routes', s => this.draw(s), 'routes');
     if (known) return;
     if (this.fetching === 'soon' && this.tool === 'none' && !(this.finding && within(this.finding, v)) && (!this.busy || this.finding)) {
       this.waiting = true;
@@ -267,7 +271,7 @@ export class App {
       this.halfDrawn = true;
       await this.draw(signal);
       return true;
-    }));
+    }, 'routes'));
   }
   /** Routes shown in the list of which some members have not been read. */
   private undrawn() { return this.listed.filter(i => { const r = this.ds.relation(i); return i > 0 && r && this.shows(r) && this.lacking(i).length; }); }
@@ -281,14 +285,13 @@ export class App {
     for (let ids; (ids = this.undrawn().filter(i => !tried.has(i))).length; ) {
       const want: Wanted = { routes: ids, node: [], way: [], relation: [] }, asked = new Set<string>();
       for (const id of ids) { tried.add(id); for (const m of this.lacking(id)) { const k = keyOf(m.type, m.ref); if (!asked.has(k)) { asked.add(k); want[m.type].push(m.ref); } } }
-      let got = 0;
-      this.busy = `Drawing ${ids.length} ${ids.length === 1 ? 'route' : 'routes'}`; this.progress = 0; this.emit();
+      this.busy = `Drawing ${ids.length} ${ids.length === 1 ? 'route' : 'routes'}`; this.drawing = true; this.emit();
       const draw = this.backend.geometry(want, signal, part => {
-        this.ds.load(part, 'overpass'); got += part.length;
-        this.progress = Math.min(1, got / asked.size); this.emit();
+        this.ds.load(part, 'overpass'); 
+        this.emit();
       });
       // Without the rest the list still works, and opening a route reads it in full from OSM.
-      try { await draw; } catch (e) { if (signal.aborted) throw e; this.say('The routes are listed, but not all could be drawn in full. Open a route to read it from OSM', 'error'); return; }
+      try { await draw; } catch (e) { if (signal.aborted) throw e; this.say('The routes are listed, but not all could be drawn in full. Open a route to read it from OSM', 'error', 'routes'); return; }
     }
   }
   findAreas(q: string) { return this.job('Searching areas', s => this.backend.findAreas(q, s)); }
@@ -325,7 +328,7 @@ export class App {
     this.judging = 0;
     const end = performance.now() + 8;
     // While routes are still being drawn most of them would have to be looked at again.
-    if (!this.moving && !(this.busy && this.progress !== null)) for (const id of this.unjudged) { this.unjudged.delete(id); this.issuesOf(id); if (performance.now() > end) break; }
+    if (!this.moving && !(this.busy && this.drawing)) for (const id of this.unjudged) { this.unjudged.delete(id); this.issuesOf(id); if (performance.now() > end) break; }
     if (this.unjudged.size) this.judging = window.setTimeout(() => this.judge(), this.moving || this.busy ? 300 : 5);
     if (!this.unjudged.size || Date.now() > this.judgedAt + 1000) { this.judgedAt = Date.now(); this.judged++; this.emit(); }
   }
@@ -417,8 +420,8 @@ export class App {
   /** Download everything in a route in the background, so that routes still being drawn on the map are not interrupted. */
   private async fill(id: number) {
     const ds = this.ds, run = (this.filled = this.readAll(id));
-    this.filling = id; this.emit();
-    try { await run; } catch (e) { if (ds === this.ds && this.selected === id && !this.editing) this.say(`Not all members could be downloaded. ${(e as Error).message}`, 'error'); }
+    this.filling = id; this.retry('members'); this.emit();
+    try { await run; } catch (e) { if (ds === this.ds && this.selected === id && !this.editing) this.say(`Not all members could be downloaded. ${(e as Error).message}`, 'error', 'members'); }
     finally { if (this.filled === run) { this.filling = null; this.filled = null; } this.emit(); }
   }
   /** Members of the line of the open route that are not known yet, such as variants outside the view. */
@@ -467,9 +470,10 @@ export class App {
   }
   /** All edits go through here: fresh data first, then one undoable step. */
   private async edit<T>(ids: number[], label: string, fn: (tx: Tx) => T, join = false): Promise<T | undefined> {
+    this.retry('edit');
     if (!(await this.refresh(ids))) return undefined;
     try { const out = this.ds.change(label, fn, join); this.clampSelection(); this.replan(); this.saveDraft(); this.emit(); return out; }
-    catch (e) { this.say((e as Error).message, 'error'); return undefined; }
+    catch (e) { this.say((e as Error).message, 'error', 'edit'); return undefined; }
   }
   private clampSelection() {
     if (this.selected !== null && !this.ds.relation(this.selected)) { this.selected = null; this.leaveTool(); }
@@ -588,15 +592,22 @@ export class App {
     const rail = this.ds.get(keyOf(type, id))?.tags?.railway;
     if (type === 'way' && !!rail !== modeOf({ route: this.startMode }).rail) this.startMode = !rail ? 'bus' : MODES.some(m => m.id === rail) ? rail : 'train';
   }
-  /** With `pop`, or on a road clicked with no tool on, a single route is opened at once, but only when OSM knows of no other. */
-  async pick(type: OsmElement['type'], id: number, at: LonLat, pop?: Picked['pop']) {
+  /** When OSM was last asked what uses a road or stop. The answer is good for a minute, or until a route there is saved. */
+  private askedUses = new Map<string, number>();
+  /** On a road clicked with no tool on a single route is opened at once, but only when OSM knows of no other. */
+  async pick(type: OsmElement['type'], id: number, at: LonLat) {
     this.suit(type, id);
-    const p: Picked = (this.picked = { type, id, at, routes: [], checking: true, pop }), straight = type === 'way' && this.tool === 'none';
+    const p: Picked = (this.picked = { type, id, at, routes: [], checking: Date.now() - (this.askedUses.get(keyOf(type, id)) ?? 0) > 60000 }), straight = type === 'way' && this.tool === 'none' && !this.editing, ds = this.ds;
+    this.retry('pick');
     const using = () => { p.routes = this.ds.parents(type, id).filter(r => isRoute(r.tags)).map(r => r.id); this.list(p.routes); };
     using(); this.emit();
     // What is loaded may be old or partial, so the answer comes from the OSM database.
-    try { this.ds.load(await this.backend.parents(type, id), 'api'); using(); }
-    catch (e) { p.failed = true; if (this.picked === p) this.say(`Could not check which routes use it: ${(e as Error).message}`, 'error'); }
+    if (p.checking) try {
+      const els = await this.backend.parents(type, id);
+      if (ds !== this.ds) return;
+      ds.load(els, 'api'); this.askedUses.set(keyOf(type, id), Date.now()); using();
+    }
+    catch (e) { p.failed = true; if (this.picked === p) this.say(`Could not check which routes use it: ${(e as Error).message}`, 'error', 'pick'); }
     p.checking = false;
     if (straight && !p.failed && this.picked === p && p.routes.length === 1) return this.open(p.routes[0]);
     this.emit();
@@ -759,7 +770,7 @@ export class App {
     const edges = c.edges.slice(0, to === 'near' ? c.near : to === 'busy' ? c.busy || c.near : to), route = () => this.ds.relation(v.route)!;
     // The stand counts only while the route still ends there.
     const now = v.laid.at(-1)?.stand, stand = now && seatOf(this.ds, route(), now) ? now : null, open = this.unlaid;
-    v.busy = true;
+    v.busy = true; this.retry('path');
     try {
       if (!(await this.refresh([v.route]))) return;
       let moved = false, asked = false;
@@ -770,7 +781,7 @@ export class App {
         return { plan: p, cuts };
       });
       if (this.drive !== v) return;
-      if (!s) { if (moved) this.say('One of these roads has just been changed in OSM. Choose again', 'error'); return; }
+      if (!s) { if (moved) this.say('One of these roads has just been changed in OSM. Choose again', 'error', 'path'); return; }
       const shape = this.ds.geoRev;
       if (!s.same && (await this.edit([v.route], 'Add roads', tx => { applyStep(tx, v.route, s); return true; })) === undefined) return;
       // As long as no road was split the directions worked out before still hold, which saves most of the work.
@@ -846,12 +857,13 @@ export class App {
   /** What else uses a stop, asked from the OSM database, since what is loaded may not show it all. Undefined when that failed. */
   async stopUses(type: OsmElement['type'], id: number): Promise<{ inRoad: boolean; others: string } | undefined> {
     const ds = this.ds;
+    this.retry('stop');
     try {
       if (id > 0) {
         const got = await Promise.all([this.backend.current({ [`${type}s`]: [id] }), this.backend.parents(type, id), type === 'node' ? this.backend.waysOf(id) : []]);
         for (const els of got) ds.load(els, 'api');
       }
-    } catch (e) { this.say(`Could not check what uses this stop, so it was not deleted: ${(e as Error).message}`, 'error'); return undefined; }
+    } catch (e) { this.say(`Could not check what uses this stop, so it was not deleted: ${(e as Error).message}`, 'error', 'stop'); return undefined; }
     if (ds !== this.ds) return undefined;
     this.emit();
     const own = this.editing ? this.selected : null;
@@ -892,6 +904,7 @@ export class App {
    * `plan` runs again whenever a road turns out to have changed.
    */
   private async confirmSplits<P>(plan: () => { plan: P; cuts: Map<number, number[]> } | null, turns = true): Promise<P | null> {
+    this.retry('path');
     for (let round = 0; round < 4; round++) {
       const p = plan();
       if (!p) return null;
@@ -912,12 +925,13 @@ export class App {
       this.dialog = null; this.emit();
       return ok ? p.plan : null;
     }
-    this.say('These roads are being changed right now by someone else. Try again in a moment', 'error');
+    this.say('These roads are being changed right now by someone else. Try again in a moment', 'error', 'path');
     return null;
   }
 
   /** Route along the roads through all stops, replacing the present ways. */
   async buildPath() {
+    this.retry('path');
     const id = this.selected!;
     if (!(await this.refresh([id]))) return;
     const pts = () => servedStops(this.ds, this.ds.relation(id)!).filter(s => s.at).map(s => ({ at: s.at!, node: s.entries[0].member.type === 'node' ? s.entries[0].member.ref : undefined, name: s.name }));
@@ -929,12 +943,13 @@ export class App {
       if (!('path' in res)) { failed = `No way to reach stop ${res.failedAt + 1}${p[res.failedAt].name ? ` (${p[res.failedAt].name})` : ''} by road`; return null; }
       return { plan: res.path, cuts: cutsFor(this.ds, res.path, true) };
     });
-    if (!path) { if (failed) this.say(failed, 'error'); return; }
+    if (!path) { if (failed) this.say(failed, 'error', 'path'); return; }
     await this.edit([id], 'Build path from stops', tx => setPath(tx, id, path));
     this.chosen = new Set(); this.emit();
   }
   /** `memberIndex` is the way that comes right after the gap. */
   async fillGap(memberIndex: number) {
+    this.retry('path');
     const id = this.selected!;
     if (!(await this.refresh([id]))) return;
     const find = () => { const r = this.ds.relation(id)!, legs = traceRoute(this.ds, r); return { r, legs, i: legs.findIndex(l => l.index === memberIndex) }; };
@@ -950,7 +965,7 @@ export class App {
       if (!p) { failed = true; return null; }
       return { plan: p, cuts: cutsFor(this.ds, p.path, false) };
     });
-    if (!plan) { if (failed) this.say('No connection found along the roads. Add a road by hand, then try again', 'error'); return; }
+    if (!plan) { if (failed) this.say('No connection found along the roads. Add a road by hand, then try again', 'error', 'path'); return; }
     await this.edit([id], 'Fill gap', tx => applyGap(tx, id, plan));
     const left = countGaps(traceRoute(this.ds, this.ds.relation(id)!));
     this.say(left ? `Gap filled, ${left} left` : 'Gap filled. The path is continuous');
@@ -1006,6 +1021,7 @@ export class App {
   }
   /** One route per direction, stops first, plain ways. A route that runs one way only stays one relation. */
   async convertToV2() {
+    this.retry('path');
     const id = this.selected!;
     if (!(await this.refresh([id])) || !(await this.downloadMembers(true)) || this.selected !== id) return;
     if (isOneDirection(this.ds, this.route!, this.leftHand)) {
@@ -1023,7 +1039,7 @@ export class App {
       for (const path of [p.there.path, p.back.path]) for (const [w, at] of cutsFor(this.ds, path, false)) cuts.set(w, [...new Set([...(cuts.get(w) ?? []), ...at])]);
       return { plan: { p, cuts }, cuts };
     });
-    if (!plan) { if (error) this.say(error, 'error'); return; }
+    if (!plan) { if (error) this.say(error, 'error', 'path'); return; }
     const res = await this.edit([id], 'Convert to PTv2', tx => {
       let p = plan.p;
       if (plan.cuts.size) {
@@ -1135,7 +1151,8 @@ export class App {
   blockers() { return [...this.ds.edits].flatMap(([k, e]) => (e ? apiBlockers(e).map(text => ({ key: k, text, name: e.tags?.name ?? e.tags?.ref ?? k })) : [])); }
   osc() { return toOsc(this.ds); }
   async login() {
-    try { this.user = await signIn(this.settings); } catch (e) { this.say((e as Error).message, 'error'); }
+    this.retry('login');
+    try { this.user = await signIn(this.settings); } catch (e) { this.say((e as Error).message, 'error', 'login'); }
     this.emit();
   }
   logout() { signOut(this.settings); this.user = null; this.emit(); }
@@ -1144,7 +1161,8 @@ export class App {
   get canSignIn() { return !!this.settings.clientId[this.settings.server]; }
   saveSettings(s: Settings) {
     const moved = s.server !== this.settings.server;
-    if (moved && this.ds.edits.size) return this.say('Save or discard your changes before switching servers', 'error');
+    this.retry('settings');
+    if (moved && this.ds.edits.size) return this.say('Save or discard your changes before switching servers', 'error', 'settings');
     this.settings = s; store.set('settings', s); this.issues.clear(); this.dialog = null;
     if (moved || this.backend.name !== 'demo') { if (moved) this.useBackend(); else { this.backend = s.server === 'sandbox' ? new SandboxBackend(s) : new LiveBackend(s); whoAmI(s).then(u => { this.user = u; this.emit(); }).catch(() => {}); } }
     this.emit();
@@ -1172,6 +1190,7 @@ export class App {
         .catch(e => { throw e instanceof HttpError && e.status === 401 ? new Error('Your sign-in has expired. Sign in again; your changes are kept') : e instanceof HttpError && e.status === 409 ? new Error('Someone changed the same data just now. Press Save again to merge') : e; });
     });
     if (!result) return;
+    for (const [k, e] of this.ds.edits) { this.askedUses.delete(k); for (const x of [e, this.ds.base.get(k)]) if (x?.type === 'relation') for (const m of x.members) this.askedUses.delete(keyOf(m.type, m.ref)); }
     const ids = commitUpload(this.ds, result.rows), real = (i: number) => ids.get('r' + i) ?? i;
     this.listed = this.listed.map(real).filter(i => this.ds.relation(i));
     this.checked = new Set([...this.checked].map(real));

@@ -153,9 +153,15 @@ try {
       const ways = [...new Set(all.flatMap(r => r.members.filter(m => m.type === 'way').map(m => m.ref)))].filter(w => w > 0 && app.ds.way(w)?.tags?.highway), pick = n => ways.filter(w => uses(w).length === n && uses(w).every(r => r.id > 0)).map(w => { const c = app.ds.way(w).nodes.map(i => app.ds.coord(i)), a = c[0], b = c[1]; return { w, at: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], ids: uses(w).map(r => r.id) }; }).sort((x, y) => Math.hypot(...x.at) - Math.hypot(...y.at))[0]; return { one: pick(1), two: pick(2) }; });
     assert.ok(q.one && q.two); await jump(14.6);
     await p.evaluate(({ two }) => { const real = app.backend.parents.bind(app.backend); window.release = null; app.backend.parents = async (t, i) => { await new Promise(f => { window.release = f; }); return real(t, i); }; const hide = 'r' + two.ids[1]; window.hidden = [hide, app.ds.base.get(hide)]; app.ds.base.delete(hide); app.ds.touch(); app.emit(); }, q);
-    await click(q.two.at); await p.locator('.pop .bar').waitFor(); assert.equal(await st(() => app.selected), null); assert.equal(await p.locator('.pop li').count(), 1); await shot('41-road-checking');
-    await st(() => release()); await p.waitForFunction(() => app.picked && !app.picked.checking); assert.equal(await p.locator('.pop li').count(), 2); assert.equal(await st(() => app.selected), null); await p.waitForTimeout(300); await shot('42-road-two');
-    await p.evaluate(() => { app.unpick(); }); await click(q.one.at); await p.locator('.pop .bar').waitFor(); await st(() => release()); await p.waitForFunction(id => app.selected === id && !app.picked, q.one.ids[0]);
+    await click(q.two.at); await p.locator('.over .uses .spinner').waitFor(); assert.equal(await st(() => app.selected), null); assert.equal(await p.locator('.over li').count(), 1); await shot('41-road-checking'); const line = () => p.locator('.uses').evaluate(e => { const b = e.getBoundingClientRect(); return [b.top, b.height].join(); }), tall = await line();
+    await st(() => release()); await p.waitForFunction(() => app.picked && !app.picked.checking); assert.equal(await p.locator('.over li').count(), 2); assert.equal(await st(() => app.selected), null); assert.equal(await line(), tall); await p.waitForTimeout(300); await shot('42-road-two');
+    // The same road again within a minute: nothing is fetched. After a minute, or once a route on it was saved, it is.
+    const again = async () => { await st(() => { app.unpick(); release = null; }); await click(q.two.at); await p.waitForFunction(() => app.picked); return st(() => app.picked.checking); };
+    assert.equal(await again(), false); assert.equal(await p.locator('.over li').count(), 2); await p.evaluate(w => app.askedUses.set('w' + w, Date.now() - 61000), q.two.w); assert.equal(await again(), true); await st(() => release()); await p.waitForFunction(() => !app.picked.checking);
+    // An error goes away as soon as the same is tried again.
+    await p.evaluate(w => { app.askedUses.clear(); window.good = app.backend.parents; app.backend.parents = async () => { throw new Error('no answer'); }; }, 0); await again(); await p.locator('.toasts .error').waitFor();
+    await st(() => { app.backend.parents = good; }); assert.equal(await again(), true); assert.equal(await p.locator('.toasts .error').count(), 0); await st(() => release()); await p.waitForFunction(() => !app.picked.checking);
+    await p.evaluate(() => { app.unpick(); }); await click(q.one.at); await p.locator('.over .uses .spinner').waitFor(); await st(() => release()); await p.waitForFunction(id => app.selected === id && !app.picked, q.one.ids[0]);
     await p.evaluate(() => { delete app.backend.parents; app.open(null); });
   });
   await step('offers to fetch routes by zoom', async () => {
@@ -163,7 +169,7 @@ try {
     await jump(10); await far.waitFor(); assert.equal(await ask.count(), 0); await jump(10.1); await ask.waitFor(); await shot('43-ask'); await jump(12.9, [0.1, 0.1]); await ask.waitFor(); await p.waitForTimeout(1000); assert.ok(await ask.isVisible());
     // From 13 it goes by itself after a moment. A cancelled or failed one is not repeated until the map moves.
     await p.evaluate(() => { const real = app.backend.routes.bind(app.backend); window.asked = 0; app.backend.routes = async (t, m, s) => { asked++; await new Promise((f, no) => { setTimeout(f, 600); s.addEventListener('abort', () => no(new Error('stop'))); }); if (window.fail) throw new Error('Too much data, zoom in'); return real(t, m, s); }; });
-    await jump(13, [0.2, 0.2]); await p.locator('.fetch i').waitFor(); assert.equal(await ask.count(), 0); await p.waitForFunction(() => asked === 1 && app.busy); await shot('44-fetching'); await p.getByRole('button', { name: 'Cancel' }).click(); await ask.waitFor(); await p.waitForTimeout(1200); assert.equal(await st(() => asked), 1);
+    await jump(13, [0.2, 0.2]); await p.locator('.fetch .spinner').waitFor(); assert.equal(await ask.count(), 0); await p.waitForFunction(() => asked === 1 && app.busy); await shot('44-fetching'); await p.getByRole('button', { name: 'Cancel' }).click(); await ask.waitFor(); await p.waitForTimeout(1200); assert.equal(await st(() => asked), 1);
     await st(() => { fail = true; }); await jump(13.2, [0.2, 0.21]); await p.locator('.toasts .error').waitFor(); await ask.waitFor(); await p.waitForTimeout(1200); assert.equal(await st(() => asked), 2);
     await st(() => { fail = false; app.toasts = []; }); await jump(14, [0, 0]); await p.waitForFunction(() => !app.waiting && !app.busy && app.fetching === 'have'); assert.ok(await st(() => app.listed.length > 5)); assert.equal(await p.locator('.fetch').count(), 0);
     await p.evaluate(() => { delete app.backend.routes; });
@@ -268,7 +274,9 @@ const had = await st(() => app.drive.laid.length); await click(at); await p.wait
   });
   await step('saves', async () => {
     await p.getByRole('button', { name: /^Review/ }).click(); { const t = await p.getByLabel('What did you change').inputValue(); assert.match(t, /^Add .*bus/i); console.log('  comment:', t); } await p.waitForTimeout(300); await shot('12-save');
+    await st(() => { const r = [...app.ds.edits.values()].find(e => e?.type === 'relation' && e.id > 0 && e.tags.type === 'route'), w = r.members.find(m => m.type === 'way').ref; window.known = 'w' + w; app.askedUses.clear(); app.askedUses.set(known, Date.now()); app.askedUses.set('w1', Date.now()); });
     await p.getByRole('button', { name: 'Save to the sample' }).click(); await p.waitForFunction(() => app.ds.edits.size === 0);
+    assert.deepEqual(await st(() => [...app.askedUses.keys()]), ['w1']);
     assert.ok(await st(() => app.listed.every(i => i > 0)));
   });
   await step('shows and edits the whole line and syncs its tags', async () => {

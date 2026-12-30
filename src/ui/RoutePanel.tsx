@@ -11,7 +11,7 @@ import type { Issue } from '../model/validate';
 import { editorLinks } from '../osm/backend';
 import { keyOf, type OsmRelation, type Tags } from '../osm/types';
 import { label, languageName, shown } from './lang';
-import { Badge, count, routeTitle } from './parts';
+import { Badge, count, routeTitle, Spinner } from './parts';
 import { Edited, onHold, RouteItem } from './RouteItem';
 
 const lineTitle = (m: OsmRelation) => shown(m.tags, 'name') ?? `Line ${m.tags?.ref ?? ''}`;
@@ -21,7 +21,8 @@ const badgeOf = (m: OsmRelation, r: OsmRelation) => (modeOf(m.tags).id === 'othe
 /** Done: what is typed in the tag form is kept, as if Apply had been pressed first. */
 export function finish(app: App) {
   const form = document.querySelector<HTMLFormElement>('.panel form.tagedit');
-  if (form?.querySelector('.bad')) return app.say('Two tags have the same key. Remove one of them first', 'error');
+  app.retry('form');
+  if (form?.querySelector('.bad')) return app.say('Two tags have the same key. Remove one of them first', 'error', 'form');
   if (form?.querySelector('button.main:not(:disabled)')) form.requestSubmit();
   app.setEditing(false);
 }
@@ -48,7 +49,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
         {app.ds.edits.has('r' + master.id) && <Edited />}
       </div>
       <div>{siblings.map(s => <RouteItem key={s.id} plain app={app} r={s} onOpen={() => app.open(s.id, false, app.editMode)} />)}</div>
-      {unread > 0 && app.variants && <p>{app.variants === 'reading' ? `Reading ${unread} more…` : <>{unread} more could not be read. <button className="link" onClick={() => app.readVariants()}>Try again</button></>}</p>}
+      {unread > 0 && app.variants && <p>{app.variants === 'reading' ? <><Spinner /> Reading {unread} more</> : <>{unread} more could not be read. <button className="link" onClick={() => app.readVariants()}>Try again</button></>}</p>}
     </nav>
   );
   const uneven = master ? unevenTags(app.ds, master) : [], notable = uneven.filter(t => t.notable).map(t => t.key === 'route' ? 'type' : t.key);

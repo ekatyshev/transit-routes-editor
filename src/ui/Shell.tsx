@@ -3,11 +3,11 @@ import type { App } from '../app';
 import { keyOf, type LonLat } from '../osm/types';
 import { Dialogs } from './Dialogs';
 import { MapView, type Pick } from './map';
-import { count, icon, useApp } from './parts';
+import { count, icon, Spinner, useApp } from './parts';
 import { RouteItem } from './RouteItem';
 import { label, languageName } from './lang';
 import { RouteList } from './RouteList';
-import { DrivePanel, driveKey, PickedRoutes, PickPanel } from './Start';
+import { DrivePanel, driveKey, PickPanel } from './Start';
 import { finish, RoutePanel } from './RoutePanel';
 
 const UNDO = icon('M7.500 4 3.500 8l4 4M3.500 8h8.500a4.300 4.300 0 0 1 0 8.600H8'), REDO = icon('M12.500 4l4 4-4 4M16.500 8H8a4.300 4.300 0 0 0 0 8.600h4');
@@ -64,10 +64,10 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
       if (p.stop) { const n = app.ds.node(p.stop.id); app.touch(p.stop.type, p.stop.id, n ? [n.lon, n.lat] : p.lonlat, keys.current.alt); return; }
       if (p.way) { app.touch('way', p.way, p.lonlat, keys.current.alt); return; }
       if (app.picked) app.unpick();
-      if (p.road !== undefined) app.pick('way', p.road, p.lonlat, p.at); else if (app.member !== null || app.chosen.size) app.set({ member: null, chosen: new Set() });
+      if (p.road !== undefined) { if (!app.editing) app.open(null); app.pick('way', p.road, p.lonlat); } else if (app.member !== null || app.chosen.size) app.set({ member: null, chosen: new Set() });
     };
-    const v = (view.current = (window as any).mapView = new MapView(el.current!, app, onPick, demo ? { center: [0, 0], zoom: 14 } : { center: [44.7995, 41.7151], zoom: 12.5 }, demo, p => { if (app.picked?.pop) app.unpick(); app.stopEdit = null; setMenu(app.tool === 'none' || app.tool === 'pick' ? p : null); }));
-    v.map.on('movestart', () => { setMenu(null); if (app.picked?.pop) app.unpick(); });
+    const v = (view.current = (window as any).mapView = new MapView(el.current!, app, onPick, demo ? { center: [0, 0], zoom: 14 } : { center: [44.7995, 41.7151], zoom: 12.5 }, demo, p => { app.stopEdit = null; setMenu(app.tool === 'none' || app.tool === 'pick' ? p : null); }));
+    v.map.on('movestart', () => setMenu(null));
     const off = app.subscribe(() => v.render());
     const click = (e: MouseEvent) => { keys.current = { alt: e.altKey, shift: e.shiftKey }; };
     el.current!.addEventListener('mousedown', click, true);
@@ -93,7 +93,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
     return () => { off(); window.removeEventListener('keydown', key, true); window.removeEventListener('beforeunload', leave); v.map.remove(); };
   }, []);
 
-  const pop = app.picked?.pop, picking = !pop && (app.tool === 'pick' || !!app.picked);
+  const picking = app.tool === 'pick' || !!app.picked;
   const n = app.ds.edits.size, stepBack = app.lastLaid ? 'Add roads' : app.ds.past.at(-1)?.label, stepOn = app.ds.future.at(-1)?.label;
   return (
     <div className={'app' + (app.route ? ' has-route' : '')}>
@@ -125,7 +125,6 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
         </div>
         {app.drive && <DrivePanel app={app} />}
         {app.editing && app.tool === 'none' && !app.busy && !app.reading && <div className="reading">{matchMedia('(hover: none)').matches ? (app.closeUp ? <><b>Tap</b> a stop or road to add it, or tap one of the route to remove it in the panel</> : 'Zoom in to add stops and roads') : app.closeUp ? <><b>Click</b> a stop or road to add it, <b>Shift + click</b> to remove it</> : <><b>Shift + click</b> removes a stop or road. Zoom in to add them</>}</div>}
-        {pop && <div className="pop" style={popAt(pop)}><PickedRoutes app={app} p={app.picked!} /></div>}
         {menu && <ContextMenu app={app} p={menu} close={() => setMenu(null)} onStop={() => {
           // Close enough to put it beside the right road.
           if (app.view().zoom >= 16) return addStop(menu.lonlat);
@@ -144,9 +143,8 @@ function Fetch({ app }: { app: App }) {
   const can = app.fetching;
   if (app.busy || app.waiting || app.reading) return (
     <div className="fetch" role="status">
-      <i />{app.busy ?? (app.waiting ? 'Fetching routes' : 'Fetching streets')}
+      <Spinner />{app.busy ?? (app.waiting ? 'Fetching routes' : 'Fetching streets')}
       {app.busy && <button className="quiet" onClick={() => app.cancel()} aria-label="Cancel" title="Cancel">✕</button>}
-      <span className={'bar' + (app.busy && app.progress !== null ? '' : ' open')}><b style={app.busy && app.progress !== null ? { width: `${app.progress * 100}%` } : undefined} /></span>
     </div>
   );
   if (app.tool !== 'none' || can === 'have' || can === 'soon') return null;
@@ -201,7 +199,7 @@ function StopEditor({ app, stop: { type, id, made }, at }: { app: App; stop: Non
         <div className="row"><button type="button" onClick={() => setAsk(null)}>Keep it</button><button type="button" className="danger" onClick={() => app.deleteStop(type, id)}>Delete everywhere</button></div>
       </> : <div className="row">
         {/* Keeps the focus in the field, so that an unfinished name is not saved on the way. */}
-        <button type="button" className="danger" disabled={ask === 'checking' || type !== 'node'} title={type !== 'node' ? 'This platform is drawn as a shape. It can be renamed here, but not deleted' : 'Delete the stop from the map, not only from a route'} onMouseDown={e => e.preventDefault()} onClick={remove}>{ask === 'checking' ? 'Checking…' : 'Delete'}</button>
+        <button type="button" className="danger" disabled={ask === 'checking' || type !== 'node'} title={type !== 'node' ? 'This platform is drawn as a shape. It can be renamed here, but not deleted' : 'Delete the stop from the map, not only from a route'} onMouseDown={e => e.preventDefault()} onClick={remove}>{ask === 'checking' ? <><Spinner /> Checking</> : 'Delete'}</button>
         <button className="main">Done</button>
       </div>}
     </form>
