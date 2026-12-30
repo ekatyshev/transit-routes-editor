@@ -7,7 +7,7 @@ const p = await b.newPage({ viewport: { width: 1440, height: 900 } });
 const errors = [];
 p.on('pageerror', e => errors.push(e.message)); p.on('console', m => m.type() === 'error' && errors.push(m.text()));
 const shot = async n => shots && p.screenshot({ path: `${shots}/${n}.png` });
-const idle = () => p.waitForFunction(() => !window.app.busy);
+const idle = () => p.waitForFunction(() => !window.app.busy && window.app.settling === null && window.app.filling === null);
 const st = f => p.evaluate(f);
 const step = async (name, f) => { await f(); console.log('ok', name); };
 const lines = () => st(() => { const m = new Set(), a = window.app; let n = 0; for (const i of a.listed) { const p = a.ds.parents('relation', i).find(p => p.tags?.type === 'route_master'); p ? m.add(p.id) : n++; } return [m.size, m.size + n]; });
@@ -60,6 +60,16 @@ try {
     await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); await row('Bus 2').click(); await idle(); await p.evaluate(() => { for (const m of app.route.members.slice(0, 5)) { app.ds.fresh.delete(m.type[0] + m.ref); app.ds.base.delete(m.type[0] + m.ref); } app.ds.touch(); });
     await edit(); await idle(); assert.ok(await st(() => app.route.members.every(m => app.ds.fresh.has(m.type[0] + m.ref)))); await p.getByRole('button', { name: 'Done', exact: true }).click();
     await row('Bus 2').click(); await idle(); assert.equal(await st(() => app.editing), false); for (let i = 0; i < 4 && await st(() => app.selected !== null); i++) await p.keyboard.press('Escape');
+  });
+  await step('downloads all members soon after a route is selected', async () => {
+    const forget = () => p.evaluate(() => { for (const i of app.listed) for (const m of app.ds.relation(i).members) { app.ds.fresh.delete('r' + i); app.ds.fresh.delete(m.type[0] + m.ref); } window.reads = []; const b = app.backend; window.full ??= b.full.bind(b); b.full = async id => { window.reads.push(id); if (window.broken) throw new Error('No answer'); return window.full(id); }; });
+    const lose = () => p.evaluate(() => { for (const m of app.ds.relation(app.listed.find(i => app.ds.relation(i).tags.ref === '5')).members.slice(0, 5)) app.ds.base.delete(m.type[0] + m.ref); app.ds.touch(); });
+    await forget(); await row('Bus 1').click(); await row('Bus 2').click(); await row('Chapel Street').click(); await idle();
+    assert.equal(await st(() => window.reads.join()), await st(() => String(app.selected))); assert.ok(await st(() => app.route.members.every(m => app.ds.fresh.has(m.type[0] + m.ref)))); assert.equal(await p.locator('.lack').count(), 0);
+    await p.keyboard.press('Escape'); await forget(); await lose(); await p.evaluate(() => { window.broken = true; }); await row('5').click(); await idle(); await p.locator('.lack').waitFor(); assert.match(await p.locator('.lack').innerText(), /^5 members not downloaded/); await shot('35-lack');
+    await p.evaluate(() => { window.broken = false; }); await p.locator('.lack button').click(); await idle(); assert.equal(await p.locator('.lack').count(), 0);
+    for (const k of ['Control+e', 'Meta+e']) { assert.equal(await st(() => app.editing), false); await p.keyboard.press(k); assert.equal(await st(() => app.editing), true); await idle(); await p.getByRole('button', { name: 'Done', exact: true }).click(); }
+    await p.getByLabel('Filter routes').focus(); await p.keyboard.press('Control+e'); assert.equal(await st(() => app.editing), true); await p.evaluate(() => { app.toasts = []; app.backend.full = window.full; app.open(null); });
   });
   await step('fills a gap, asking before roads are split', async () => {
     await p.locator('.rows .item > button', { hasText: 'West Gate 1' }).first().click(); await idle(); assert.ok(await gaps());
@@ -179,9 +189,8 @@ try {
     await click(q.w); await p.waitForFunction(n => app.route.members.length === n + 1, n); await p.waitForTimeout(300); await click(q.w); await p.waitForTimeout(300); assert.equal(await st(() => app.route.members.length), n + 1); await shot('21-touch');
     await p.keyboard.press('Delete'); await p.waitForFunction(n => app.route.members.length === n, n);
   });
-  await step('shows the line of travel, downloads members and splits a road by hand', async () => {
+  await step('shows the line of travel and splits a road by hand', async () => {
     await p.getByRole('tab', { name: /^Ways/ }).click(); await shot('21-ways'); assert.equal(await p.locator('.ways .rail path').count(), 0); const rows = await p.locator('.ways li').count(); assert.equal(await p.locator('.ways .rail').count(), rows); assert.equal(await p.locator('.ways .rail.brk').count(), 0);
-    await p.getByRole('button', { name: 'Download all members' }).click(); await idle(); assert.ok(await p.getByText('All members downloaded').isVisible());
     const i = await st(() => [...document.querySelectorAll('.ways li')].findIndex((_, k) => { const w = app.route.members.filter(m => m.type === 'way')[k]; return app.ds.way(w.ref).nodes.length > 3; })); assert.ok(i >= 0);
     await p.locator('.ways .text').nth(i).click(); await p.waitForTimeout(700); await p.getByRole('button', { name: 'Split…' }).click(); await p.waitForTimeout(900); await shot('22-split');
     await click(await st(() => app.splitPoints().find(q => q.junction).at)); const ok = p.getByRole('button', { name: 'Split and continue' }); await ok.waitFor(); await shot('23-confirm'); await ok.click();
@@ -213,7 +222,7 @@ try {
     await p.evaluate(() => app.saveSettings({ ...app.settings, names: null }));
     const id = await st(() => { const r = app.routes().find(r => r.tags.ref === '1'); app.open(r.id); return r.id; }); await idle(); await edit();
     await p.getByRole('tab', { name: /^Ways/ }).click(); await p.locator('.ways .text').first().click(); await p.locator('.ways .text').nth(1).click({ modifiers: ['Shift'] }); assert.equal(await st(() => app.chosen.size), 2);
-    { const c = p.locator('.ways li'), y = (await c.first().boundingBox()).y; await shot('11a-ways-bulk'); await c.nth(1).locator('input').uncheck(); assert.equal(await st(() => app.chosen.size), 1); await c.first().locator('input').uncheck(); assert.equal((await c.first().boundingBox()).y, y); assert.ok(await p.getByRole('button', { name: 'Download all members' }).isVisible()); await c.first().locator('input').click(); await c.nth(1).locator('input').click({ modifiers: ['Shift'] }); assert.equal(await st(() => app.chosen.size), 2); }
+    { const c = p.locator('.ways li'), y = (await c.first().boundingBox()).y; await shot('11a-ways-bulk'); await c.nth(1).locator('input').uncheck(); assert.equal(await st(() => app.chosen.size), 1); await c.first().locator('input').uncheck(); assert.equal((await c.first().boundingBox()).y, y); await c.first().locator('input').click(); await c.nth(1).locator('input').click({ modifiers: ['Shift'] }); assert.equal(await st(() => app.chosen.size), 2); }
     await p.getByRole('button', { name: 'Apply to other routes' }).click(); await shot('11-segment'); await p.getByRole('button', { name: 'Cancel' }).last().click(); assert.ok(id);
   });
   await step('saves', async () => {

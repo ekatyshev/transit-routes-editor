@@ -109,7 +109,7 @@ export class App {
   private useBackend(b?: Backend) {
     this.backend = b ?? (this.settings.server === 'sandbox' ? new SandboxBackend(this.settings) : new LiveBackend(this.settings));
     this.ds = new Dataset();
-    this.listed = []; this.selected = null; this.member = null; this.chosen = new Set(); this.checked.clear(); this.area = null; this.roadsHave = []; this.stopsHave = []; this.routesHave = []; this.driver = null; this.picked = null; this.drive = null; this.splitting = null; this.quiet?.abort(); this.issues.clear(); this.loadedView = null; this.tool = 'none';
+    this.listed = []; this.selected = null; this.member = null; this.chosen = new Set(); this.checked.clear(); this.area = null; this.roadsHave = []; this.stopsHave = []; this.routesHave = []; this.driver = null; this.picked = null; this.drive = null; this.splitting = null; this.quiet?.abort(); this.issues.clear(); this.loadedView = null; this.tool = 'none'; this.settling = this.filling = this.filled = null;
     if (this.backend.name !== 'demo') {
       this.restoreDraft();
       whoAmI(this.settings).then(u => { this.user = u; this.emit(); }).catch(() => {});
@@ -256,13 +256,29 @@ export class App {
     this.emit();
     const partial = id > 0 && this.lacking(id).length > 0;
     if (zoom) this.zoomTo(id);
-    if (!this.isFresh(id)) await this.refresh([id]);
-    // A route met through one of its stops or roads is known, but most of its members may not be.
-    else if (id > 0 && this.lacking(id).length) await this.job('Reading the whole route from OSM', async () => { this.ds.load(await this.backend.full(id), 'api'); });
+    if (this.editing) { if (!this.isFresh(id)) await this.refresh([id]); if (this.selected === id) await this.downloadMembers(true); }
+    else if (!this.allRead(id)) {
+      // Whoever clicks quickly through the list does not start a download for each route.
+      this.settling = id; this.emit();
+      await new Promise(f => setTimeout(f, 400));
+      if (this.settling === id) this.settling = null;
+      if (this.selected === id && !this.editing && !this.allRead(id)) await this.fill(id);
+      this.emit();
+    }
     // Before that only a part of it may have been known.
     if (zoom && partial && this.selected === id) this.zoomTo(id);
-    if (this.selected === id && this.editing) await this.downloadMembers(true);
     if (this.selected === id) await this.readVariants();
+  }
+  /** The selected route whose members are about to be downloaded, and the one for which this is under way. */
+  settling: number | null = null;
+  filling: number | null = null;
+  private filled: Promise<unknown> | null = null;
+  /** Download everything in a route in the background, so that routes still being drawn on the map are not interrupted. */
+  private async fill(id: number) {
+    const ds = this.ds, run = (this.filled = this.readAll(id));
+    this.filling = id; this.emit();
+    try { await run; } catch (e) { if (ds === this.ds && this.selected === id && !this.editing) this.say(`Not all members could be downloaded. ${(e as Error).message}`, 'error'); }
+    finally { if (this.filled === run) { this.filling = null; this.filled = null; } this.emit(); }
   }
   /** Members of the line of the open route that are not known yet, such as variants outside the view. */
   unreadVariants(): number[] {
@@ -476,6 +492,25 @@ export class App {
     this.say(used ? 'Road split. Both parts are still in the route: click the one it does not use and press Delete' : 'Road split. Every relation on it now has both parts');
   }
   private lacking(id: number) { return this.ds.relation(id)?.members.filter(m => m.type !== 'relation' && !this.ds.base.has(keyOf(m.type, m.ref)) && !this.ds.edits.has(keyOf(m.type, m.ref))) ?? []; }
+  /** Members of any kind that have not been read. */
+  missing(id: number) { return this.ds.relation(id)?.members.filter(m => !this.ds.base.has(keyOf(m.type, m.ref)) && !this.ds.edits.has(keyOf(m.type, m.ref))) ?? []; }
+  /** True when the route and all its members came from the OSM API, or were made here. */
+  private allRead(id: number, relations = true) {
+    const r = this.ds.relation(id), read = (k: Key) => this.ds.fresh.has(k) || this.ds.edits.has(k);
+    return !r || ((id < 0 || read(keyOf('relation', id))) && r.members.every(m => m.ref < 0 || (!relations && m.type === 'relation') || read(keyOf(m.type, m.ref))));
+  }
+  private async readAll(id: number, again = false) {
+    const ds = this.ds, known = this.isFresh(id);
+    if (id > 0 && (again || !this.allRead(id, false))) ds.load(await this.backend.full(id), 'api');
+    if (id > 0 && !known) ds.load(await this.backend.parents('relation', id), 'api');
+    if (ds !== this.ds) return;
+    const refs = (t: Member['type']) => (ds.relation(id)?.members ?? []).filter(m => m.type === t && m.ref > 0).map(m => m.ref);
+    // Members added here, and stop areas, are not part of what OSM returns for the route.
+    const rest = this.missing(id), ways = rest.filter(m => m.type === 'way').map(m => m.ref), relations = refs('relation');
+    if (ways.length || relations.length) ds.load(await this.backend.current({ ways, relations }), 'api');
+    const nodes = [...rest.filter(m => m.type === 'node').map(m => m.ref), ...refs('way').flatMap(w => ds.way(w)?.nodes ?? []).filter(n => n > 0 && !ds.node(n))];
+    if (nodes.length) ds.load(await this.backend.current({ nodes }), 'api');
+  }
   /**
    * Read the route and everything in it from OSM again. With `quiet`, as when editing starts, only if something
    * has not come from the OSM API yet, and without a word when all went well.
@@ -483,21 +518,14 @@ export class App {
   async downloadMembers(quiet = false): Promise<boolean> {
     const r = this.route;
     if (!r) return false;
-    const read = (k: Key) => this.ds.fresh.has(k) || this.ds.edits.has(k);
-    if (quiet && (r.id < 0 || read(keyOf('relation', r.id))) && r.members.every(m => m.ref < 0 || read(keyOf(m.type, m.ref)))) return true;
-    const lack = () => this.ds.relation(r.id)?.members.filter(m => !this.ds.base.has(keyOf(m.type, m.ref)) && !this.ds.edits.has(keyOf(m.type, m.ref))) ?? [];
+    if (quiet && this.allRead(r.id)) return true;
     const ok = await this.job(`Downloading ${r.members.length} members`, async () => {
-      if (r.id > 0) this.ds.load(await this.backend.full(r.id), 'api');
-      const now = this.ds.relation(r.id)?.members ?? [], refs = (t: Member['type']) => now.filter(m => m.type === t && m.ref > 0).map(m => m.ref);
-      // Members added here, and stop areas, are not part of what OSM returns for the route.
-      const rest = lack();
-      this.ds.load(await this.backend.current({ ways: rest.filter(m => m.type === 'way').map(m => m.ref), relations: refs('relation') }), 'api');
-      const nodes = [...rest.filter(m => m.type === 'node').map(m => m.ref), ...refs('way').flatMap(w => this.ds.way(w)?.nodes ?? []).filter(n => n > 0 && !this.ds.node(n))];
-      if (nodes.length) this.ds.load(await this.backend.current({ nodes }), 'api');
+      if (this.filling === r.id) await this.filled?.catch(() => {});
+      if (!quiet || !this.allRead(r.id)) await this.readAll(r.id, !quiet);
       return true;
     });
     if (!ok) return false;
-    const gone = this.ds.relation(r.id)?.members.filter(m => this.ds.isDeleted(keyOf(m.type, m.ref))).length ?? 0, left = lack().length;
+    const gone = this.ds.relation(r.id)?.members.filter(m => this.ds.isDeleted(keyOf(m.type, m.ref))).length ?? 0, left = this.missing(r.id).length;
     if (!quiet || left) this.say(left ? `${left} members could not be read` : gone ? `All members downloaded. ${gone} no longer exist in OSM` : 'All members downloaded');
     return !left;
   }

@@ -27,6 +27,8 @@ when it is already there. `Shift` + click removes it, at any zoom. `Alt` + click
 A right click, or a long press on a touch screen, opens a menu: a new route from that road or stop, splitting the road, or
 a new stop at an empty place.
 
+A moment after a route is selected all its members are downloaded. `Ctrl + E` (on a Mac also `Cmd + E`) starts editing it.
+
 A new stop is put on the map at once and asks for its name afterwards. Point at a stop to see its name.
 
 ## From PTv1 to PTv2

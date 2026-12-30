@@ -19,13 +19,15 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
   const master = masterOf(app.ds, r.id), siblings = (master?.members ?? []).filter(m => m.type === 'relation').map(m => app.ds.relation(m.ref)).filter((x): x is OsmRelation => !!x), unread = app.unreadVariants().length;
   useEffect(() => { setMore(false); }, [r.id]);
   useEffect(() => { if (app.member !== null) setTab(stops.some(s => s.index === app.member) ? 'stops' : legs.some(l => l.index === app.member) ? 'ways' : tab); }, [app.member]);
+  // Only when the download that follows selecting a route was cancelled or failed.
+  const lack = app.busy || app.settling === r.id || app.filling === r.id ? 0 : app.missing(r.id).length;
   const act = (f: () => unknown) => () => { setMore(false); f(); };
   const josm = r.id > 0 && app.backend.name === 'live' && <a href={`http://127.0.0.1:8111/load_object?new_layer=true&relation_members=true&objects=r${r.id}`} target="_blank" rel="noreferrer">Open in JOSM</a>;
   return (
     <aside className="panel" style={{ '--c': colorOf(r.tags) } as any}>
       <header>
         <div className="row"><Badge r={r} /><h2>{routeTitle(r)}</h2><button className="quiet" onClick={() => app.open(null)} aria-label="Close route">✕</button></div>
-        <p>{modeOf(r.tags).label} · {count(stops.length, 'stop')} · {(routeLength(app.ds, legs) / 1000).toFixed(1)} km · {schema === 'v2' ? 'PTv2' : schema === 'v1' ? 'PTv1' : 'mixed schema'}{app.backend.name === 'demo' ? '' : r.id > 0 ? <> · <a href={`https://www.openstreetmap.org/relation/${r.id}`} target="_blank" rel="noreferrer">{r.id}</a> v{r.version}</> : ' · new'}</p>
+        <p>{modeOf(r.tags).label} · {count(stops.length, 'stop')} · {(routeLength(app.ds, legs) / 1000).toFixed(1)} km · {schema === 'v2' ? 'PTv2' : schema === 'v1' ? 'PTv1' : 'mixed schema'}{app.backend.name === 'demo' ? '' : r.id > 0 ? <> · <a href={`https://www.openstreetmap.org/relation/${r.id}`} target="_blank" rel="noreferrer">{r.id}</a> v{r.version}</> : ' · new'}{app.filling === r.id && <span role="status"> · downloading members…</span>}</p>
         {siblings.length + unread > 1 && <nav aria-label="Variants of this line">
           <h3>{shown(master!.tags, 'name') ?? `Line ${master!.tags?.ref ?? ''}`} <small>{count(siblings.length + unread, 'variant')}</small></h3>
           <div className={app.checked.size ? 'ticking' : ''}>{siblings.map(s => <RouteItem key={s.id} app={app} r={s} onOpen={() => app.open(s.id)} check={`Select variant ${routeTitle(s)}`} />)}</div>
@@ -33,7 +35,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
         </nav>}
       </header>
       {!edit && <div className="tools">
-        <button className="main" onClick={() => app.setEditing(true)}>Edit</button>
+        <button className="main" title="Ctrl + E" aria-keyshortcuts="Control+E Meta+E" onClick={() => app.setEditing(true)}>Edit</button>
         {josm}
       </div>}
       {edit && <div className="editing"><b>Editing</b><span className="grow" /><button className="main" onClick={() => app.setEditing(false)}>Done</button></div>}
@@ -51,6 +53,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
           <button className="danger" onClick={act(() => app.deleteRoute())}>Delete this route</button>
         </div>}
       </div>}
+      {lack > 0 && <div className="lack"><span>{count(lack, 'member')} not downloaded</span><button onClick={() => app.downloadMembers()}>Download</button></div>}
       <Issues app={app} list={issues} />
       <div className="tabs" role="tablist">
         {([['stops', `Stops ${stops.length}`], ['ways', `Ways ${legs.length}`], ['info', 'Info']] as const).map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{t}</button>)}
@@ -67,7 +70,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
 
 function Issues({ app, list }: { app: App; list: Issue[] }) {
   const [open, setOpen] = useState(false);
-  if (!list.length) return <p className="ok">No problems found</p>;
+  if (!list.length) return null;
   const main = list.filter(i => i.severity !== 'hint'), shown = open ? list : main;
   return (
     <ul className="issues">
@@ -115,7 +118,6 @@ function Role({ value, options, onChange }: { value: string; options: string[]; 
 
 function Ways({ app, r }: { app: App; r: OsmRelation }) {
   const on = useRef<HTMLLIElement>(null), last = useRef<number | null>(null), legs = traceRoute(app.ds, r), links = linksOf(app.ds, r, legs), two = links.some(l => l.some(x => x.rail === 1));
-  const lack = r.members.filter(m => !app.ds.base.has(keyOf(m.type, m.ref)) && !app.ds.edits.has(keyOf(m.type, m.ref))).length;
   useEffect(() => { on.current?.scrollIntoView({ block: 'nearest' }); }, [app.member]);
   if (!legs.length) return <p className="empty">{app.editing ? 'No ways yet. Build the path from the stops, or zoom in and click roads on the map.' : 'This route has no ways yet. Press Edit to add them.'}</p>;
   const n = app.chosen.size, all = n === legs.length, first = legs.findIndex(l => app.chosen.has(l.index)), whole = n > 0 && legs.slice(first, first + n).every(l => app.chosen.has(l.index));
@@ -134,10 +136,8 @@ function Ways({ app, r }: { app: App; r: OsmRelation }) {
     <>
       <div className="row head">
         {app.editing ? <label><input type="checkbox" aria-label="Select all ways" checked={all} onChange={() => tick(legs.map(l => l.index), !all)} />{n ? `${n} selected` : count(legs.length, 'way')}</label> : count(legs.length, 'way')}
-        {!n && lack > 0 && <small>{lack} not downloaded</small>}
         <span className="grow" />
-        {n ? <><button disabled={!whole} title={whole ? undefined : 'Only for ways that follow each other'} onClick={() => app.set({ dialog: { kind: 'segment', route: r.id } })}>Apply to other routes</button><button onClick={() => app.remove([...app.chosen])}>Remove</button></>
-          : <button onClick={() => app.downloadMembers()}>Download all members</button>}
+        {n > 0 && <><button disabled={!whole} title={whole ? undefined : 'Only for ways that follow each other'} onClick={() => app.set({ dialog: { kind: 'segment', route: r.id } })}>Apply to other routes</button><button onClick={() => app.remove([...app.chosen])}>Remove</button></>}
       </div>
       <ol className={'ways' + (app.editing ? ' tickable' : '') + (n ? ' ticking' : '')}>
         {legs.map((l, n) => {

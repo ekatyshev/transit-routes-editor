@@ -78,6 +78,9 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && document.querySelector('.menu:popover-open')) return; // closes the menu only
       if (driveKey(app, e)) return;
+      // By the place of the key, so that it works with any keyboard layout. In a text field on a Mac, Ctrl + E goes to the end of the line.
+      const typing = (e.target as HTMLElement).closest?.('input:not([type=checkbox]),textarea');
+      if (e.code === 'KeyE' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && app.route && !app.dialog && !(typing && /Mac|iP/.test(navigator.platform) && e.ctrlKey)) { e.preventDefault(); if (!app.editing) app.setEditing(true); return; }
       if ((e.target as HTMLElement).closest?.('input,textarea,select,dialog')) return;
       const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
       if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? app.redo() : app.undo(); }
