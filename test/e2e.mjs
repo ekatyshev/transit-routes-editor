@@ -202,8 +202,12 @@ try {
   });
   await step('applies a stretch to other routes', async () => {
     await p.getByRole('button', { name: 'Settings' }).click(); await p.waitForTimeout(200); await shot('31-settings'); await p.getByRole('tab', { name: 'Routes' }).click(); await shot('32-names-auto');
-    for (const c of ['Tbilisi', 'Moscow', 'Munich']) { await p.getByRole('button', { name: c, exact: true }).click(); await p.waitForTimeout(150); await shot('33-' + c); }
-    const tpl = p.getByLabel('Template').nth(1); await tpl.fill('Line '); await p.getByRole('button', { name: 'Number', exact: true }).click(); await tpl.press('End'); await tpl.pressSequentially(' - '); await p.getByRole('button', { name: 'To', exact: true }).click(); assert.equal(await tpl.inputValue(), 'Line {ref} - {to}'); assert.equal(await p.getByRole('button', { name: 'Own', exact: true }).getAttribute('aria-pressed'), 'true');
+    const tpl = n => p.getByLabel('Template').nth(n), all = () => p.getByLabel('Template').evaluateAll(e => e.map(x => x.value)), learned = await all();
+    assert.ok(learned.includes('Bus {ref}: {from} => {to}'), learned.join()); assert.ok(await p.getByText(/^Worked out from/).isVisible());
+    for (const c of ['Tbilisi', 'Moscow', 'Munich']) { await p.getByRole('button', { name: c, exact: true }).click(); await p.waitForTimeout(150); await shot('33-' + c); assert.notDeepEqual(await all(), learned); }
+    await p.getByRole('button', { name: 'Routes in the list' }).click(); assert.deepEqual(await all(), learned);
+    const k = learned.indexOf('Bus {ref}: {from} => {to}'); await tpl(k).fill('Line '); await p.getByRole('button', { name: 'Number', exact: true }).click(); await tpl(k).press('End'); await tpl(k).pressSequentially(' - '); await p.getByRole('button', { name: 'To', exact: true }).click(); assert.equal(await tpl(k).inputValue(), 'Line {ref} - {to}'); assert.ok(await p.getByText(/^These are your templates/).isVisible());
+    await p.getByRole('button', { name: 'Tbilisi' }).click(); await p.getByRole('button', { name: 'Put my templates back' }).click(); assert.equal(await tpl(k).inputValue(), 'Line {ref} - {to}'); await shot('33-own');
     await p.getByRole('button', { name: 'Save settings' }).click(); assert.equal(await st(() => app.suggestName({ route: 'bus', ref: '5', from: 'A', to: 'B' })), 'Line 5 - B');
     await p.locator('.head input').first().check(); await p.getByRole('button', { name: 'Edit selected' }).click(); await p.getByLabel('Do this').selectOption('name'); await p.waitForTimeout(100); await shot('34-bulk-names'); assert.ok(await p.locator('.preview tr').count() > 2); await p.getByRole('button', { name: 'Close', exact: true }).click(); await p.locator('.head input').first().uncheck();
     await p.evaluate(() => app.saveSettings({ ...app.settings, names: null }));

@@ -11,7 +11,7 @@ export interface Settings {
   server: 'live' | 'sandbox';
   overpass: string[];
   clientId: { live: string; sandbox: string };
-  /** Templates for route names; null follows similar routes. */
+  /** Templates for route names; null takes them from the routes in the list. */
   names?: NameRule[] | null;
 }
 export const DEFAULT_OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];

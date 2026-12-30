@@ -65,10 +65,11 @@ unless existing routes use them. "Many" means at least a quarter of the routes o
 ## Names of routes
 
 A name can be made from the other fields: "Generate" on the Info tab for one route, "Edit selected" for many, and as the
-suggestion for a new one. By default it copies the wording of similar routes nearby. Settings, Routes has templates instead, such
-as `Bus {ref}: {from} => {via} => {to}`, one per route type and, if needed, only for routes with a certain tag (`colour=blue`).
-Any tag can be a field; `{line}` is the name of the route_master. An empty field disappears together with the text before it.
-There are ready sets with the wording used in OSM in Tbilisi, Moscow and Munich (`src/model/names.ts`).
+suggestion for a new one. The templates for it, such as `Bus {ref}: {from} => {via} => {to}`, are under Settings, Routes: one or more
+per route type and, if needed, only for routes with a certain tag (`colour=blue`). At first they are worked out from the names of the
+routes in the list and follow the area you load. Once you change them they are yours and stay. They can also be filled in with the
+wording used in OSM in Tbilisi, Moscow or Munich. Any tag can be a field; `{line}` is the name of the route_master. An empty field
+disappears together with the text before it. See `src/model/names.ts`.
 
 ## Sign-in and saving
 

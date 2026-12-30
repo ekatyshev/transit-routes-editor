@@ -2,9 +2,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { hexOf } from '../src/model/colours';
 import { autoName } from '../src/model/create';
 import { colorOf } from '../src/model/modes';
-import { fillTemplate, ruleFor, setNameRules, STYLES } from '../src/model/names';
+import { fillTemplate, learnRules, ruleFor, setNameRules, STYLES } from '../src/model/names';
 
-afterEach(() => setNameRules(null));
+afterEach(() => setNameRules(() => []));
 describe('templates for names', () => {
   // Names and tags as they are in OSM.
   const real: [string, Record<string, string>, string, string?][] = [
@@ -21,7 +21,7 @@ describe('templates for names', () => {
     ['munich', { route: 'train', service: 'regional', ref: 'RE 4', from: 'München Hbf', to: 'Simbach (Inn)' }, 'RE 4: München Hbf => Simbach (Inn)'],
   ];
   it('give the names used in Tbilisi, Moscow and Munich', () => {
-    for (const [city, tags, name, line] of real) { setNameRules(STYLES.find(s => s.id === city)!.rules); expect(autoName(tags, undefined, line)).toBe(name); }
+    for (const [city, tags, name, line] of real) { setNameRules(() => STYLES.find(s => s.id === city)!.rules); expect(autoName(tags, undefined, line)).toBe(name); }
   });
   it('leave out empty fields with the text before them', () => {
     const t = { from: 'A', to: 'B' };
@@ -38,8 +38,36 @@ describe('templates for names', () => {
     expect([{ route: 'bus', ref: 'N5' }, { route: 'tram' }, { route: 'bus', ref: '5', fee: 'no' }, { route: 'bus' }].map(t => ruleFor(r, t as any)?.template)).toEqual(['a', 'b', 'c', undefined]);
   });
   it('fall back to the usual wording for other types', () => {
-    setNameRules(STYLES[0].rules);
+    setNameRules(() => STYLES[0].rules);
     expect(autoName({ route: 'ferry', ref: '1', from: 'A', to: 'B' })).toBe('Ferry 1: A => B');
+  });
+});
+describe('templates worked out from existing names', () => {
+  const R = (n: number, f: (i: number) => Record<string, string>) => Array.from({ length: n }, (_, i) => ({ tags: { type: 'route', from: `A${i}`, to: `B${i}`, ref: String(10 + i), ...f(i) } as Record<string, string> }));
+  const named = (rs: ReturnType<typeof R>, f: (t: any) => string) => rs.map(r => ({ tags: { ...r.tags, name: f(r.tags) } }));
+  it('find the usual wording and the tag that tells another one apart', () => {
+    const rules = learnRules([
+      ...named(R(9, () => ({ route: 'bus', colour: 'green', fee: 'yes' })), t => `ავტობუსი #${t.ref}: ${t.from} → ${t.to}`),
+      ...named(R(5, () => ({ route: 'bus', colour: 'blue', fee: 'yes' })), t => `მიკროავტობუსი #${t.ref}: ${t.from} → ${t.to}`),
+      ...named(R(3, () => ({ route: 'bus', ref: '' })), t => `Intercity: ${t.from} → ${t.to}`),
+      ...named(R(1, () => ({ route: 'bus' })), t => `Odd ${t.ref} from ${t.from} → ${t.to}`),
+    ]);
+    expect(rules).toEqual([
+      { route: 'bus', tag: 'colour=blue', template: 'მიკროავტობუსი #{ref}: {from} → {to}' },
+      { route: 'bus', tag: 'ref', template: 'ავტობუსი #{ref}: {from} → {to}' },
+      { route: 'bus', tag: '', template: 'Intercity: {from} → {to}' },
+    ]);
+  });
+  it('know the line, the via stops and names whose ends differ from the tags', () => {
+    const line = 'Филёвская линия', bus = R(4, () => ({ route: 'bus', via: 'C' }));
+    expect(learnRules([{ tags: { route: 'subway', ref: '4', from: 'A', to: 'B', name: `${line}: A → B` }, line }])).toEqual([{ route: 'subway', tag: '', template: '{line}: {from} → {to}' }]);
+    expect(learnRules(named(bus, t => `Bus ${t.ref}: ${t.from} => C => ${t.to}`))[0].template).toBe('Bus {ref}: {from} => {via} => {to}');
+    expect(learnRules(named(bus, t => `Bus ${t.ref}: ${t.from} => ${t.to}`))[0].template).toBe('Bus {ref}: {from} => {to}');
+    expect(learnRules(named(bus, t => `RE ${t.ref}: X => Y`))[0].template).toBe('RE {ref}: {from} => {to}');
+    expect(learnRules(named(bus, t => `${t.ref}: ${t.from} – ${t.to}`))[0].template).toBe('{ref}: {from} – {to}');
+  });
+  it('give nothing where names have no pattern', () => {
+    expect(learnRules([{ tags: { route: 'bus', ref: '1', name: 'Bus 1' } }, { tags: { route: 'bus', ref: '2' } }])).toEqual([]);
   });
 });
 it('reads colour names as well as hex codes', () => {

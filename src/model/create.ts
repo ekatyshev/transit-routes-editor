@@ -4,17 +4,10 @@ import { dist, project } from './geo';
 import { canonicalRole, classify, isPlatformTags, memberName, memberPoint, servedStops, type ServedStop } from './members';
 import { onewayFor, traceRoute } from './trace';
 import { modeOf } from './modes';
-import { nameByRule } from './names';
+import { nameByRule, nameParts } from './names';
 import { stopsFirst } from './paths';
 import { Router, type Path } from './router';
 
-const ARROW = /\s*(?:<=>|=>|⇒|→|⟶|↔|->)\s*/;
-interface NameParts { prefix: string; stops: string[]; arrow: string }
-/** Take apart names such as "Bus 5: A => B" or "ავტობუსი #337: A → B". */
-function nameParts(name = ''): NameParts | null {
-  const m = name.match(/^(.*?[:：]\s+)(.+)$/s), rest = m ? m[2] : name, arrow = rest.match(ARROW)?.[0];
-  return arrow ? { prefix: m?.[1] ?? '', stops: rest.split(ARROW), arrow } : null;
-}
 /**
  * A name in the local style. `like` is another route's tags to imitate, so that a Georgian network
  * gets Georgian names; the plain English pattern is used only when there is nothing to follow.
@@ -209,7 +202,8 @@ export function applyV2(tx: Tx, id: number, plan: V2Plan, realise: (p: Path) => 
   if (to) base.to = to;
   if (base.from && base.to) {
     const p = nameParts(base.name), arrow = p?.arrow ?? ' => ';
-    base.name = nameByRule(base, masterOf(tx.ds, id)?.tags?.name) ?? (p ? p.prefix : `${base.name ?? lineName(base)}: `) + base.from + arrow + base.to;
+    // A name that already says from where to where keeps its wording; any other gets the usual one.
+    base.name = (p ? undefined : nameByRule(base, masterOf(tx.ds, id)?.tags?.name)) ?? (p ? p.prefix : `${base.name ?? lineName(base)}: `) + base.from + arrow + base.to;
   }
   tx.put({ ...r, tags: base, members: stopsFirst(tx.ds, [...plan.there.stops, ...others], ways(plan.there.path)) });
   if (plan.oneWayOnly) return [id, null];

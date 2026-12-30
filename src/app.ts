@@ -4,7 +4,7 @@ import { buildFlow, Driver, drivenPath, type Choice } from './model/drive';
 import { applyV2, autoName, createMaster, createOpposite, duplicateRoute, isOneDirection, masterOf, matchOpposite, normaliseV2, planV2, type Match } from './model/create';
 import { classify, isPlatformTags, isStopTags, memberName, memberPoint, servedStops, stopEntries } from './model/members';
 import { colorOf, isRoute, modeOf, MODES } from './model/modes';
-import { setNameRules } from './model/names';
+import { learnRules, PLAIN, setNameRules, type NameRule } from './model/names';
 import { appendPath, applyGap, applySegment, countGaps, cutsFor, moveMember, planGap, planSegment, planTurn, realisePath, removeMembers, setPath, stopInsertIndex, wayInsertIndex, type SegmentPlan } from './model/paths';
 import { Router, type Edge, type Path } from './model/router';
 import { piecesOf, repairLate, splitWay } from './model/split';
@@ -102,7 +102,7 @@ export class App {
     // An ID left empty in Settings must not hide the one built into the site.
     this.settings = { ...defaults(), ...saved, clientId: { live: own?.live || d.live, sandbox: own?.sandbox || d.sandbox } };
     if (OLD_OVERPASS.some(o => o.join() === this.settings.overpass.join())) this.settings.overpass = DEFAULT_OVERPASS;
-    setNameRules(this.settings.names ?? null);
+    setNameRules(() => this.settings.names ?? this.areaRules());
     this.setLanguage(store.get<string>('lang') ?? '');
     this.useBackend(demo);
   }
@@ -720,11 +720,23 @@ export class App {
   }
 
   // ---- Creating routes ----------------------------------------------------
+  private learned = { ds: null as Dataset | null, ids: '', rules: [] as NameRule[], from: 0 };
+  /** Templates worked out from the names of the routes in the list, and from how many. Kept until the list changes or `again`. */
+  areaNames(again = false) {
+    const ids = this.listed.filter(i => i > 0).join();
+    if (again || this.learned.ds !== this.ds || this.learned.ids !== ids) {
+      const named = this.listed.filter(i => i > 0).flatMap(i => { const tags = this.ds.relation(i)?.tags; return tags?.name ? [{ tags, line: masterOf(this.ds, i)?.tags?.name }] : []; });
+      const rules = learnRules(named);
+      this.learned = { ds: this.ds, ids, rules: rules.length ? rules : PLAIN, from: rules.length ? named.length : 0 };
+    }
+    return this.learned;
+  }
+  areaRules() { return this.areaNames().rules; }
   /** A loaded route of the same type whose name can serve as a pattern. */
   nameModel(route: string): Tags | undefined {
     return this.listed.map(i => this.ds.relation(i)?.tags).find(t => t?.route === route && t.ref && t.name?.includes(t.ref) && /=>|→|⇒/.test(t.name));
   }
-  /** A name made of the other fields: by the template from Settings, or else in the wording the route or its neighbours have. */
+  /** A name made of the other fields: by the templates in Settings, or for a type without one in the wording of a similar route. */
   suggestName(t: Tags, id?: number): string {
     if (!t.from || !t.to) return '';
     const m = id === undefined ? undefined : masterOf(this.ds, id), old = id === undefined ? undefined : this.ds.relation(id)?.tags;
@@ -898,7 +910,7 @@ export class App {
   saveSettings(s: Settings) {
     const moved = s.server !== this.settings.server;
     if (moved && this.ds.edits.size) return this.say('Save or discard your changes before switching servers', 'error');
-    this.settings = s; store.set('settings', s); setNameRules(s.names ?? null); this.issues.clear(); this.dialog = null;
+    this.settings = s; store.set('settings', s); this.issues.clear(); this.dialog = null;
     if (moved || this.backend.name !== 'demo') { if (moved) this.useBackend(); else { this.backend = s.server === 'sandbox' ? new SandboxBackend(s) : new LiveBackend(s); whoAmI(s).then(u => { this.user = u; this.emit(); }).catch(() => {}); } }
     this.emit();
   }
