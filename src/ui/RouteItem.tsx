@@ -31,6 +31,7 @@ export function onHold(f: () => void) {
   };
 }
 
+/** Sits in the right margin of a row, after everything else, so it does not push the number of problems aside. */
 export const Edited = () => <span className="edited" role="img" aria-label="Edited" title="Edited, not saved yet" />;
 function Flag({ app, r }: { app: App; r: OsmRelation }) {
   const is = app.issuesOf(r.id), w = worst(is), warnings = is.filter(i => i.severity === 'warning');
@@ -43,9 +44,10 @@ export function RouteItem({ app, r, onOpen, check, actions }: { app: App; r: Osm
   return (
     <div className={'item' + (app.selected === r.id && !app.onLine ? ' on' : '')} onMouseEnter={() => app.set({ hover: r.id })} onMouseLeave={() => app.set({ hover: null })} {...(check && hold.current)}>
       {check && <input type="checkbox" aria-label={check} checked={app.checked.has(r.id)} onChange={() => app.toggleCheck(r.id)} />}
-      <button aria-current={(app.selected === r.id && !app.onLine) || undefined} onClick={onOpen}><RouteLabel r={r} />{app.ds.edits.has('r' + r.id) && <Edited />}</button>
+      <button aria-current={(app.selected === r.id && !app.onLine) || undefined} onClick={onOpen}><RouteLabel r={r} /></button>
       {actions && <Actions app={app} id={r.id} name={routeTitle(r)} />}
       <Flag app={app} r={r} />
+      {app.ds.edits.has('r' + r.id) && <Edited />}
     </div>
   );
 }

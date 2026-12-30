@@ -14,6 +14,8 @@ const fc = (features: any[] = []): FC => ({ type: 'FeatureCollection', features 
 const line = (coordinates: LonLat[] | LonLat[][], properties: object, multi = false) => ({ type: 'Feature', geometry: { type: multi ? 'MultiLineString' : 'LineString', coordinates }, properties });
 const point = (coordinates: LonLat, properties: object) => ({ type: 'Feature', geometry: { type: 'Point', coordinates }, properties });
 const SIZE = 1.1;
+/** Zoom from which the stops of the open route carry their numbers. Further out they are small dots. */
+const NUMBERS = 12;
 const ANY_RAIL = new Set(Object.values(RAIL_FOR).flat());
 const byZoom = (a: number, b: number): any => ['interpolate', ['linear'], ['zoom'], 10, a, 17, b];
 
@@ -61,8 +63,9 @@ export class MapView {
     m.setLayerZoomRange('sel-arrow', 14, 24);
     L('gaps', 'gaps', 'line', { 'line-color': '#d00000', 'line-width': 3, 'line-dasharray': [1, 2] });
     L('stops', 'stops', 'circle', { 'circle-radius': byZoom(2, 6), 'circle-color': ['case', ['get', 'platform'], '#fff', '#14213d'], 'circle-stroke-color': '#14213d', 'circle-stroke-width': 1.8 });
-    L('selstops', 'selstops', 'circle', { 'circle-radius': ['case', ['get', 'active'], 13, 10], 'circle-color': ['case', ['get', 'active'], '#ffc93c', '#fff'], 'circle-stroke-color': ['get', 'color'], 'circle-stroke-width': 3 });
+    L('selstops', 'selstops', 'circle', { 'circle-radius': ['step', ['zoom'], ['case', ['get', 'active'], 7, 3.5], NUMBERS, ['case', ['get', 'active'], 13, 10]], 'circle-color': ['case', ['get', 'active'], '#ffc93c', '#fff'], 'circle-stroke-color': ['get', 'color'], 'circle-stroke-width': ['step', ['zoom'], 2, NUMBERS, 3] });
     L('selstops-n', 'selstops', 'symbol', { 'text-color': '#14213d' }, { 'text-field': ['get', 'n'], 'text-size': 12, 'text-font': ['Overpass Variable', 'sans-serif'], 'text-allow-overlap': true });
+    m.setLayerZoomRange('selstops-n', NUMBERS, 24);
     // Laying a route: what is laid, each direction up to the nearest intersection, dotted on to where routes turn.
     const part = (k: string) => ['==', ['get', 'part'], k];
     L('drive-far', 'drive', 'line', { 'line-color': '#14213d', 'line-width': byZoom(3, 5), 'line-dasharray': [0.1, 2] }, {}, part('far'));

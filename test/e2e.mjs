@@ -45,6 +45,10 @@ try {
     const off = await st(() => { const li = document.querySelector('.stops li:nth-child(2)'), c = li.querySelector('.num').getBoundingClientRect(), s = getComputedStyle(li, '::before'); return c.x + c.width / 2 - (li.getBoundingClientRect().x + parseFloat(s.left) + parseFloat(s.width) / 2); }); assert.ok(Math.abs(off) < 0.1);
     await p.locator('.stops .text').nth(2).click(); await p.waitForTimeout(700); await shot('1c-stops'); await p.keyboard.press('Escape'); await p.keyboard.press('Escape');
   });
+  await step('drops the stop numbers when zoomed out', async () => {
+    await row('Bus 2').click(); await idle(); const seen = z => p.evaluate(async z => { const m = mapView.map; m.jumpTo({ zoom: z }); await new Promise(r => m.once('idle', r)); return ['selstops', 'selstops-n'].map(l => m.queryRenderedFeatures({ layers: [l] }).length > 0); }, z);
+    const z = await st(() => mapView.map.getZoom()); assert.deepEqual(await seen(11.9), [true, false]); await shot('1d-far'); assert.deepEqual(await seen(12.1), [true, true]); await p.evaluate(z => mapView.map.jumpTo({ zoom: z }), z); await p.waitForTimeout(500); await p.keyboard.press('Escape');
+  });
   await step('only looks at a route until Edit is pressed', async () => {
     await row('Bus 2').click(); await idle(); assert.equal(await st(() => app.editing), false); await p.waitForTimeout(700);
     await p.locator('.stops .text').nth(2).click(); await p.waitForTimeout(500); assert.equal(await p.locator('.panel .acts, .panel input:not([type=checkbox]), .panel select').count(), 0);
@@ -242,6 +246,9 @@ try {
     const before = await get(() => JSON.stringify(app.route.members)); await q.keyboard.press('Delete'); assert.equal(await get(() => JSON.stringify(app.route.members)), before);
     await field('operator').fill('New Transit'); await apply.click(); await sync.waitFor(); assert.equal(await get(() => app.line.tags.operator), 'New Transit'); assert.equal(await get(() => app.line.tags.type), 'route_master'); assert.equal(await get(() => app.route.tags.operator), 'Town Transit'); await pic('31-line-edit');
     for (const i of [0, 1]) { await variant(i).click(); await q.waitForTimeout(900); assert.ok(await done.isVisible()); assert.ok(await get(() => app.editing)); assert.ok(await sync.isVisible()); }
+    // The mark of unsaved changes stands right of everything else in a row.
+    await q.evaluate(() => { const id = app.listed.find(i => app.ds.relation(i).tags.ref === '5'); app.ds.change('x', tx => tx.tags('relation', id, t => ({ ...t, note: 'x' }))); app.emit(); }); await q.waitForTimeout(200);
+    const five = q.locator('.rows .item', { hasText: 'Chapel Street' }), box = async s => (await five.locator(s).boundingBox()); assert.ok((await box('.edited')).x >= (await box('.flag')).x + (await box('.flag')).width); await pic('37-marks'); await q.evaluate(() => { app.ds.undo(); app.emit(); }); await q.waitForTimeout(200);
     await pic('32-variant'); await sync.click(); await q.waitForTimeout(200); await pic('33-sync');
     assert.ok(await q.locator('.sync').getByRole('radio', { name: /^New Transit/ }).isChecked()); await q.getByRole('button', { name: 'Sync 1 tag' }).click(); await q.waitForFunction(() => app.route.tags.operator === 'New Transit'); await q.waitForTimeout(200); assert.equal(await sync.count(), 0);
     assert.ok(await get(() => app.line.members.every(m => app.ds.relation(m.ref).tags.operator === 'New Transit' && app.ds.relation(m.ref).tags.from)));

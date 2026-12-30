@@ -75,10 +75,10 @@ function Line({ app, master, items }: { app: App; master: OsmRelation; items: Os
       <button aria-current={!!current || undefined} onClick={() => app.open(id, true)}>
         <Badge r={modeOf(master.tags).id === 'other' ? { ...master, tags: { ...master.tags, route_master: items[0].tags?.route ?? '' } } : master} />
         <span className="t" title={title}>{name}</span>
-        {edited && <Edited />}
       </button>
       <Actions app={app} id={id} name={name} />
       {bad.length > 0 && <span className={'flag' + (bad.includes('blocker') ? ' stop' : '')} title={`${count(bad.length, 'variant')} with problems`}>{bad.length}</span>}
+      {edited && <Edited />}
     </div>
   );
 }
