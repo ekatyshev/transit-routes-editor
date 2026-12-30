@@ -45,6 +45,8 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
   useEffect(() => {
     const onPick = (p: Pick) => {
       app.stopEdit = null; setMenu(null);
+      // The picture may lag a moment behind, and still show a stop that has just been taken out.
+      if (p.member !== undefined && p.stop) { const m = app.route?.members[p.member]; if (app.route && (m?.type !== p.stop.type || m.ref !== p.stop.id)) p = { ...p, member: undefined }; }
       if (app.tool === 'newstop') return void addStop(p.lonlat);
       if (app.tool === 'drive') { if (p.drive) app.driveOn(p.drive.key, p.drive.edges); return; }
       if (app.tool === 'pick') { if (p.stop && p.member === undefined) { const n = app.ds.node(p.stop.id); app.pick(p.stop.type, p.stop.id, n ? [n.lon, n.lat] : p.lonlat); } else if (p.way) app.pick('way', p.way, p.lonlat); return; }
