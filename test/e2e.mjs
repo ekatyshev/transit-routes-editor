@@ -233,6 +233,9 @@ const had = await st(() => app.drive.laid.length); await click(at); await p.wait
       const s = app.stopNodes().filter(s => s.tags.highway === 'bus_stop' && !used.has('n' + s.id)).map(s => [s.lon, s.lat]).sort((a, b) => near(a) - near(b))[0];
       const w = [...app.ds.all('way')].filter(w => w.tags?.highway && !used.has('w' + w.id)).map(w => { const a = app.ds.coord(w.nodes[0]), b = app.ds.coord(w.nodes[1]); return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; }).sort((a, b) => near(a) - near(b))[0]; return { s, w }; });
     await p.evaluate(() => mapView.map.setZoom(16)); await p.waitForTimeout(700); const q = await spot();
+    // The stop across the road is close to the mark of the route's own stop, and can still be clicked.
+    { const o = await st(() => { const s = servedStop(0), c = p => mapView.map.project(p), a = c(s); return app.stopNodes().map(n => [n.lon, n.lat]).map(x => [x, Math.hypot(c(x).x - a.x, c(x).y - a.y)]).filter(x => x[1] > 6).sort((x, y) => x[1] - y[1])[0]; function servedStop(i) { const m = app.route.members.filter(m => m.role.startsWith('platform'))[i]; return app.ds.coord(m.ref); } });
+      assert.ok(o[1] < 30, `nearest stop is ${o[1]} px away`); await click(o[0]); await p.waitForFunction(n => app.route.members.length === n + 1, n); await p.keyboard.press('Delete'); await p.waitForFunction(n => app.route.members.length === n, n); }
     await click(q.s); await p.waitForFunction(n => app.route.members.length === n + 1, n); await p.keyboard.press('Delete'); await p.waitForFunction(n => app.route.members.length === n, n);
     const shiftClick = async q => { await p.keyboard.down('Shift'); await click(q); await p.keyboard.up('Shift'); };
     await click(q.s); await p.waitForFunction(n => app.route.members.length === n + 1, n); await p.waitForTimeout(500); await shiftClick(q.s); await p.waitForFunction(n => app.route.members.length === n, n); await p.waitForTimeout(400);

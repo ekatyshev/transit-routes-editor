@@ -96,8 +96,14 @@ export class MapView {
     document.fonts.load(FONT, '0123456789').then(() => { for (const id of this.marks) { const [, n, color, on] = id.split(' '); m.updateImage(id, stopMark(n, color, !!on)); } }, () => {});
 
     const near = (p: { x: number; y: number }, layers: string[], r: number) => m.queryRenderedFeatures([[p.x - r, p.y - r], [p.x + r, p.y + r]], { layers });
+    // The mark of a stop on the route is large and may lie half over the stop across the road. The one whose middle is nearer is meant.
+    const stopAt = (p: { x: number; y: number }, r: number, more: number) => {
+      const far = (f?: { geometry: unknown }) => { if (!f) return Infinity; const q = m.project((f.geometry as any).coordinates); return Math.hypot(q.x - p.x, q.y - p.y); };
+      const sel = near(p, ['selstops', 'selstops-n'], r)[0], stop = near(p, ['stops'], r + more).sort((a, b) => far(a) - far(b))[0];
+      return far(stop) < far(sel) - 1 ? { stop } : { sel, stop };
+    };
     m.on('click', e => {
-      const p = e.point, tool = this.app.tool, sel = near(p, ['selstops', 'selstops-n'], 4)[0], stop = near(p, ['stops'], 6)[0];
+      const p = e.point, tool = this.app.tool, { sel, stop } = stopAt(p, 4, 2);
       const roads = tool === 'pick' ? near(p, ['roads'], 6) : tool === 'none' ? near(p, ['roads', 'sel'], 5) : [];
       const cut = tool === 'split' ? near(p, ['splitpts'], 5).map(f => ({ f, q: m.project((f.geometry as any).coordinates) })).sort((a, b) => Math.hypot(a.q.x - p.x, a.q.y - p.y) - Math.hypot(b.q.x - p.x, b.q.y - p.y))[0]?.f : undefined;
       const own = tool === 'none' ? near(p, ['sel'], 4).map(f => ({ way: f.properties.way as number, index: f.properties.index as number })) : [];
@@ -118,7 +124,7 @@ export class MapView {
     const box = m.getCanvasContainer(); let timer = 0, from = { x: 0, y: 0 }, pressed = 0;
     const menu = (x: number, y: number, r: number) => {
       const c = box.getBoundingClientRect(), p = { x: x - c.left, y: y - c.top }, l = m.unproject([p.x, p.y]), at: LonLat = [l.lng, l.lat];
-      const s = (near(p, ['selstops', 'selstops-n'], r)[0] ?? near(p, ['stops'], r + 2)[0])?.properties as any;
+      const { sel, stop } = stopAt({ x: p.x, y: p.y }, r, 2), s = (sel ?? stop)?.properties as any;
       let ways = s ? [] : near(p, ['roads', 'sel'], r + 1).map(f => f.properties.way as number);
       // Zoomed out only whole routes are drawn, so the road is one of theirs.
       if (!s && !ways.length) ways = near(p, ['routes'], r + 1).map(f => f.properties.way as number);
@@ -140,7 +146,7 @@ export class MapView {
     box.addEventListener('mouseleave', hide); m.on('movestart', hide);
     m.on('mousemove', e => {
       if (m.isMoving()) return;
-      const f = hovers.matches && !m.isMoving() ? near(e.point, ['selstops', 'selstops-n', 'stops'], 3)[0] : undefined, s = f?.properties as any;
+      const at = hovers.matches && !m.isMoving() ? stopAt(e.point, 3, 0) : undefined, f = at?.sel ?? at?.stop, s = f?.properties as any;
       tip.hidden = !s;
       if (f) { const q = m.project((f.geometry as any).coordinates); tip.textContent = label(this.app.ds.get(keyOf(s.type, s.ref))?.tags) ?? 'Unnamed stop'; tip.style.left = `${q.x}px`; tip.style.top = `${q.y - (f.layer.id === 'stops' ? 10 : 16)}px`; }
       const t = this.app.tool, hit = near(e.point, t === 'drive' ? ['drive-keys', 'drive-pts'] : t === 'pick' ? ['stops', 'roads'] : t === 'newstop' ? [] : t === 'split' ? ['splitpts'] : ['selstops', 'selstops-n', 'stops', ...(t === 'none' ? ['routes', 'roads', 'sel'] : [])], 4);
