@@ -30,7 +30,7 @@ try {
     await p.getByRole('button', { name: 'All route types' }).click(); const chips = p.locator('.modes button'); assert.equal(await chips.count(), want.length); assert.equal(await p.locator('.modes button .mode-icon').count(), want.length); await shot('1d-types');
     await chips.filter({ hasText: 'Tram' }).click(); assert.equal(await p.locator('.rows [data-mode=tram]').count(), 0); assert.equal(await chips.count(), want.length);
     // A type that is off stays on offer after reading an area again, and its routes are drawn once it is on.
-    await p.getByRole('button', { name: /^Show routes in/ }).click(); await idle(); assert.equal(await chips.count(), want.length); assert.equal(await p.locator('.rows [data-mode=tram]').count(), 0);
+    await p.evaluate(() => app.loadView()); await idle(); assert.equal(await chips.count(), want.length); assert.equal(await p.locator('.rows [data-mode=tram]').count(), 0);
     await chips.filter({ hasText: 'Tram' }).click(); await idle(); assert.equal(await p.locator('.rows [data-mode=tram]').count(), 1);
     assert.ok(await st(() => { const r = app.routes().find(r => r.tags.route === 'tram'); return r.members.every(m => app.ds.get(m.type[0] + m.ref)); })); await p.getByRole('button', { name: 'All route types' }).click();
   });
@@ -134,10 +134,33 @@ try {
     await p.waitForFunction(() => app.route.members.some(m => m.type === 'way')); for (let i = 0; i < 4 && await st(() => app.selected !== null); i++) await p.keyboard.press('Escape');
   });
   // A slow machine may still be drawing the last change.
-  const settled = async () => { for (let i = 0; i < 2; i++) { await p.waitForTimeout(80); await p.waitForFunction(() => !app.busy && !app.reading && !mapView.map.isMoving() && mapView.map.loaded()); } };
+  const settled = async () => { for (let i = 0; i < 2; i++) { await p.waitForTimeout(80); await p.waitForFunction(() => !app.busy && !app.waiting && !app.reading && !mapView.map.isMoving() && mapView.map.loaded()); } };
   const click = async q => { await settled(); const xy = await p.evaluate(q => window.mapView.map.project(q), q), box = await p.locator('.map').boundingBox(); await p.mouse.click(box.x + xy.x, box.y + xy.y); };
   const sound = () => st(() => app.listed.filter(i => i > 0).map(i => app.issuesOf(i).some(x => x.code === 'gaps') ? i : 0).filter(Boolean).join());
   let gapsBefore = '';
+  await step('fetches all routes of a clicked road before opening one', async () => {
+    await p.keyboard.press('Escape'); await st(() => app.open(null));
+    const jump = z => p.evaluate(z => window.mapView.map.jumpTo({ center: [0, 0], zoom: z }), z);
+    // One route knows its road only from OSM: it is forgotten here, as if it had not been fetched.
+    const q = await st(() => { const all = app.routes(), uses = w => all.filter(r => r.members.some(m => m.type === 'way' && m.ref === w));
+      const ways = [...new Set(all.flatMap(r => r.members.filter(m => m.type === 'way').map(m => m.ref)))].filter(w => w > 0 && app.ds.way(w)?.tags?.highway), pick = n => ways.filter(w => uses(w).length === n && uses(w).every(r => r.id > 0)).map(w => { const c = app.ds.way(w).nodes.map(i => app.ds.coord(i)), a = c[0], b = c[1]; return { w, at: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], ids: uses(w).map(r => r.id) }; }).sort((x, y) => Math.hypot(...x.at) - Math.hypot(...y.at))[0]; return { one: pick(1), two: pick(2) }; });
+    assert.ok(q.one && q.two); await jump(14.6);
+    await p.evaluate(({ two }) => { const real = app.backend.parents.bind(app.backend); window.release = null; app.backend.parents = async (t, i) => { await new Promise(f => { window.release = f; }); return real(t, i); }; const hide = 'r' + two.ids[1]; window.hidden = [hide, app.ds.base.get(hide)]; app.ds.base.delete(hide); app.ds.touch(); app.emit(); }, q);
+    await click(q.two.at); await p.locator('.pop .bar').waitFor(); assert.equal(await st(() => app.selected), null); assert.equal(await p.locator('.pop li').count(), 1); await shot('41-road-checking');
+    await st(() => release()); await p.waitForFunction(() => app.picked && !app.picked.checking); assert.equal(await p.locator('.pop li').count(), 2); assert.equal(await st(() => app.selected), null); await p.waitForTimeout(300); await shot('42-road-two');
+    await p.evaluate(() => { app.unpick(); }); await click(q.one.at); await p.locator('.pop .bar').waitFor(); await st(() => release()); await p.waitForFunction(id => app.selected === id && !app.picked, q.one.ids[0]);
+    await p.evaluate(() => { delete app.backend.parents; app.open(null); });
+  });
+  await step('offers to fetch routes by zoom', async () => {
+    const jump = (z, c = [0, 0]) => p.evaluate(([z, c]) => window.mapView.map.jumpTo({ center: c, zoom: z }), [z, c]), ask = p.getByRole('button', { name: 'Show routes in this area' }), far = p.getByText('Zoom in to fetch routes');
+    await jump(10); await far.waitFor(); assert.equal(await ask.count(), 0); await jump(10.1); await ask.waitFor(); await shot('43-ask'); await jump(12.9, [0.1, 0.1]); await ask.waitFor(); await p.waitForTimeout(1000); assert.ok(await ask.isVisible());
+    // From 13 it goes by itself after a moment. A cancelled or failed one is not repeated until the map moves.
+    await p.evaluate(() => { const real = app.backend.routes.bind(app.backend); window.asked = 0; app.backend.routes = async (t, m, s) => { asked++; await new Promise((f, no) => { setTimeout(f, 600); s.addEventListener('abort', () => no(new Error('stop'))); }); if (window.fail) throw new Error('Too much data, zoom in'); return real(t, m, s); }; });
+    await jump(13, [0.2, 0.2]); await p.locator('.fetch i').waitFor(); assert.equal(await ask.count(), 0); await p.waitForFunction(() => asked === 1 && app.busy); await shot('44-fetching'); await p.getByRole('button', { name: 'Cancel' }).click(); await ask.waitFor(); await p.waitForTimeout(1200); assert.equal(await st(() => asked), 1);
+    await st(() => { fail = true; }); await jump(13.2, [0.2, 0.21]); await p.locator('.toasts .error').waitFor(); await ask.waitFor(); await p.waitForTimeout(1200); assert.equal(await st(() => asked), 2);
+    await st(() => { fail = false; app.toasts = []; }); await jump(14, [0, 0]); await p.waitForFunction(() => !app.waiting && !app.busy && app.fetching === 'have'); assert.ok(await st(() => app.listed.length > 5)); assert.equal(await p.locator('.fetch').count(), 0);
+    await p.evaluate(() => { delete app.backend.routes; });
+  });
   await step('shows the routes at a road or stop picked on the map', async () => {
     await p.keyboard.press('Escape'); gapsBefore = await sound();
     await p.evaluate(() => app.flyTo([-0.009, -0.005, 0.009, 0.008])); await p.waitForTimeout(900);

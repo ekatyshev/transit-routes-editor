@@ -24,6 +24,8 @@ export function modeOf(tags: Tags = {}): Mode {
   for (const p of v.split(';')) { const m = byId.get(p.trim()); if (m) return m; }
   return FALLBACK;
 }
-export const colorOf = (t: Tags = {}) => hexOf(t.colour ?? t.color) ?? modeOf(t).color;
+/** For a route without a colour of its own. Its type is told by the icon, not by a made-up colour. */
+export const NEUTRAL = '#46546a';
+export const colorOf = (t: Tags = {}) => hexOf(t.colour ?? t.color) ?? NEUTRAL;
 export const isRoute = (t: Tags = {}) => t.type === 'route' && modeOf(t) !== FALLBACK;
 export const isMaster = (t: Tags = {}) => t.type === 'route_master';

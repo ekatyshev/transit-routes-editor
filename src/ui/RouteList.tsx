@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import type { App } from '../app';
 import { masterOf } from '../model/create';
 import { modeOf } from '../model/modes';
@@ -12,6 +12,11 @@ import { Actions, Edited, onHold, RouteItem } from './RouteItem';
 
 /** `covered`: another panel lies over it, so it must not take the keyboard. It stays in place to keep its scroll position. */
 export function RouteList({ app, covered }: { app: App; covered: boolean }) {
+  // With hundreds of routes this takes a while, so it is drawn again only when something it shows has changed, not each time the map moves.
+  return <List app={app} covered={covered} of={[app.backend, app.routes(), app.checked, app.selected, app.onLine, app.modes, app.query, app.onlyIssues, app.showMaybe, app.judged, app.lang, app.area, app.loadedView]} />;
+}
+type ListProps = { app: App; covered: boolean; of: unknown[] };
+const List = memo(function List({ app, covered }: ListProps) {
   const [q, setQ] = useState(''), [found, setFound] = useState<Area[] | null>(null), [showModes, setShowModes] = useState(false);
   const rows = app.routes(), all = rows.length > 0 && rows.every(r => app.checked.has(r.id));
   const types = app.foundModes(), on = types.filter(m => app.modes.has(m.id)).length;
@@ -53,14 +58,14 @@ export function RouteList({ app, covered }: { app: App; covered: boolean }) {
         {app.checked.size > 0 && <button onClick={() => app.set({ dialog: { kind: 'bulk' } })}>Edit selected</button>}
       </div>
       <div className={'rows' + (app.checked.size ? ' ticking' : '')}>
-        {!rows.length && <p className="empty">{app.listed.length ? 'No route matches the filter.' : 'Move the map to a place you know and press “Show routes in this view”. You can also search for an administrative unit, such as a city or a district.'}</p>}
+        {!rows.length && <p className="empty">{app.listed.length ? 'No route matches the filter.' : 'Move the map to a place you know and press “Show routes in this area”. You can also search for an administrative unit, such as a city or a district.'}</p>}
         {groups.map(({ key, master, items: [r, ...more] }) => master ? <Line key={key} app={app} master={master} items={[r, ...more]} /> : (
           <RouteItem key={key} app={app} r={r} onOpen={() => app.open(r.id, true)} check={`Select ${r.tags?.ref ?? r.id}`} actions />
         ))}
       </div>
     </aside>
   );
-}
+}, (a, b) => a.covered === b.covered && a.of.every((x, i) => x === b.of[i]));
 
 function Line({ app, master, items }: { app: App; master: OsmRelation; items: OsmRelation[] }) {
   const on = items.filter(r => app.checked.has(r.id)).length, seen = items.map(r => app.seenIssues(r.id)), bad = seen.map(worst).filter(w => w === 'problem' || w === 'blocker'), maybe = seen.filter(l => l.some(i => i.severity === 'maybe')).length, name = shown(master.tags, 'name') ?? `Line ${master.tags?.ref ?? ''}`;

@@ -20,6 +20,10 @@ npm run e2e                            # the whole app in Chrome, on the sample 
 
 ## Clicking on the map
 
+From zoom 13 routes are fetched by themselves a moment after the map stops. Between 10 and 13 "Show routes in this area" fetches them, and further out nothing is fetched for the view. Around a chosen administrative unit the list stays that of the unit.
+
+A click on a road first asks OSM for every route that uses it. A single route is opened at once, several are listed.
+
 Zoomed in to a few streets, stops and roads can be clicked without choosing a tool. With no route open, a click shows the routes
 that use it. An open route is only shown until you press Edit. While editing, a click adds a stop or road, or only selects it
 when it is already there. `Shift` + click removes it, at any zoom. `Alt` + click adds a road a second time, for routes that pass it twice.

@@ -3,18 +3,24 @@ import * as maplibregl from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { App } from '../app';
 import { classify, servedStops, wayCoords } from '../model/members';
-import { colorOf, modeOf } from '../model/modes';
+import { colorOf, modeOf, NEUTRAL } from '../model/modes';
 import { RAIL_FOR, wayCost } from '../model/router';
 import { legCoords, traceRoute } from '../model/trace';
-import { keyOf, type BBox, type LonLat, type OsmWay } from '../osm/types';
+import { keyOf, type BBox, type LonLat, type OsmRelation, type OsmWay } from '../osm/types';
 import { label } from './lang';
 
-export interface Pick { at: { x: number; y: number }; lonlat: LonLat; routes: number[]; stop?: { type: 'node' | 'way' | 'relation'; id: number }; way?: number; member?: number; drive?: { key: string; edges: number }; split?: number; own: { way: number; index: number }[] }
+export interface Pick { at: { x: number; y: number }; lonlat: LonLat; road?: number; stop?: { type: 'node' | 'way' | 'relation'; id: number }; way?: number; member?: number; drive?: { key: string; edges: number }; split?: number; own: { way: number; index: number }[] }
 type FC = { type: 'FeatureCollection'; features: any[] };
 const fc = (features: any[] = []): FC => ({ type: 'FeatureCollection', features });
 const line = (coordinates: LonLat[] | LonLat[][], properties: object, multi = false) => ({ type: 'Feature', geometry: { type: multi ? 'MultiLineString' : 'LineString', coordinates }, properties });
 const point = (coordinates: LonLat, properties: object) => ({ type: 'Feature', geometry: { type: 'Point', coordinates }, properties });
 const SIZE = 1.1;
+/** Routes that are not selected. Darker than any street of the background, lighter than a selected route without a colour. */
+const OTHERS = '#94a1b2';
+/** Streets that can be clicked: a hint while no tool is on, clear while one is. */
+const ROADS: any = ['case', ['get', 'odd'], '#cfa58c', '#98a0ab'], ROADS_IDLE = '#c5cad1';
+/** The colour as it looks when faint on white, but solid. */
+const mix = (hex: string) => '#' + [1, 3, 5].map(i => Math.round(255 - (255 - parseInt(hex.slice(i, i + 2), 16)) * 0.35).toString(16).padStart(2, '0')).join('');
 /** Zoom from which the stops of the open route carry their numbers. Further out they are small dots. */
 const NUMBERS = 13;
 const ANY_RAIL = new Set(Object.values(RAIL_FOR).flat());
@@ -23,7 +29,8 @@ const byZoom = (a: number, b: number): any => ['interpolate', ['linear'], ['zoom
 export class MapView {
   map: maplibregl.Map;
   private ready = false;
-  private last = { routes: '', roads: '', stops: '', sel: '', drive: '', split: '', area: null as unknown };
+  private drawn: OsmWay[] = [];
+  private last = { hover: '', use: '', roads: '', stops: '', sel: '', drive: '', split: '', area: null as unknown, visible: null as unknown, base: false };
   constructor(el: HTMLElement, private app: App, onPick: (p: Pick) => void, start: { center: LonLat; zoom: number }, private demo: boolean, private onMenu: (p: Pick) => void) {
     maplibregl.setWorkerUrl(workerUrl);
     this.map = new maplibregl.Map({
@@ -47,19 +54,21 @@ export class MapView {
   private setup(onPick: (p: Pick) => void) {
     const m = this.map;
     m.addImage('arrow', arrow(), { sdf: true, pixelRatio: 2 });
-    for (const s of ['base', 'area', 'routes', 'roads', 'range', 'sel', 'gaps', 'stops', 'selstops', 'drive', 'drivepts', 'drivekeys', 'splitpts']) m.addSource(s, { type: 'geojson', data: fc() });
+    for (const s of ['base', 'area', 'routes', 'use', 'hover', 'roads', 'range', 'sel', 'gaps', 'stops', 'selstops', 'drive', 'drivepts', 'drivekeys', 'splitpts']) m.addSource(s, { type: 'geojson', data: fc() });
     const L = (id: string, source: string, type: string, paint: any, layout: any = {}, filter?: any) => m.addLayer({ id, source, type, paint, layout: { ...(type === 'line' ? { 'line-cap': 'round', 'line-join': 'round' } : {}), ...layout }, ...(filter && { filter }) } as any);
     L('base-case', 'base', 'line', { 'line-color': '#c9cdc2', 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 2, 18, ['*', 22, ['get', 'w']]] });
     L('base-line', 'base', 'line', { 'line-color': '#ffffff', 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 1, 18, ['*', 18, ['get', 'w']]] });
     L('area', 'area', 'line', { 'line-color': '#14213d', 'line-width': 2, 'line-dasharray': [3, 2] });
-    L('routes', 'routes', 'line', { 'line-color': ['get', 'color'], 'line-width': byZoom(1.5, 4), 'line-opacity': 0.75 });
-    L('routes-hover', 'routes', 'line', { 'line-color': ['get', 'color'], 'line-width': byZoom(4, 8) }, {}, ['==', ['get', 'id'], 0]);
-    L('roads', 'roads', 'line', { 'line-color': ['case', ['get', 'odd'], '#a33b00', '#14213d'], 'line-width': byZoom(1, 3), 'line-opacity': 0.4 });
+    // Everything is drawn in solid colours: see-through lines blend where they cross or lie over each other.
+    L('roads', 'roads', 'line', { 'line-color': ROADS, 'line-width': byZoom(1, 3) });
+    L('routes', 'routes', 'line', { 'line-color': OTHERS, 'line-width': byZoom(1.5, 4) });
+    L('use', 'use', 'line', { 'line-color': NEUTRAL, 'line-width': byZoom(2.5, 5) });
+    L('hover', 'hover', 'line', { 'line-color': ['get', 'color'], 'line-width': byZoom(4, 8) });
     L('range', 'range', 'line', { 'line-color': '#ffc93c', 'line-width': byZoom(9, 18) });
     // Each leg is drawn beside the road on the side traffic uses; repeats move further out.
     const offset = ['interpolate', ['linear'], ['zoom'], 11, 0, 14, ['*', ['get', 'off'], 3], 18, ['*', ['get', 'off'], 7]];
     L('sel-case', 'sel', 'line', { 'line-color': '#fff', 'line-width': byZoom(5, 9), 'line-offset': offset });
-    L('sel', 'sel', 'line', { 'line-opacity': ['case', ['has', 'faint'], 0.3, 1], 'line-color': ['get', 'color'], 'line-width': byZoom(3, 5.5), 'line-offset': offset });
+    L('sel', 'sel', 'line', { 'line-color': ['get', 'color'], 'line-width': byZoom(3, 5.5), 'line-offset': offset });
     L('sel-arrow', 'sel', 'symbol', { 'icon-color': '#fff' }, { 'icon-image': 'arrow', 'symbol-placement': 'line', 'symbol-spacing': 90, 'icon-size': SIZE, 'icon-offset': ['interpolate', ['linear'], ['zoom'], 11, ['literal', [0, 0]], 14, ['array', 'number', 2, ['get', 's14']], 18, ['array', 'number', 2, ['get', 's18']]], 'icon-allow-overlap': true, 'icon-rotation-alignment': 'map' });
     m.setLayerZoomRange('sel-arrow', 14, 24);
     L('gaps', 'gaps', 'line', { 'line-color': '#d00000', 'line-width': 3, 'line-dasharray': [1, 2] });
@@ -87,9 +96,11 @@ export class MapView {
       const own = tool === 'none' ? near(p, ['sel'], 4).map(f => ({ way: f.properties.way as number, index: f.properties.index as number })) : [];
       const d = (near(p, ['drive-keys'], 1)[0] ?? near(p, ['drive-pts'], 4).find(f => f.properties.key !== undefined))?.properties as any;
       const s = (sel ?? stop)?.properties as any;
+      // Zoomed out only the routes are drawn, and the road under the click is one of theirs.
+      const road = tool === 'none' && !roads.length ? near(p, ['routes'], 5).map(f => f.properties.way as number) : [];
       onPick({
+        road: road.length ? this.closest([e.lngLat.lng, e.lngLat.lat], road) : undefined,
         at: { x: p.x, y: p.y }, lonlat: [e.lngLat.lng, e.lngLat.lat],
-        routes: [...new Set(near(p, ['routes'], 5).map(f => f.properties.id as number))],
         stop: s && { type: s.type, id: s.ref }, member: sel?.properties.index as number | undefined,
         own, split: cut?.properties.node as number | undefined,
         drive: d && { key: d.key, edges: d.edges },
@@ -100,11 +111,11 @@ export class MapView {
     const box = m.getCanvasContainer(); let timer = 0, from = { x: 0, y: 0 }, pressed = 0;
     const menu = (x: number, y: number, r: number) => {
       const c = box.getBoundingClientRect(), p = { x: x - c.left, y: y - c.top }, l = m.unproject([p.x, p.y]), at: LonLat = [l.lng, l.lat];
-      const s = (near(p, ['selstops'], r)[0] ?? near(p, ['stops'], r + 2)[0])?.properties as any, ds = this.app.ds;
+      const s = (near(p, ['selstops'], r)[0] ?? near(p, ['stops'], r + 2)[0])?.properties as any;
       let ways = s ? [] : near(p, ['roads', 'sel'], r + 1).map(f => f.properties.way as number);
-      // Zoomed out only whole routes are drawn, so the road is looked up among theirs.
-      if (!s && !ways.length) ways = near(p, ['routes'], r + 1).flatMap(f => (ds.relation(f.properties.id as number)?.members ?? []).filter(x => x.type === 'way' && classify(ds, x) === 'path' && wayCoords(ds, x.ref).length > 1).map(x => x.ref));
-      this.onMenu({ at: p, lonlat: at, routes: [], own: [], stop: s && { type: s.type, id: s.ref }, way: ways.length ? this.closest(at, ways) : undefined });
+      // Zoomed out only whole routes are drawn, so the road is one of theirs.
+      if (!s && !ways.length) ways = near(p, ['routes'], r + 1).map(f => f.properties.way as number);
+      this.onMenu({ at: p, lonlat: at, own: [], stop: s && { type: s.type, id: s.ref }, way: ways.length ? this.closest(at, ways) : undefined });
     };
     box.addEventListener('contextmenu', e => { e.preventDefault(); if (!timer && Date.now() - pressed > 1000) menu(e.clientX, e.clientY, 4); });
     const stop = () => { clearTimeout(timer); timer = 0; };
@@ -121,45 +132,55 @@ export class MapView {
     const hide = () => { tip.hidden = true; }, hovers = matchMedia('(hover: hover)');
     box.addEventListener('mouseleave', hide); m.on('movestart', hide);
     m.on('mousemove', e => {
+      if (m.isMoving()) return;
       const f = hovers.matches && !m.isMoving() ? near(e.point, ['selstops', 'stops'], 3)[0] : undefined, s = f?.properties as any;
       tip.hidden = !s;
       if (f) { const q = m.project((f.geometry as any).coordinates); tip.textContent = label(this.app.ds.get(keyOf(s.type, s.ref))?.tags) ?? 'Unnamed stop'; tip.style.left = `${q.x}px`; tip.style.top = `${q.y - (f.layer.id === 'stops' ? 10 : 16)}px`; }
       const t = this.app.tool, hit = near(e.point, t === 'drive' ? ['drive-keys', 'drive-pts'] : t === 'pick' ? ['stops', 'roads'] : t === 'newstop' ? [] : t === 'split' ? ['splitpts'] : ['selstops', 'stops', ...(t === 'none' ? ['routes', 'roads', 'sel'] : [])], 4);
       m.getCanvas().style.cursor = t === 'newstop' ? 'crosshair' : hit.length ? 'pointer' : '';
     });
-    m.on('moveend', () => { this.app.emit(); this.app.loadForTool(); });
+    m.on('movestart', () => { this.app.moving = true; });
+    m.on('moveend', () => { this.app.moving = false; this.app.fetchHere(); this.app.emit(); this.app.loadForTool(); });
     this.render();
     this.app.emit();
-    this.app.loadForTool();
+    this.app.loadForTool(); this.app.fetchHere();
   }
   private closest(p: LonLat, ways: number[]): number {
     const q = this.map.project(p);
     const d = (w: number) => { const c = wayCoords(this.app.ds, w).map(x => this.map.project(x)); let b = Infinity; for (let i = 1; i < c.length; i++) { const dx = c[i].x - c[i - 1].x, dy = c[i].y - c[i - 1].y, t = Math.max(0, Math.min(1, ((q.x - c[i - 1].x) * dx + (q.y - c[i - 1].y) * dy) / (dx * dx + dy * dy || 1))); b = Math.min(b, Math.hypot(q.x - c[i - 1].x - t * dx, q.y - c[i - 1].y - t * dy)); } return b; };
     return [...new Set(ways)].reduce((a, b) => (d(b) < d(a) ? b : a));
   }
+  private path(r: OsmRelation) { const ds = this.app.ds; return r.members.flatMap(x => { const w = x.type === 'way' && classify(ds, x) === 'path' ? ds.way(x.ref) : undefined; return w && wayCoords(ds, w.id).length > 1 ? [w] : []; }); }
+  /** A whole route as one line in its own colour. */
+  private whole(id: number) { const { ds } = this.app, r = ds.relation(id); return r ? [line(this.path(r).map(w => wayCoords(ds, w.id)), { color: colorOf(r.tags) }, true)] : []; }
   private put(id: string, features: any[]) { (this.map.getSource(id) as maplibregl.GeoJSONSource).setData(fc(features) as any); }
 
   /** Push what changed to the map. Sources are rebuilt only when their inputs differ. */
   render() {
     if (!this.ready) return;
-    const { app, map: m } = this, ds = app.ds, sel = app.route;
-    const visible = app.routes(), key = ds.rev + '|' + visible.map(r => r.id).join();
-    if (key !== this.last.routes) {
-      this.last.routes = key;
-      this.put('routes', visible.map(r => line(r.members.flatMap(x => { const c = x.type === 'way' && classify(ds, x) === 'path' ? wayCoords(ds, x.ref) : []; return c.length > 1 ? [c] : []; }), { id: r.id, color: colorOf(r.tags) }, true)));
-      if (this.demo && !(this.last as any).base) {
-        (this.last as any).base = true;
-        this.app.backend.roads([-1, -1, 1, 1], 'bus', new AbortController().signal).then(els => this.put('base', els.filter(e => e.type === 'way').map(e => line((e as any).geometry.map((g: any) => [g.lon, g.lat]), { w: e.tags?.highway === 'secondary' ? 1.3 : 0.8 }))));
-      }
+    const { app, map: m } = this, ds = app.ds;
+    if (this.demo && !this.last.base) {
+      this.last.base = true;
+      app.backend.roads([-1, -1, 1, 1], 'bus', new AbortController().signal).then(els => this.put('base', els.filter(e => e.type === 'way').map(e => line((e as any).geometry.map((g: any) => [g.lon, g.lat]), { w: e.tags?.highway === 'secondary' ? 1.3 : 0.8 }))));
     }
-    m.setFilter('routes-hover', ['in', ['get', 'id'], ['literal', [app.hover ?? (app.onLine ? app.line?.members.map(m => m.ref) : undefined) ?? 0].flat()]]);
-    const use = app.picked?.routes;
-    m.setPaintProperty('routes', 'line-opacity', use?.length ? ['case', ['in', ['get', 'id'], ['literal', use]], 0.9, 0.12] : sel || app.drive ? 0.18 : 0.75);
+    // A road is drawn once however many routes use it, and only sent to the map again when one of them has changed.
+    const visible = app.routes();
+    if (visible !== this.last.visible) {
+      this.last.visible = visible;
+      const ways = new Set<OsmWay>();
+      for (const r of visible) for (const w of this.path(r)) ways.add(w);
+      const list = [...ways], was = this.drawn;
+      if (list.length !== was.length || list.some((w, i) => w !== was[i])) { this.drawn = list; this.put('routes', list.map(w => line(wayCoords(ds, w.id), { way: w.id }))); }
+    }
+    const over = [app.hover ?? (app.onLine ? app.line?.members.map(m => m.ref) : undefined) ?? []].flat(), hk = over.length ? `${ds.rev}|${over}` : '';
+    if (hk !== this.last.hover) { this.last.hover = hk; this.put('hover', over.flatMap(i => this.whole(i))); }
+    const use = app.picked?.routes ?? [], uk = use.length ? `${ds.rev}|${use}` : '';
+    if (uk !== this.last.use) { this.last.use = uk; this.put('use', use.flatMap(i => this.whole(i))); }
 
     if (this.last.area !== app.area) { this.last.area = app.area; this.put('area', app.area?.outline ? [{ type: 'Feature', geometry: app.area.outline, properties: {} }] : []); }
 
     const mode = modeOf({ route: app.toolMode }), idle = app.tool === 'none' && app.closeUp, any = (idle && !app.editing) || app.tool === 'pick', rk = app.tool === 'pick' || idle ? `${ds.rev}|${any ? '*' : mode.id}` : '';
-    m.setPaintProperty('roads', 'line-opacity', idle ? 0.16 : 0.4);
+    m.setPaintProperty('roads', 'line-color', idle ? ROADS_IDLE : ROADS);
     if (rk !== this.last.roads) {
       this.last.roads = rk;
       this.put('roads', !rk ? [] : ([...ds.all('way')] as OsmWay[]).flatMap(w => { const k = wayCost(w.tags, mode) || (any && ANY_RAIL.has(w.tags?.railway ?? '') ? 1 : 0), c = k ? wayCoords(ds, w.id) : []; return c.length > 1 ? [line(c, { way: w.id, odd: k > 20 })] : []; }));
@@ -229,7 +250,7 @@ export class MapView {
       if (at < 1 || at > l.nodes.length - 2) return [line(legCoords(ds, l), props)];
       const c = (n: number[]) => n.map(i => ds.coord(i)).filter(Boolean) as LonLat[];
       const parts = [l.nodes.slice(at), l.nodes.slice(0, at + 1)], [rest, done] = l.dir === seat!.dir ? parts : parts.reverse(); // a single road is read the same way whichever end it is entered from
-      return [line(c(rest), { ...props, faint: true }), line(c(done), props)]; }));
+      return [line(c(rest), { ...props, color: mix(color) }), line(c(done), props)]; }));
     this.put('gaps', gaps);
     const cutting = app.splitting !== null ? wayCoords(ds, app.splitting) : [];
     this.put('range', ask.length ? ask : cutting.length > 1 ? [line(cutting, {})] : legs.filter(l => !l.missing && (app.chosen.size ? app.chosen.has(l.index) : l.index === app.member)).map(l => line(legCoords(ds, l), {})));

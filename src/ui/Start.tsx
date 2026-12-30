@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import type { App } from '../app';
+import type { App, Picked } from '../app';
 import type { Choice } from '../model/drive';
 import { keyOf } from '../osm/types';
 import { label } from './lang';
@@ -24,6 +24,16 @@ export function driveKey(app: App, e: KeyboardEvent): boolean {
   return true;
 }
 
+/** The routes on a road or at a stop. OSM is asked for all of them first, so while that goes on the list may still grow. */
+export function PickedRoutes({ app, p }: { app: App; p: Picked }) {
+  const what = p.type === 'way' ? 'road' : 'stop', n = p.routes.length;
+  return <>
+    <p>{p.checking ? 'Fetching all routes here…' : n ? `${count(n, 'route')} ${n === 1 ? 'uses' : 'use'} this ${what}` : `No routes use this ${what} yet`}</p>
+    {p.checking && <span className="bar open" role="progressbar" aria-label="Fetching all routes here"><b /></span>}
+    <ul>{p.routes.map(id => { const r = app.ds.relation(id); return r && <li key={id}><RouteItem app={app} r={r} onOpen={() => app.open(id)} /></li>; })}</ul>
+  </>;
+}
+
 export function PickPanel({ app }: { app: App }) {
   const p = app.picked;
   const close = () => (app.tool === 'pick' ? app.setTool('none') : app.unpick());
@@ -34,8 +44,7 @@ export function PickPanel({ app }: { app: App }) {
       {!p && <p>{app.view().zoom < 13 ? 'Zoom in to load roads and stops.' : 'Click a stop or a road to see its routes, or to start a new one there.'}</p>}
       {p && <>
         <button autoFocus key={p.type + p.id} onClick={() => app.newRoute(p)}>Create new route</button>
-        <p>{p.routes.length ? `${count(p.routes.length, 'route')} ${p.routes.length === 1 ? 'uses' : 'use'} this ${p.type === 'way' ? 'road' : 'stop'}` : p.checking ? '' : `No routes use this ${p.type === 'way' ? 'road' : 'stop'} yet`}{p.checking && ' Checking with OSM…'}</p>
-        <ul>{p.routes.map(id => { const r = app.ds.relation(id); return r && <li key={id}><RouteItem app={app} r={r} onOpen={() => app.open(id)} /></li>; })}</ul>
+        <PickedRoutes app={app} p={p} />
       </>}
     </aside>
   );

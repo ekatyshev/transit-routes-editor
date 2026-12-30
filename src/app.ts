@@ -24,7 +24,10 @@ import { DemoBackend } from './demo/backend';
 
 export type Tool = 'none' | 'newstop' | 'pick' | 'drive' | 'split';
 /** A stop or road chosen on the map, with the routes that use it. */
-export interface Picked { type: OsmElement['type']; id: number; at: LonLat; routes: number[]; checking: boolean }
+/** `pop`: shown beside the click instead of over the list. `failed`: OSM could not be asked, so there may be more routes. */
+export interface Picked { type: OsmElement['type']; id: number; at: LonLat; routes: number[]; checking: boolean; failed?: boolean; pop?: { x: number; y: number } }
+/** Zoom up to which routes cannot be fetched for the view, and zoom from which they are fetched without asking. */
+export const TOO_FAR = 10, BY_ITSELF = 13;
 /** A route being laid from the keyboard. Nothing is written to the route until it is finished. */
 /** One key press: where it led, and the change it made to the data. Going on along the same road makes none. */
 interface Laid { stand: Stand; len: number; step: unknown }
@@ -51,6 +54,8 @@ const store = {
 
 /** The step that makes a new, empty route. */
 const BLANK = 'New route';
+const BY_NUMBER = new Intl.Collator(undefined, { numeric: true });
+const within = (h: BBox, v: BBox) => h[0] <= v[0] + 1e-9 && h[1] <= v[1] + 1e-9 && h[2] >= v[2] - 1e-9 && h[3] >= v[3] - 1e-9;
 /** Stands for roads laid before, which Backspace does not take back. */
 const LEFT = {};
 
@@ -94,6 +99,14 @@ export class App {
   toasts: Toast[] = [];
   dialog: Dialog | null = null;
   loadedView: BBox | null = null;
+  /** How far the work named by `busy` is, from 0 to 1, when that is known. */
+  progress: number | null = null;
+  /** Routes for the view are about to be fetched, once the map has been still for a moment. */
+  waiting = false;
+  /** The map is being moved, so work that can wait does. */
+  moving = false;
+  /** Grows when problems of routes have been worked out in the background. */
+  judged = 0;
   /** Set by the map: current bounds, and a way to move the view. */
   view: () => { bbox: BBox; zoom: number } = () => ({ bbox: [0, 0, 0, 0], zoom: 0 });
   flyTo: (b: BBox | LonLat) => void = () => {};
@@ -104,10 +117,21 @@ export class App {
   private roadsHave: { bbox: BBox; mode: string }[] = [];
   private stopsHave: BBox[] = [];
   private routesHave: BBox[] = [];
+  /** Views read before with their routes, to come back to without reading them again. */
+  private views: { bbox: BBox; ids: number[] }[] = [];
+  private finding: BBox | null = null;
+  private errors = 0;
+  /** Other work came in between, so drawing the listed routes has to go on later. */
+  private halfDrawn = false;
+  /** The view for which fetching failed or was cancelled. It is not tried again by itself. */
+  private declined = '';
+  private still = 0;
   private quiet: AbortController | null = null;
   private quietFail = 0;
   private driver: { key: string; router: Router; d: Driver } | null = null;
-  private issues = new Map<number, { rev: string; r: OsmRelation; list: Issue[] }>();
+  private issues = new Map<number, { rev: string; geo: number; r: OsmRelation; els: unknown[]; list: Issue[] }>();
+  private unjudged = new Set<number>();
+  private judging = 0;
   private toastId = 0;
   private lastChangeset: string | null = null;
 
@@ -124,7 +148,7 @@ export class App {
   private useBackend(b?: Backend) {
     this.backend = b ?? (this.settings.server === 'sandbox' ? new SandboxBackend(this.settings) : new LiveBackend(this.settings));
     this.ds = new Dataset();
-    this.listed = []; this.selected = null; this.onLine = false; this.member = null; this.chosen = new Set(); this.checked.clear(); this.area = null; this.roadsHave = []; this.stopsHave = []; this.routesHave = []; this.driver = null; this.picked = null; this.drive = null; this.splitting = null; this.quiet?.abort(); this.issues.clear(); this.loadedView = null; this.tool = 'none'; this.settling = this.filling = this.filled = null;
+    this.listed = []; this.selected = null; this.onLine = false; this.member = null; this.chosen = new Set(); this.checked.clear(); this.area = null; this.roadsHave = []; this.stopsHave = []; this.routesHave = []; this.driver = null; this.picked = null; this.drive = null; this.splitting = null; this.quiet?.abort(); this.issues.clear(); this.unjudged.clear(); this.loadedView = null; this.views = []; this.finding = null; this.declined = ''; this.tool = 'none'; this.settling = this.filling = this.filled = null;
     if (this.backend.name !== 'demo') {
       this.restoreDraft();
       whoAmI(this.settings).then(u => { this.user = u; this.emit(); }).catch(() => {});
@@ -138,7 +162,7 @@ export class App {
   say(text: string, tone: Toast['tone'] = 'info') {
     const id = ++this.toastId;
     // A new note replaces the last one; errors stay until read.
-    this.toasts = [...this.toasts.filter(t => t.tone === 'error').slice(-2), { id, text, tone }];
+    this.toasts = [...this.toasts.filter(t => t.tone === 'error' && t.text !== text).slice(-2), { id, text, tone }];
     this.emit();
     setTimeout(() => this.dismiss(id), tone === 'error' ? 12000 : Math.max(5000, text.length * 80));
   }
@@ -148,12 +172,12 @@ export class App {
   private async job<T>(label: string, fn: (s: AbortSignal) => Promise<T>): Promise<T | undefined> {
     this.abort?.abort();
     const a = (this.abort = new AbortController());
-    this.busy = label; this.emit();
+    this.busy = label; this.progress = null; this.emit();
     try { return await fn(a.signal); }
-    catch (e) { if (!a.signal.aborted) this.say((e as Error).message, 'error'); return undefined; }
-    finally { if (this.abort === a) { this.busy = null; this.abort = null; if (this.tool === 'none') setTimeout(() => { if (this.tool === 'none') this.readStreets(); }); } this.emit(); }
+    catch (e) { if (!a.signal.aborted) { this.errors++; this.say((e as Error).message, 'error'); } return undefined; }
+    finally { if (this.abort === a) { this.busy = null; this.progress = null; this.abort = null; if (this.tool === 'none') setTimeout(() => { if (this.tool === 'none') { this.readStreets(); this.fetchHere(); } }); } this.emit(); }
   }
-  cancel() { this.abort?.abort(); this.busy = null; this.emit(); }
+  cancel() { this.halfDrawn = false; if (this.finding) this.declined = this.view().bbox.join(); this.abort?.abort(); this.busy = null; this.emit(); }
 
   // ---- Browsing ----------------------------------------------------------
   setLanguage(l: string) { this.lang = l; setLang(l); store.set('lang', l || null); this.emit(); }
@@ -178,8 +202,49 @@ export class App {
   async loadView() {
     const { bbox } = this.view();
     this.area = null;
-    if (await this.loadRoutes({ bbox }, 'Finding routes in this view')) this.loadedView = bbox;
+    await this.readView(bbox);
+  }
+  private async readView(bbox: BBox, quiet = false) {
+    this.area = null; this.finding = bbox; const errors = this.errors;
+    const ok = await this.loadRoutes({ bbox }, 'Fetching routes', quiet);
+    if (this.finding === bbox) { this.finding = null; if (!ok && this.errors > errors) this.declined = this.view().bbox.join(); }
     this.emit();
+  }
+  /**
+   * What can be done about routes for the view: `far`, too far out; `ask`, on request; `soon`, it starts by itself;
+   * `have`, they are all here already.
+   */
+  get fetching(): 'far' | 'ask' | 'soon' | 'have' {
+    const { bbox: v, zoom } = this.view(), a = this.area?.bbox;
+    if (!this.area && this.loadedView && within(this.loadedView, v)) return 'have';
+    if (zoom <= TOO_FAR) return 'far';
+    // Around a chosen administrative unit the list stays that of the unit until asked otherwise.
+    const inArea = this.area && (!a || (a[0] < v[2] && a[2] > v[0] && a[1] < v[3] && a[3] > v[1]));
+    return zoom < BY_ITSELF || inArea || this.declined === v.join() ? 'ask' : 'soon';
+  }
+  /** After each move of the map: fetch the routes here if that goes by itself, a moment after the map has stopped. */
+  fetchHere() {
+    clearTimeout(this.still);
+    const was = this.waiting, { bbox: v } = this.view(), known = this.fetching === 'soon' || this.fetching === 'ask' ? !this.area && this.views.find(x => within(x.bbox, v)) : undefined;
+    this.waiting = false;
+    if (known) { this.loadedView = known.bbox; this.show(known.ids); this.halfDrawn = this.undrawn().length > 0; this.emit(); }
+    if (this.halfDrawn && !this.busy && this.tool === 'none') return void this.job('Drawing routes', s => this.draw(s));
+    if (known) return;
+    if (this.fetching === 'soon' && this.tool === 'none' && !(this.finding && within(this.finding, v)) && (!this.busy || this.finding)) {
+      this.waiting = true;
+      this.still = window.setTimeout(() => {
+        this.waiting = false;
+        if (this.fetching !== 'soon' || this.tool !== 'none' || this.moving || (this.busy && !this.finding)) return this.emit();
+        const { bbox: b } = this.view(), x = (b[2] - b[0]) * 0.3, y = (b[3] - b[1]) * 0.3;
+        this.readView([b[0] - x, b[1] - y, b[2] + x, b[3] + y], true);
+      }, 700);
+    }
+    if (was !== this.waiting) this.emit();
+  }
+  /** List these routes, and keep those that are edited, ticked or open. */
+  private show(ids: number[]) {
+    const edited = [...this.ds.edits].flatMap(([, e]) => (e?.type === 'relation' && isRoute(e.tags) ? [e.id] : []));
+    this.listed = [...new Set([...ids, ...edited, ...this.checked, ...(this.selected === null ? [] : [this.selected])])];
   }
   async loadArea(a: Area) {
     this.area = a; this.loadedView = null;
@@ -189,17 +254,17 @@ export class App {
     await this.loadRoutes({ area: a.id }, `Finding routes in ${a.name}`);
   }
   clearArea() { this.area = null; this.emit(); }
-  private async loadRoutes(t: Target, label: string): Promise<boolean> {
+  private async loadRoutes(t: Target, label: string, quiet = false): Promise<boolean> {
     return !!(await this.job(label, async signal => {
       // Every type is asked for, so that the filter can offer those that exist here.
       const els = await this.backend.routes(t, MODES.map(m => m.id), signal);
       this.ds.load(els, 'overpass');
       const ids = els.filter(e => e.type === 'relation' && e.tags?.type === 'route').map(e => e.id);
-      const edited = [...this.ds.edits].flatMap(([k, e]) => (e?.type === 'relation' && isRoute(e.tags) ? [e.id] : []));
-      this.listed = [...new Set([...ids, ...edited])];
-      this.checked = new Set([...this.checked].filter(i => this.listed.includes(i)));
+      this.show(ids);
+      if ('bbox' in t) { this.loadedView = t.bbox; this.views = [{ bbox: t.bbox, ids }, ...this.views].slice(0, 20); }
       this.emit();
-      if (!ids.length) { this.say('No routes of these types here'); return true; }
+      if (!ids.length) { if (!quiet) this.say('No routes here'); return true; }
+      this.halfDrawn = true;
       await this.draw(signal);
       return true;
     }));
@@ -207,16 +272,20 @@ export class App {
   /** Routes shown in the list of which some members have not been read. */
   private undrawn() { return this.listed.filter(i => { const r = this.ds.relation(i); return i > 0 && r && this.shows(r) && this.lacking(i).length; }); }
   private async draw(signal: AbortSignal) {
+    await this.drawAll(signal);
+    this.halfDrawn = false;
+  }
+  private async drawAll(signal: AbortSignal) {
     const tried = new Set<number>();
     // Again while types are switched on in the filter meanwhile.
     for (let ids; (ids = this.undrawn().filter(i => !tried.has(i))).length; ) {
       const want: Wanted = { routes: ids, node: [], way: [], relation: [] }, asked = new Set<string>();
       for (const id of ids) { tried.add(id); for (const m of this.lacking(id)) { const k = keyOf(m.type, m.ref); if (!asked.has(k)) { asked.add(k); want[m.type].push(m.ref); } } }
       let got = 0;
-      this.busy = `Drawing ${ids.length} routes`; this.emit();
+      this.busy = `Drawing ${ids.length} ${ids.length === 1 ? 'route' : 'routes'}`; this.progress = 0; this.emit();
       const draw = this.backend.geometry(want, signal, part => {
         this.ds.load(part, 'overpass'); got += part.length;
-        this.busy = `Drawing ${ids.length} routes, ${Math.min(99, Math.round((100 * got) / asked.size))}%`; this.emit();
+        this.progress = Math.min(1, got / asked.size); this.emit();
       });
       // Without the rest the list still works, and opening a route reads it in full from OSM.
       try { await draw; } catch (e) { if (signal.aborted) throw e; this.say('The routes are listed, but not all could be drawn in full. Open a route to read it from OSM', 'error'); return; }
@@ -231,25 +300,57 @@ export class App {
     return r?.areas;
   }
 
+  private rows: { of: unknown[]; list: OsmRelation[] } | null = null;
+  /** The routes to show, by number. Worked out again only when something they depend on has changed. */
   routes(): OsmRelation[] {
+    const of = [this.ds, this.ds.rev, this.listed, this.modes, this.query, this.lang, this.onlyIssues && [this.showMaybe, this.judged].join()];
+    if (!this.rows || this.rows.of.some((x, i) => x !== of[i])) this.rows = { of, list: this.findRows() };
+    return this.rows.list;
+  }
+  private findRows(): OsmRelation[] {
     const q = this.query.trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean);
     return this.listed.map(i => this.ds.relation(i)).filter((r): r is OsmRelation => !!r)
       .filter(r => this.shows(r))
       .filter(r => { if (!words.length) return true; const s = searchText(r.tags, masterOf(this.ds, r.id)?.tags); return words.every(w => s.includes(w)); })
       .filter(r => !this.onlyIssues || this.seenIssues(r.id).length > 0)
-      .sort((a, b) => (a.tags?.ref ?? '\uffff').localeCompare(b.tags?.ref ?? '\uffff', undefined, { numeric: true }) || (a.tags?.name ?? '').localeCompare(b.tags?.name ?? ''));
+      .sort((a, b) => BY_NUMBER.compare(a.tags?.ref ?? '\uffff', b.tags?.ref ?? '\uffff') || BY_NUMBER.compare(a.tags?.name ?? '', b.tags?.name ?? ''));
   }
   setMaybe(on: boolean) { this.showMaybe = on; store.set('maybe', on); this.emit(); }
-  seenIssues(id: number): Issue[] { return this.issuesOf(id).filter(i => this.showMaybe || i.severity !== 'maybe'); }
-  issuesOf(id: number): Issue[] {
+  /** For lists: what is known now. Routes not looked at yet, or changed since, are worked through in the background. */
+  seenIssues(id: number): Issue[] {
+    const c = this.issues.get(id), now = id === this.selected || this.valid(id);
+    if (!now) { this.unjudged.add(id); this.judging ||= window.setTimeout(() => this.judge(), 50); }
+    return (now ? this.issuesOf(id) : c?.list ?? []).filter(i => this.showMaybe || i.severity !== 'maybe'); }
+  private judge() {
+    this.judging = 0;
+    const end = performance.now() + 8;
+    // While routes are still being drawn most of them would have to be looked at again.
+    if (!this.moving && !(this.busy && this.progress !== null)) for (const id of this.unjudged) { this.unjudged.delete(id); this.issuesOf(id); if (performance.now() > end) break; }
+    if (this.unjudged.size) this.judging = window.setTimeout(() => this.judge(), this.moving || this.busy ? 300 : 5);
+    if (!this.unjudged.size || Date.now() > this.judgedAt + 1000) { this.judgedAt = Date.now(); this.judged++; this.emit(); }
+  }
+  private judgedAt = 0;
+  private revOf(id: number) { return `${masterOf(this.ds, id)?.id ?? ''}|${this.ds.fresh.has('r' + id)}`; }
+  private members(r: OsmRelation) { return r.members.map(m => this.ds.get(keyOf(m.type, m.ref))); }
+  /** What was found out about the route still holds: neither it nor anything in it has changed. */
+  private valid(id: number): boolean {
     const c = this.issues.get(id), r = this.ds.relation(id);
+    if (!r) return true;
+    if (!c || c.r !== r || c.rev !== this.revOf(id)) return false;
+    if (c.geo === this.ds.geoRev) return true;
+    const els = this.members(r);
+    if (id === this.selected || els.some((e, i) => e !== c.els[i])) return false;
+    c.geo = this.ds.geoRev;
+    return true;
+  }
+  issuesOf(id: number): Issue[] {
+    const r = this.ds.relation(id);
     if (!r) return [];
-    const rev = `${this.ds.geoRev}|${masterOf(this.ds, id)?.id ?? ''}|${this.ds.fresh.has('r' + id)}`;
-    if (c?.rev === rev && c.r === r) return c.list;
+    if (this.valid(id)) return this.issues.get(id)!.list;
     // Until its members have arrived, a route cannot be judged.
     const ready = r.members.every(m => m.type === 'relation' || this.ds.base.has(keyOf(m.type, m.ref)) || this.ds.edits.has(keyOf(m.type, m.ref)));
     const list = ready || this.ds.fresh.has('r' + id) ? validateRoute(this.ds, r) : [];
-    this.issues.set(id, { rev, r, list });
+    this.issues.set(id, { rev: this.revOf(id), geo: this.ds.geoRev, r, els: this.members(r), list });
     return list;
   }
 
@@ -398,7 +499,7 @@ export class App {
     this.tool = next;
     if (next === 'pick') { this.dropBlank(); this.startMode = 'bus'; this.selected = null; this.onLine = false; this.member = null; this.chosen = new Set(); }
     this.emit();
-    this.loadForTool();
+    this.loadForTool(); this.fetchHere();
   }
   /** Where drawing was left, to go on from there and not from the far end of the last road. */
   private leftAt: { route: number; stand: Stand } | null = null;
@@ -479,15 +580,18 @@ export class App {
     const rail = this.ds.get(keyOf(type, id))?.tags?.railway;
     if (type === 'way' && !!rail !== modeOf({ route: this.startMode }).rail) this.startMode = !rail ? 'bus' : MODES.some(m => m.id === rail) ? rail : 'train';
   }
-  async pick(type: OsmElement['type'], id: number, at: LonLat) {
+  /** With `pop`, or on a road clicked with no tool on, a single route is opened at once, but only when OSM knows of no other. */
+  async pick(type: OsmElement['type'], id: number, at: LonLat, pop?: Picked['pop']) {
     this.suit(type, id);
-    const p: Picked = (this.picked = { type, id, at, routes: [], checking: true });
+    const p: Picked = (this.picked = { type, id, at, routes: [], checking: true, pop }), straight = type === 'way' && this.tool === 'none';
     const using = () => { p.routes = this.ds.parents(type, id).filter(r => isRoute(r.tags)).map(r => r.id); this.list(p.routes); };
     using(); this.emit();
     // What is loaded may be old or partial, so the answer comes from the OSM database.
     try { this.ds.load(await this.backend.parents(type, id), 'api'); using(); }
-    catch (e) { this.say(`Could not check which routes use it: ${(e as Error).message}`, 'error'); }
-    p.checking = false; this.emit();
+    catch (e) { p.failed = true; if (this.picked === p) this.say(`Could not check which routes use it: ${(e as Error).message}`, 'error'); }
+    p.checking = false;
+    if (straight && !p.failed && this.picked === p && p.routes.length === 1) return this.open(p.routes[0]);
+    this.emit();
   }
   /** A click on a stop or road with no tool on: to the open route, or else a look at what uses it. */
   touch(type: OsmElement['type'], id: number, at: LonLat, again: boolean) {

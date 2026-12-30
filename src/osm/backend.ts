@@ -112,7 +112,7 @@ export class LiveBackend implements Backend {
   private lastMap: { key: string; signal: AbortSignal; got: Promise<Incoming[]> } | null = null;
   private async readMap(b: BBox, signal: AbortSignal) {
     const r = await fetch(`${this.api}/map.json?bbox=${b.map(v => v.toFixed(6)).join()}`, { signal, headers: { Accept: 'application/json' } });
-    if (!r.ok) throw new HttpError(r.status, r.status === 400 ? 'This view is too large to read directly from OSM. Zoom in' : `OSM answered ${r.status}`);
+    if (!r.ok) throw new HttpError(r.status, r.status === 400 ? 'There is too much data in this view. Zoom in to fetch it' : `OSM answered ${r.status}`);
     return (await r.json()).elements as Incoming[];
   }
   streets(b: BBox, signal: AbortSignal) { return (b[2] - b[0]) * (b[3] - b[1]) > SMALL ? null : this.map(b, signal); }

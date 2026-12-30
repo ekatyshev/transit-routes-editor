@@ -32,17 +32,18 @@ a{color:inherit}small{display:block;color:var(--soft);font-size:13px;font-weight
 .filter .row{justify-content:space-between;font-size:14px}
 .modes{display:flex;flex-wrap:wrap;gap:5px}.modes button{display:flex;align-items:center;gap:5px;padding:3px 9px 2px 7px;font-size:13px;background:none;box-shadow:inset 0 0 0 1px var(--line);color:var(--soft)}.modes .mode-icon{width:12px;height:12px}.modes button[aria-pressed=true]{background:var(--c);color:#fff;box-shadow:none}
 .head{flex:none;height:46px;padding:0 14px;border-bottom:1px solid var(--line);font-weight:600}.head button{padding:4px 7px 3px;font-size:14px}
-.rows{overflow:auto;flex:1}
+.rows{overflow:auto;flex:1}.rows>.item{content-visibility:auto;contain-intrinsic-size:auto 21px}
 .empty{padding:18px;color:var(--soft)}
 .item{position:relative;content-visibility:auto;contain-intrinsic-size:auto 23px}
 .item:hover,.item:hover>button{background:var(--fill)}.item.on,.item.on>button{background:#fff3cf}
 .badge{display:inline-flex;align-items:center;justify-content:center;gap:3px;min-width:43px;max-width:92px;padding:2px 4px 1px;border-radius:3px;font-weight:600;font-size:11px;line-height:1.2;flex:none;white-space:nowrap}
 .flag{min-width:16px;height:16px;flex:none;border-radius:10px;background:#ffd6da;color:#a10018;font-size:11px;font-weight:700;display:grid;place-items:center;padding-top:1px}.flag.stop{background:var(--red);color:#fff}.flag.maybe{background:#ffe0a3;color:#6b4300}.flag+.flag{margin-left:3px}
 main{position:relative}.map{position:absolute;inset:0}
-.hint,.busy{position:absolute;left:50%;translate:-50% 0;display:flex;gap:12px;align-items:center;background:var(--ink);color:#fff;padding:7px 8px 6px 14px;border-radius:7px;max-width:calc(100% - 24px)}
-.hint{top:12px}.hint button,.busy button{flex:none}.hint button{background:var(--sun);color:var(--ink)}
-.busy{bottom:44px}.busy button{color:#fff}.busy button:hover{background:#ffffff2b!important}
-.busy i{width:14px;height:14px;border:2.5px solid #ffffff55;border-top-color:var(--sun);border-radius:50%;animation:spin .8s linear infinite;flex:none}@keyframes spin{to{rotate:1turn}}
+.atop{position:absolute;top:12px;left:50%;translate:-50% 0;display:grid;gap:8px;justify-items:center;width:max-content;max-width:calc(100% - 24px);z-index:1}
+.hint{display:flex;gap:12px;align-items:center;background:var(--ink);color:#fff;padding:7px 8px 6px 14px;border-radius:7px}.hint button{flex:none;background:var(--sun);color:var(--ink)}
+.fetch{box-shadow:0 3px 14px #14213d40}div.fetch{position:relative;display:flex;gap:9px;align-items:center;background:#fff;border-radius:6px;padding:8px 14px 7px;overflow:hidden}div.fetch.off{color:var(--soft)}.fetch button{margin:-4px -8px -4px 0;padding:4px 7px}
+.fetch .bar{position:absolute;inset:auto 0 0;height:3px}.bar{display:block;height:3px;background:var(--fill);overflow:hidden}.bar b{display:block;height:100%;background:var(--sun);transition:width .3s}.bar.open b{width:35%;animation:slide 1.2s ease-in-out infinite alternate}@keyframes slide{to{translate:186%}}
+.fetch i{width:14px;height:14px;border:2.5px solid #14213d2b;border-top-color:var(--ink);border-radius:50%;animation:spin .8s linear infinite;flex:none}@keyframes spin{to{rotate:1turn}}
 .pop{position:absolute;width:280px;max-height:250px;overflow:auto;background:#fff;border-radius:7px;box-shadow:0 6px 24px #14213d40;padding:8px;display:grid;gap:4px}
 .pop p{padding:2px 6px;color:var(--soft);font-size:13px}
 form.pop{padding:12px;gap:8px}
@@ -85,7 +86,7 @@ pre{background:var(--fill);padding:10px;max-height:220px;overflow:auto;font-size
 .maplibregl-ctrl-attrib{font:12px system-ui,sans-serif}
 @media(max-width:1000px){.app,.app.has-route{grid-template:auto 45% 1fr/minmax(0,1fr) minmax(0,1fr)}.top{display:flex;justify-content:space-between;overflow-x:auto}main{grid-column:1/-1;grid-row:2}.list{grid-row:3;grid-column:1/-1}.over{grid-row:3;grid-column:1/-1}.has-route .list{grid-column:1}.has-route .panel{grid-row:3;grid-column:2}}
 @media(max-width:640px){.has-route .list{display:none}.has-route .panel{grid-column:1/-1}.top h1{display:none}.top{padding:6px 10px}.top button,.tag{flex:none}}
-@media(prefers-reduced-motion:reduce){.busy i{animation-duration:3s}}
+@media(prefers-reduced-motion:reduce){.fetch i,.bar.open b{animation-duration:3s}}
 .card{position:absolute;right:12px;top:12px;width:310px;max-height:calc(100% - 124px);overflow:auto;background:#fff;border-radius:8px;box-shadow:0 6px 24px #14213d40;padding:12px;display:grid;gap:9px;align-content:start}
 .card h2{font-size:17px;line-height:1.25}.card>p{color:var(--soft);font-size:14px}.card label{font-size:14px;font-weight:600;white-space:nowrap}
 .choices button{width:100%;display:flex;gap:9px;align-items:center;background:none;text-align:left;white-space:normal;padding:5px 4px;font-weight:550}.choices button:hover{background:var(--fill)}
@@ -116,7 +117,6 @@ kbd{display:inline-block;font:inherit;font-size:13px;font-weight:700;line-height
 .pop .item{padding-left:4px}div.pop{gap:0}.item{min-width:0}.item>button{min-width:0}
 dialog .item{padding:0;gap:6px;font-size:13px!important;font-weight:400!important;background:none}dialog .item small{margin-left:auto;flex:none}dialog label.item:hover{background:var(--fill)}
 .preview td:first-child{width:44%;max-width:0}.preview table{width:100%}
-.show{position:absolute;top:12px;left:50%;translate:-50% 0;box-shadow:0 3px 14px #14213d40}.show.main.done{background:#fff;color:var(--ink)}.show.main.done:hover{background:#f3f5f8}
 .new{padding:12px 14px 0}.new button{width:100%;font-size:14px}
 /* Rows of routes: the tick box and the buttons appear on the row that is pointed at. Once one is ticked, all boxes stay. */
 .item>input{opacity:0}.item:hover>input,.item>input:focus-visible,.ticking .item>input,label.item>input{opacity:1}

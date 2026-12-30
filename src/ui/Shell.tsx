@@ -7,7 +7,7 @@ import { count, icon, useApp } from './parts';
 import { RouteItem } from './RouteItem';
 import { label, languageName } from './lang';
 import { RouteList } from './RouteList';
-import { DrivePanel, driveKey, PickPanel } from './Start';
+import { DrivePanel, driveKey, PickedRoutes, PickPanel } from './Start';
 import { finish, RoutePanel } from './RoutePanel';
 
 const UNDO = icon('M7.500 4 3.500 8l4 4M3.500 8h8.500a4.300 4.300 0 0 1 0 8.600H8'), REDO = icon('M12.500 4l4 4-4 4M16.500 8H8a4.300 4.300 0 0 0 0 8.600h4');
@@ -39,13 +39,12 @@ function LanguageMenu({ app }: { app: App }) {
 export function Shell({ app, demo }: { app: App; demo: boolean }) {
   useApp(app);
   const el = useRef<HTMLDivElement>(null), view = useRef<MapView | null>(null), keys = useRef({ alt: false, shift: false });
-  const [pick, setPick] = useState<Pick | null>(null);
   const [menu, setMenu] = useState<Pick | null>(null);
   const place = app.stopEdit, addStop = async (at: LonLat) => { const id = await app.addNewStop(at); if (id !== undefined) app.set({ stopEdit: { type: 'node', id, at, made: true } }); };
 
   useEffect(() => {
     const onPick = (p: Pick) => {
-      setPick(null); app.stopEdit = null; setMenu(null);
+      app.stopEdit = null; setMenu(null);
       if (app.tool === 'newstop') return void addStop(p.lonlat);
       if (app.tool === 'drive') { if (p.drive) app.driveOn(p.drive.key, p.drive.edges); return; }
       if (app.tool === 'pick') { if (p.stop && p.member === undefined) { const n = app.ds.node(p.stop.id); app.pick(p.stop.type, p.stop.id, n ? [n.lon, n.lat] : p.lonlat); } else if (p.way) app.pick('way', p.way, p.lonlat); return; }
@@ -65,12 +64,10 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
       if (p.stop) { const n = app.ds.node(p.stop.id); app.touch(p.stop.type, p.stop.id, n ? [n.lon, n.lat] : p.lonlat, keys.current.alt); return; }
       if (p.way) { app.touch('way', p.way, p.lonlat, keys.current.alt); return; }
       if (app.picked) app.unpick();
-      if (p.routes.length === 1) { app.open(p.routes[0]); return; }
-      if (p.routes.length) setPick(p); else if (app.member !== null || app.chosen.size) app.set({ member: null, chosen: new Set() });
+      if (p.road !== undefined) app.pick('way', p.road, p.lonlat, p.at); else if (app.member !== null || app.chosen.size) app.set({ member: null, chosen: new Set() });
     };
-    const v = (view.current = (window as any).mapView = new MapView(el.current!, app, onPick, demo ? { center: [0, 0], zoom: 14 } : { center: [44.7995, 41.7151], zoom: 12.5 }, demo, p => { setPick(null); app.stopEdit = null; setMenu(app.tool === 'none' || app.tool === 'pick' ? p : null); }));
-    v.map.on('movestart', () => setMenu(null));
-    if (demo) v.map.once('load', () => app.loadView());
+    const v = (view.current = (window as any).mapView = new MapView(el.current!, app, onPick, demo ? { center: [0, 0], zoom: 14 } : { center: [44.7995, 41.7151], zoom: 12.5 }, demo, p => { if (app.picked?.pop) app.unpick(); app.stopEdit = null; setMenu(app.tool === 'none' || app.tool === 'pick' ? p : null); }));
+    v.map.on('movestart', () => { setMenu(null); if (app.picked?.pop) app.unpick(); });
     const off = app.subscribe(() => v.render());
     const click = (e: MouseEvent) => { keys.current = { alt: e.altKey, shift: e.shiftKey }; };
     el.current!.addEventListener('mousedown', click, true);
@@ -89,16 +86,14 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
       else if (mod && k === 'y') { e.preventDefault(); app.redo(); }
       else if (e.code === 'KeyN' && !mod && !e.shiftKey && !e.altKey && app.tool === 'none') { e.preventDefault(); app.setTool('pick'); }
       else if ((e.key === 'Delete' || e.key === 'Backspace') && app.editing && !app.dialog && (app.member !== null || app.chosen.size)) { e.preventDefault(); app.remove(app.chosen.size ? [...app.chosen] : [app.member!]); }
-      else if (e.key === 'Escape') { if (document.querySelector('.context')) return setMenu(null); setPick(null); app.stopEdit = null; if (app.tool !== 'none') app.setTool('none'); else if (app.picked) app.unpick(); else if (app.member !== null || app.chosen.size) app.set({ member: null, chosen: new Set() }); else if (app.editMode) app.setEditing(false); else app.open(null); }
+      else if (e.key === 'Escape') { if (document.querySelector('.context')) return setMenu(null); app.stopEdit = null; if (app.tool !== 'none') app.setTool('none'); else if (app.picked) app.unpick(); else if (app.member !== null || app.chosen.size) app.set({ member: null, chosen: new Set() }); else if (app.editMode) app.setEditing(false); else app.open(null); }
     };
     const leave = (e: BeforeUnloadEvent) => { if (!demo && app.ds.edits.size) e.preventDefault(); };
     window.addEventListener('keydown', key, true); window.addEventListener('beforeunload', leave);
     return () => { off(); window.removeEventListener('keydown', key, true); window.removeEventListener('beforeunload', leave); v.map.remove(); };
   }, []);
 
-  const picking = app.tool === 'pick' || !!app.picked;
-  const b = app.view().bbox, l = app.loadedView;
-  const moved = !!l && (b[0] < l[0] - 1e-9 || b[1] < l[1] - 1e-9 || b[2] > l[2] + 1e-9 || b[3] > l[3] + 1e-9);
+  const pop = app.picked?.pop, picking = !pop && (app.tool === 'pick' || !!app.picked);
   const n = app.ds.edits.size, stepBack = app.lastLaid ? 'Add roads' : app.ds.past.at(-1)?.label, stepOn = app.ds.future.at(-1)?.label;
   return (
     <div className={'app' + (app.route ? ' has-route' : '')}>
@@ -124,18 +119,13 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
       {picking && <PickPanel app={app} />}
       <main>
         <div className="map" ref={el} />
-        {(app.tool === 'none' || app.tool === 'pick') && <button className={'show main' + (moved || (!l && !app.area) ? '' : ' done')} onClick={() => app.loadView()}>{moved ? 'Show routes in the new view' : 'Show routes in this view'}</button>}
-        {app.tool !== 'none' && app.tool !== 'drive' && app.tool !== 'pick' && <div className="hint"><span>{HINT[app.tool]}</span><button onClick={() => app.setTool('none')}>Done</button></div>}
+        <div className="atop">
+          {app.tool !== 'none' && app.tool !== 'drive' && app.tool !== 'pick' && <div className="hint"><span>{HINT[app.tool]}</span><button onClick={() => app.setTool('none')}>Done</button></div>}
+          <Fetch app={app} />
+        </div>
         {app.drive && <DrivePanel app={app} />}
         {app.editing && app.tool === 'none' && !app.busy && !app.reading && <div className="reading">{matchMedia('(hover: none)').matches ? (app.closeUp ? <><b>Tap</b> a stop or road to add it, or tap one of the route to remove it in the panel</> : 'Zoom in to add stops and roads') : app.closeUp ? <><b>Click</b> a stop or road to add it, <b>Shift + click</b> to remove it</> : <><b>Shift + click</b> removes a stop or road. Zoom in to add them</>}</div>}
-        {app.reading && !app.busy && <div className="reading" role="status">Reading streets…</div>}
-        {app.busy && <div className="busy" role="status"><i />{app.busy}<button className="quiet" onClick={() => app.cancel()}>Cancel</button></div>}
-        {pick && (
-          <div className="pop" style={popAt(pick.at)}>
-            <p>{count(pick.routes.length, 'route')} here</p>
-            {pick.routes.map(id => { const r = app.ds.relation(id); return r && <RouteItem key={id} app={app} r={r} onOpen={() => { setPick(null); app.open(id); }} />; })}
-          </div>
-        )}
+        {pop && <div className="pop" style={popAt(pop)}><PickedRoutes app={app} p={app.picked!} /></div>}
         {menu && <ContextMenu app={app} p={menu} close={() => setMenu(null)} onStop={() => {
           // Close enough to put it beside the right road.
           if (app.view().zoom >= 16) return addStop(menu.lonlat);
@@ -148,6 +138,19 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
       <Dialogs app={app} />
     </div>
   );
+}
+/** One place for fetching: what can be fetched for this view, or what is being fetched now. */
+function Fetch({ app }: { app: App }) {
+  const can = app.fetching;
+  if (app.busy || app.waiting || app.reading) return (
+    <div className="fetch" role="status">
+      <i />{app.busy ?? (app.waiting ? 'Fetching routes' : 'Fetching streets')}
+      {app.busy && <button className="quiet" onClick={() => app.cancel()} aria-label="Cancel" title="Cancel">✕</button>}
+      <span className={'bar' + (app.busy && app.progress !== null ? '' : ' open')}><b style={app.busy && app.progress !== null ? { width: `${app.progress * 100}%` } : undefined} /></span>
+    </div>
+  );
+  if (app.tool !== 'none' || can === 'have' || can === 'soon') return null;
+  return can === 'far' ? <div className="fetch off">Zoom in to fetch routes</div> : <button className="fetch main" onClick={() => app.loadView()}>Show routes in this area</button>;
 }
 const popAt = (p: { x: number; y: number }) => ({ left: `min(${p.x + 8}px, calc(100% - 290px))`, top: `min(${p.y + 8}px, calc(100% - 260px))` });
 
