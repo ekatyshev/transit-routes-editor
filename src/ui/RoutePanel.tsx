@@ -6,11 +6,16 @@ import { hexOf } from '../model/colours';
 import { colorOf, modeOf, MODES } from '../model/modes';
 import { planTurn, routeLength } from '../model/paths';
 import { legCoords, linksOf, traceRoute, type Link } from '../model/trace';
+import { unevenTags } from '../model/sync';
 import type { Issue } from '../model/validate';
 import { keyOf, type OsmRelation, type Tags } from '../osm/types';
 import { label, languageName, shown } from './lang';
 import { Badge, count, routeTitle } from './parts';
-import { onHold, RouteItem } from './RouteItem';
+import { Edited, onHold, RouteItem } from './RouteItem';
+
+const lineTitle = (m: OsmRelation) => shown(m.tags, 'name') ?? `Line ${m.tags?.ref ?? ''}`;
+/** A route_master that does not say its type is drawn like the route it belongs to. */
+const badgeOf = (m: OsmRelation, r: OsmRelation) => (modeOf(m.tags).id === 'other' ? { ...m, tags: { ...m.tags, route_master: r.tags?.route ?? '' } } : m);
 
 type Tab = 'stops' | 'ways' | 'info';
 export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
@@ -23,22 +28,48 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
   const lack = app.busy || app.settling === r.id || app.filling === r.id ? 0 : app.missing(r.id).length;
   const act = (f: () => unknown) => () => { setMore(false); f(); };
   const josm = r.id > 0 && app.backend.name === 'live' && <a href={`http://127.0.0.1:8111/load_object?new_layer=true&relation_members=true&objects=r${r.id}`} target="_blank" rel="noreferrer">Open in JOSM</a>;
+  const nav = master && (
+    <nav aria-label="This line">
+      <div className={'item whole' + (app.onLine ? ' on' : '')} onMouseEnter={() => app.set({ hover: siblings.map(s => s.id) })} onMouseLeave={() => app.set({ hover: null })}>
+        <button aria-current={app.onLine || undefined} title="Properties of the whole line (route_master)" onClick={() => app.showLine()}><Badge r={badgeOf(master, r)} /><span className="t">{lineTitle(master)}</span>{app.ds.edits.has('r' + master.id) && <Edited />}</button>
+        <small>{count(siblings.length + unread, 'variant')}</small>
+      </div>
+      <div className={app.checked.size ? 'ticking' : ''}>{siblings.map(s => <RouteItem key={s.id} app={app} r={s} onOpen={() => app.open(s.id, false, app.editMode)} check={`Select variant ${routeTitle(s)}`} />)}</div>
+      {unread > 0 && app.variants && <p>{app.variants === 'reading' ? `Reading ${unread} more…` : <>{unread} more could not be read. <button className="link" onClick={() => app.readVariants()}>Try again</button></>}</p>}
+    </nav>
+  );
+  const uneven = master ? unevenTags(app.ds, master) : [], notable = uneven.filter(t => t.notable).map(t => t.key === 'route' ? 'type' : t.key);
+  const differ = notable.length > 0 && <div className="lack"><span title={notable.join(', ')}>{notable.length > 2 ? `${notable.length} tags differ` : `${notable.join(' and ')} ${notable.length > 1 ? 'differ' : 'differs'}`} within this line</span>{app.editMode && <button onClick={() => app.set({ dialog: { kind: 'sync', master: master!.id } })}>Sync…</button>}</div>;
+  const osm = (x: OsmRelation) => app.backend.name === 'demo' ? '' : x.id > 0 ? <> · <a href={`https://www.openstreetmap.org/relation/${x.id}`} target="_blank" rel="noreferrer">{x.id}</a> v{x.version}</> : ' · new';
+  const mode = app.editMode ? <div className="editing"><b>Editing</b><span className="grow" /><button className="main" onClick={() => app.setEditing(false)}>Done</button></div> : null;
+  const start = <button className="main" title="Ctrl + E" aria-keyshortcuts="Control+E Meta+E" onClick={() => app.setEditing(true)}>Edit</button>;
+  if (app.onLine && master) return (
+    <aside className="panel" style={{ '--c': colorOf(master.tags) } as any}>
+      <header>
+        <div className="row"><Badge r={badgeOf(master, r)} /><h2>{lineTitle(master)}</h2><button className="quiet" onClick={() => app.open(null)} aria-label="Close route">✕</button></div>
+        <p>Whole line · {count(siblings.length + unread, 'variant')}{osm(master)}</p>
+        {nav}
+      </header>
+      {mode ?? <div className="tools">{start}</div>}
+      {app.editMode && !differ && <div className="tools"><button disabled={!uneven.length} title={uneven.length ? 'Compare the tags of the line with those of its variants' : 'The shared tags are the same on the whole line'} onClick={() => app.set({ dialog: { kind: 'sync', master: master.id } })}>Sync tags with variants</button></div>}
+      {differ}
+      <div className="scroll line-tags">
+        {app.editMode ? <TagEditor key={master.id + JSON.stringify(master.tags)} whole lang={app.lang} tags={master.tags ?? {}} onSave={t => app.setLineTags(t)} suggest={t => app.suggestLineName(t)} /> : <TagView whole tags={master.tags ?? {}} />}
+      </div>
+    </aside>
+  );
   return (
     <aside className="panel" style={{ '--c': colorOf(r.tags) } as any}>
       <header>
         <div className="row"><Badge r={r} /><h2>{routeTitle(r)}</h2><button className="quiet" onClick={() => app.open(null)} aria-label="Close route">✕</button></div>
-        <p>{modeOf(r.tags).label} · {count(stops.length, 'stop')} · {(routeLength(app.ds, legs) / 1000).toFixed(1)} km · {schema === 'v2' ? 'PTv2' : schema === 'v1' ? 'PTv1' : 'mixed schema'}{app.backend.name === 'demo' ? '' : r.id > 0 ? <> · <a href={`https://www.openstreetmap.org/relation/${r.id}`} target="_blank" rel="noreferrer">{r.id}</a> v{r.version}</> : ' · new'}{app.filling === r.id && <span role="status"> · downloading members…</span>}</p>
-        {siblings.length + unread > 1 && <nav aria-label="Variants of this line">
-          <h3>{shown(master!.tags, 'name') ?? `Line ${master!.tags?.ref ?? ''}`} <small>{count(siblings.length + unread, 'variant')}</small></h3>
-          <div className={app.checked.size ? 'ticking' : ''}>{siblings.map(s => <RouteItem key={s.id} app={app} r={s} onOpen={() => app.open(s.id)} check={`Select variant ${routeTitle(s)}`} />)}</div>
-          {unread > 0 && app.variants && <p>{app.variants === 'reading' ? `Reading ${unread} more…` : <>{unread} more could not be read. <button className="link" onClick={() => app.readVariants()}>Try again</button></>}</p>}
-        </nav>}
+        <p>{modeOf(r.tags).label} · {count(stops.length, 'stop')} · {(routeLength(app.ds, legs) / 1000).toFixed(1)} km · {schema === 'v2' ? 'PTv2' : schema === 'v1' ? 'PTv1' : 'mixed schema'}{osm(r)}{app.filling === r.id && <span role="status"> · downloading members…</span>}</p>
+        {nav}
       </header>
       {!edit && <div className="tools">
-        <button className="main" title="Ctrl + E" aria-keyshortcuts="Control+E Meta+E" onClick={() => app.setEditing(true)}>Edit</button>
+        {start}
         {josm}
       </div>}
-      {edit && <div className="editing"><b>Editing</b><span className="grow" /><button className="main" onClick={() => app.setEditing(false)}>Done</button></div>}
+      {mode}
       {edit && <div className="tools">
         <button aria-pressed={app.tool === 'newstop'} onClick={() => app.setTool('newstop')}>New platform</button>
         <button disabled={!legs.length} title="Lay roads from the end of the route with the keyboard" onClick={() => app.continueRoute()}>Continue by keyboard</button>
@@ -54,6 +85,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
         </div>}
       </div>}
       {lack > 0 && <div className="lack"><span>{count(lack, 'member')} not downloaded</span><button onClick={() => app.downloadMembers()}>Download</button></div>}
+      {differ}
       <Issues app={app} list={issues} />
       <div className="tabs" role="tablist">
         {([['stops', `Stops ${stops.length}`], ['ways', `Ways ${legs.length}`], ['info', 'Info']] as const).map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{t}</button>)}
@@ -139,16 +171,17 @@ function Ways({ app, r }: { app: App; r: OsmRelation }) {
         <span className="grow" />
         {n > 0 && <><button disabled={!whole} title={whole ? undefined : 'Only for ways that follow each other'} onClick={() => app.set({ dialog: { kind: 'segment', route: r.id } })}>Apply to other routes</button><button onClick={() => app.remove([...app.chosen])}>Remove</button></>}
       </div>
-      <ol className={'ways' + (app.editing ? ' tickable' : '') + (n ? ' ticking' : '')}>
+      <ol className={'ways' + (app.editing ? ' tickable' : '') + (two ? ' two' : '') + (n ? ' ticking' : '')}>
         {legs.map((l, n) => {
           const t = app.ds.way(l.way)?.tags ?? {}, m = r.members[l.index], ticked = app.chosen.has(l.index), name = label(t) ?? (l.missing ? (app.ds.isDeleted('w' + l.way) ? 'Deleted in OSM' : 'Not downloaded') : 'Unnamed');
+          const more = [t.junction, m.role && `role ${m.role}`, l.lane > 0 && `pass ${l.lane + 1}`].filter(Boolean).join(' · ');
           return (
             <WayRow key={l.index} at={app.member === l.index ? on : undefined} className={ticked || app.member === l.index ? 'on' : ''} onHold={() => app.editing && tick([l.index], !app.chosen.has(l.index))}>
               {links[n].map(k => <Rail key={k.rail} k={k} two={two} />)}
               {l.gapBefore && !two && <Gap app={app} r={r} at={l.index} leg={n} />}
               {app.editing && <input type="checkbox" aria-label={`Select ${name}`} checked={ticked} onChange={e => { if (!upTo(l.index, (e.nativeEvent as MouseEvent).shiftKey)) tick([l.index], !ticked); }} />}
               <button className="text" onClick={e => click(l.index, e.shiftKey)}>
-                <span>{name}<small>{[t.highway ?? t.railway, t.junction, m.role && `role ${m.role}`, l.lane > 0 && `pass ${l.lane + 1}`].filter(Boolean).join(' · ')}</small></span>
+                <span>{name}</span>{more && <small>{more}</small>}
               </button>
               {app.editing && app.member === l.index && <span className="acts"><Role value={m.role} options={['', 'hail_and_ride', 'forward', 'backward']} onChange={v => app.setRole(l.index, v)} />{!l.missing && <button onClick={() => app.startSplit(l.way)}>Split…</button>}<button onClick={() => app.remove([l.index])}>Remove</button></span>}
             </WayRow>
@@ -172,8 +205,8 @@ function Gap({ app, r, at, leg }: { app: App; r: OsmRelation; at: number; leg: n
 function Rail({ k, two }: { k: Link; two: boolean }) {
   const text = [two && (k.rail ? 'Backward line' : 'Forward line'), k.missing ? 'not downloaded' : k.ring ? 'roundabout' : k.dir === 1 ? 'along the direction of the road' : 'against the direction of the road', k.against && 'against one-way', k.gap && 'gap before this road'].filter(Boolean).join(', ');
   return (
-    <span className={['rail', k.first && 'first', k.last && 'last', k.gap && 'brk', k.missing && 'missing', k.against && 'against'].filter(Boolean).join(' ')} style={{ right: two && !k.rail ? 28 : 8 }} role="img" aria-label={text}>
-      {(k.missing || k.ring) && <svg viewBox="0 0 20 20">{k.missing ? <text x="10" y="15" textAnchor="middle" fontWeight="800">?</text> : <circle cx="10" cy="10" r="6" fill="#fff" stroke={k.against ? 'var(--red)' : 'var(--c)'} strokeWidth="3" />}</svg>}
+    <span className={['rail', k.first && 'first', k.last && 'last', k.gap && 'brk', k.missing && 'missing', k.against && 'against'].filter(Boolean).join(' ')} style={{ left: k.rail ? 35 : 15 }} role="img" aria-label={text}>
+      {(k.missing || k.ring) && <svg viewBox="0 0 20 20">{k.missing ? <text x="10" y="15" textAnchor="middle" fontWeight="800">?</text> : <circle cx="10" cy="10" r="6" fill="#fff" stroke={k.against ? 'var(--red)' : 'var(--mark)'} strokeWidth="3" />}</svg>}
     </span>
   );
 }
@@ -182,21 +215,24 @@ function Rail({ k, two }: { k: Link; two: boolean }) {
 const MAIN: [key: string, label: string][] = [['ref', 'Number'], ['name', 'Name'], ['from', 'From'], ['to', 'To'], ['via', 'Via'], ['operator', 'Operator'], ['network', 'Network'], ['colour', 'Colour']];
 const TRANSLATED = ['name', 'from', 'to', 'via', 'operator', 'network'];
 const SUGGESTED = ['interval', 'opening_hours', 'duration', 'charge', 'website', 'roundtrip', 'public_transport:version', 'name:en', 'from:en', 'to:en', 'note', 'fixme'];
-function TagView({ tags }: { tags: Tags }) {
-  const main = [['route', 'Type'], ...MAIN].filter(([k]) => tags[k]), rest = Object.keys(tags).filter(k => !main.some(m => m[0] === k)).sort();
+/** A route_master has no ends of its own. */
+const mainOf = (whole?: boolean) => (whole ? MAIN.filter(([k]) => !['from', 'to', 'via'].includes(k)) : MAIN);
+function TagView({ tags, whole }: { tags: Tags; whole?: boolean }) {
+  const type = whole ? 'route_master' : 'route', main = [[type, 'Type'], ...mainOf(whole)].filter(([k]) => tags[k]), rest = Object.keys(tags).filter(k => !main.some(m => m[0] === k)).sort();
   const link = (v: string) => (/^https?:\/\/\S+$/.test(v) ? <a href={v} target="_blank" rel="noreferrer">{v}</a> : v);
   return (
     <div className="tagview">
-      <dl>{main.map(([k, text]) => <div key={k}><dt>{text}</dt><dd>{k === 'colour' && <i style={{ background: colorOf(tags) }} />}{k === 'route' ? modeOf(tags).label : TRANSLATED.includes(k) ? shown(tags, k) : tags[k]}</dd></div>)}</dl>
+      <dl>{main.map(([k, text]) => <div key={k}><dt>{text}</dt><dd>{k === 'colour' && <i style={{ background: colorOf(tags) }} />}{k === type ? modeOf(tags).label : TRANSLATED.includes(k) ? shown(tags, k) : tags[k]}</dd></div>)}</dl>
       {rest.length > 0 && <><h3>Other tags</h3><dl>{rest.map(k => <div key={k}><dt>{k}</dt><dd>{link(tags[k])}</dd></div>)}</dl></>}
     </div>
   );
 }
-export function TagEditor({ tags, lang, onSave, suggest }: { tags: Tags; lang: string; onSave: (t: Tags) => void; suggest: (t: Tags) => string }) {
+export function TagEditor({ tags, lang, onSave, suggest, whole }: { whole?: boolean; tags: Tags; lang: string; onSave: (t: Tags) => void; suggest: (t: Tags) => string }) {
   // With another language chosen, its own version of each name can be edited next to the local one.
-  const fixed = ['route', ...MAIN.flatMap(([k]) => (lang && TRANSLATED.includes(k) ? [k, `${k}:${lang}`] : [k]))];
+  const type = whole ? 'route_master' : 'route', shownFirst = mainOf(whole);
+  const fixed = [type, ...shownFirst.flatMap(([k]) => (lang && TRANSLATED.includes(k) ? [k, `${k}:${lang}`] : [k]))];
   const [main, setMain] = useState<Tags>(tags);
-  const [rows, setRows] = useState(() => Object.entries(tags).filter(([k]) => !['route', ...MAIN.map(m => m[0])].includes(k)).sort(([a], [b]) => a.localeCompare(b)).map(([k, v], id) => ({ id, k, v, was: k })));
+  const [rows, setRows] = useState(() => Object.entries(tags).filter(([k]) => ![type, ...shownFirst.map(m => m[0])].includes(k)).sort(([a], [b]) => a.localeCompare(b)).map(([k, v], id) => ({ id, k, v, was: k })));
   const isFixed = (k: string) => fixed.includes(k.trim()), others = rows.filter(x => !isFixed(x.was));
   const keys = others.map(x => x.k.trim()).filter(Boolean), dup = keys.find((k, i) => keys.indexOf(k) !== i || isFixed(k));
   const all = [...fixed.map(k => [k, main[k] ?? '']), ...others.map(x => [x.k, x.v])];
@@ -206,16 +242,16 @@ export function TagEditor({ tags, lang, onSave, suggest }: { tags: Tags; lang: s
   const set = (id: number, p: { k?: string; v?: string }) => setRows(rows.map(x => (x.id === id ? { ...x, ...p } : x)));
   const field = (k: string, text: string, id = 'tag-' + k) => (
     <div key={k}><label htmlFor={id} title={k}>{text}</label>
-      {k === 'route' ? <select id={id} value={main.route ?? ''} onChange={e => setMain({ ...main, route: e.target.value })}>{[...new Set([main.route ?? '', ...MODES.map(m => m.id)])].map(m => <option key={m} value={m}>{MODES.find(x => x.id === m)?.label ?? (m || 'not set')}</option>)}</select>
+      {k === type ? <select id={id} value={main[type] ?? ''} onChange={e => setMain({ ...main, [type]: e.target.value })}>{[...new Set([main[type] ?? '', ...MODES.map(m => m.id)])].map(m => <option key={m} value={m}>{MODES.find(x => x.id === m)?.label ?? (m || 'not set')}</option>)}</select>
         : <input id={id} value={main[k] ?? ''} onChange={e => setMain({ ...main, [k]: e.target.value })} />}
       {k === 'colour' && <input type="color" aria-label="Choose the colour" value={hexOf(main.colour) ?? '#888888'} onChange={e => setMain({ ...main, colour: e.target.value })} />}
-      {k === 'name' && <button type="button" disabled={!made || made === main.name} title={!made ? 'Needs From and To' : made === main.name ? 'The name already is what the other fields give' : `Make it from the other fields: ${made}`} onClick={() => setMain({ ...main, name: made })}>Generate</button>}</div>
+      {k === 'name' && <button type="button" disabled={!made || made === main.name} title={!made ? (whole ? 'Needs a number' : 'Needs From and To') : made === main.name ? 'The name already is what the other fields give' : `Make it from the other fields: ${made}`} onClick={() => setMain({ ...main, name: made })}>Generate</button>}</div>
   );
   return (
     <form className="tagedit" onSubmit={e => { e.preventDefault(); if (!dup && !same) onSave(next); }}>
       <div className="main-tags">
-        {field('route', 'Type')}
-        {MAIN.flatMap(([k, text]) => [field(k, text), ...(lang && TRANSLATED.includes(k) ? [field(`${k}:${lang}`, `${text}, ${languageName(lang)}`)] : [])])}
+        {field(type, 'Type')}
+        {shownFirst.flatMap(([k, text]) => [field(k, text), ...(lang && TRANSLATED.includes(k) ? [field(`${k}:${lang}`, `${text}, ${languageName(lang)}`)] : [])])}
       </div>
       <h3>Other tags</h3>
       <datalist id="keys">{SUGGESTED.map(k => <option key={k} value={k} />)}</datalist>

@@ -3,14 +3,16 @@ import type { App, Dialog } from '../app';
 import type { TagOp } from '../model/bulk';
 import type { Match } from '../model/create';
 import { isPlatformTags } from '../model/members';
+import { hexOf } from '../model/colours';
 import { MODES } from '../model/modes';
+import { unevenTags, variantsOf } from '../model/sync';
 import { dist } from '../model/geo';
 import { sameMembers } from '../osm/dataset';
 import { describeChanges } from '../osm/describe';
 import { summarise } from '../osm/osc';
 import { elKey, type OsmElement, type Tags } from '../osm/types';
 import { label } from './lang';
-import { count, Modal } from './parts';
+import { count, Modal, routeTitle } from './parts';
 import { RouteLabel } from './RouteItem';
 import { SettingsForm } from './Settings';
 
@@ -23,6 +25,7 @@ export function Dialogs({ app }: { app: App }) {
     case 'bulk': return <Bulk app={app} close={close} />;
     case 'create': return <Create app={app} close={close} />;
     case 'opposite': return <Opposite app={app} d={d} close={close} />;
+    case 'sync': return <Sync app={app} master={d.master} close={close} />;
     case 'segment': return <Segment app={app} route={d.route} close={close} />;
     case 'conflicts': return <Conflicts app={app} d={d} close={close} />;
     case 'split': return (
@@ -115,6 +118,33 @@ function Opposite({ app, d, close }: { app: App; d: Extract<Dialog, { kind: 'opp
           <option value="">Skip</option><option value={own.type[0] + own.ref}>Same platform</option>{opts.map(o => <option key={o.n.id} value={'n' + o.n.id}>{label(o.n.tags) ?? 'Unnamed'}, {Math.round(o.d)} m</option>)}
         </select></li>;
       })}</ol>
+    </Modal>
+  );
+}
+
+function Sync({ app, master, close }: { app: App; master: number; close: () => void }) {
+  const m = app.ds.relation(master)!, variants = variantsOf(app.ds, m), [rows] = useState(() => unevenTags(app.ds, m)), unread = app.unreadVariants().length;
+  // A value set in this session is the one wanted, even when most of the line still has the old one.
+  const justSet = (id: number, k: string) => { const get = (t: Tags = {}) => t[k === 'route' && t.type === 'route_master' ? 'route_master' : k], was = app.ds.base.get(`r${id}`); return !!was && get(was.tags) !== get(app.ds.relation(id)?.tags); };
+  // What clashes is ticked. Tags that are only missing somewhere are offered, since not repeating them is fine too.
+  const [on, setOn] = useState(() => new Set(rows.filter(r => r.notable).map(r => r.key))), [value, setValue] = useState<Record<string, string>>(() => Object.fromEntries(rows.map(r => [r.key, (r.values.find(v => v.ids.some(i => justSet(i, r.key))) ?? r.values[0]).value])));
+  const who = (ids: number[]) => {
+    const n = ids.filter(i => i !== master).length;
+    return [ids.includes(master) && 'route_master', n > 0 && (n === variants.length ? (n === 1 ? 'its variant' : n === 2 ? 'both variants' : `all ${n} variants`) : n === 1 ? routeTitle(app.ds.relation(ids.find(i => i !== master)!)!) : `${n} of ${variants.length} variants`)].filter(Boolean).join(' and ');
+  };
+  const flip = (k: string, yes = !on.has(k)) => setOn(s => { const n = new Set(s); yes ? n.add(k) : n.delete(k); return n; });
+  return (
+    <Modal wide title="Sync tags of the line" onClose={close} foot={<><button onClick={close}>Cancel</button><button className="main" disabled={!on.size} onClick={() => app.syncLine(master, Object.fromEntries([...on].map(k => [k, value[k]])))}>Sync {count(on.size, 'tag')}</button></>}>
+      <p>These tags describe the whole line, so they are normally the same on the route_master and all its variants. A ticked tag gets the chosen value on all of them.{unread > 0 && ` ${count(unread, 'variant')} not read yet will stay as they are.`}</p>
+      <ul className="sync">{rows.map(r => (
+        <li key={r.key} className={on.has(r.key) ? '' : 'off'}>
+          <label className="check"><input type="checkbox" checked={on.has(r.key)} onChange={() => flip(r.key)} />{r.key === 'route' ? 'type' : r.key}</label>
+          <div>
+            {r.values.map(v => <label key={v.value}><input type="radio" name={'sync-' + r.key} checked={value[r.key] === v.value} onChange={() => { setValue({ ...value, [r.key]: v.value }); flip(r.key, true); }} />{r.key === 'colour' && hexOf(v.value) && <i style={{ background: hexOf(v.value) }} />}<span>{v.value}<small>{who(v.ids)}</small></span></label>)}
+            {r.missing.length > 0 && <small>Not set on {who(r.missing)}</small>}
+          </div>
+        </li>
+      ))}</ul>
     </Modal>
   );
 }

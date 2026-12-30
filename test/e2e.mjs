@@ -33,12 +33,12 @@ try {
     assert.ok(await st(() => { const r = app.routes().find(r => r.tags.route === 'tram'); return r.members.every(m => app.ds.get(m.type[0] + m.ref)); })); await p.getByRole('button', { name: 'All route types' }).click();
   });
   await step('shows the variants of a line on the right', async () => {
-    await row('Bus 2').click(); await idle(); const v = p.locator('.panel nav .item'); assert.equal(await v.count(), 2); assert.equal(await p.locator('.panel nav .item.on').count(), 1);
-    const a = await st(() => app.selected); await p.locator('.panel nav .item:not(.on) > button').click(); await idle(); const b = await st(() => app.selected); assert.notEqual(a, b);
+    await row('Bus 2').click(); await idle(); const v = p.locator('.panel nav .item:not(.whole)'); assert.equal(await v.count(), 2); assert.equal(await p.locator('.panel nav .item.on').count(), 1);
+    const a = await st(() => app.selected); await p.locator('.panel nav .item:not(.on,.whole) > button').click(); await idle(); const b = await st(() => app.selected); assert.notEqual(a, b);
     assert.equal(await p.locator('.rows .line.on').count(), 1); await row('Bus 2').click(); await idle(); assert.equal(await st(() => app.selected), b); // stays on the chosen variant
     // A variant outside the view is not known yet and gets read when the line is opened.
     await p.evaluate(([a, b]) => { app.open(null); app.listed = app.listed.filter(i => i !== a); app.ds.base.delete('r' + a); app.ds.touch(); app.open(b); }, [a, b]);
-    await p.waitForFunction(() => document.querySelectorAll('.panel nav .item').length === 2); await p.waitForTimeout(500); await shot('1b-variants'); await p.evaluate(a => { app.listed = [...app.listed, a]; app.emit(); }, a); await p.keyboard.press('Escape');
+    await p.waitForFunction(() => document.querySelectorAll('.panel nav .item:not(.whole)').length === 2); await p.waitForTimeout(500); await shot('1b-variants'); await p.evaluate(a => { app.listed = [...app.listed, a]; app.emit(); }, a); await p.keyboard.press('Escape');
   });
   await step('numbers the stops as on the map', async () => {
     await row('Bus 2').click(); await idle(); const list = await p.locator('.stops .num:not(.dot)').allTextContents(), n = list.length; assert.deepEqual(list, Array.from({ length: n }, (_, i) => String(i + 1))); assert.ok(n > 5);
@@ -64,7 +64,7 @@ try {
   await step('downloads all members soon after a route is selected', async () => {
     const forget = () => p.evaluate(() => { for (const i of app.listed) for (const m of app.ds.relation(i).members) { app.ds.fresh.delete('r' + i); app.ds.fresh.delete(m.type[0] + m.ref); } window.reads = []; const b = app.backend; window.full ??= b.full.bind(b); b.full = async id => { window.reads.push(id); if (window.broken) throw new Error('No answer'); return window.full(id); }; });
     const lose = () => p.evaluate(() => { for (const m of app.ds.relation(app.listed.find(i => app.ds.relation(i).tags.ref === '5')).members.slice(0, 5)) app.ds.base.delete(m.type[0] + m.ref); app.ds.touch(); });
-    await forget(); await row('Bus 1').click(); await row('Bus 2').click(); await row('Chapel Street').click(); await idle();
+    await forget(); await p.evaluate(async () => { for (const t of ['Bus 1', 'Bus 2', 'Chapel Street']) { [...document.querySelectorAll('.rows .item > button')].find(e => e.textContent.includes(t)).click(); await new Promise(r => setTimeout(r, 60)); } }); await idle();
     assert.equal(await st(() => window.reads.join()), await st(() => String(app.selected))); assert.ok(await st(() => app.route.members.every(m => app.ds.fresh.has(m.type[0] + m.ref)))); assert.equal(await p.locator('.lack').count(), 0);
     await p.keyboard.press('Escape'); await forget(); await lose(); await p.evaluate(() => { window.broken = true; }); await row('5').click(); await idle(); await p.locator('.lack').waitFor(); assert.match(await p.locator('.lack').innerText(), /^5 members not downloaded/); await shot('35-lack');
     await p.evaluate(() => { window.broken = false; }); await p.locator('.lack button').click(); await idle(); assert.equal(await p.locator('.lack').count(), 0);
@@ -229,6 +229,26 @@ try {
     await p.getByRole('button', { name: /^Review/ }).click(); { const t = await p.getByLabel('What did you change').inputValue(); assert.match(t, /^Add .*bus/i); console.log('  comment:', t); } await p.waitForTimeout(300); await shot('12-save');
     await p.getByRole('button', { name: 'Save to the sample' }).click(); await p.waitForFunction(() => app.ds.edits.size === 0);
     assert.ok(await st(() => app.listed.every(i => i > 0)));
+  });
+  await step('shows and edits the whole line and syncs its tags', async () => {
+    const c = await b.newContext({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 2 }), q = await c.newPage(); q.on('pageerror', e => errors.push(String(e))); await q.goto(url); await q.waitForFunction(() => window.app?.listed.length > 5 && !app.busy); await q.waitForTimeout(800);
+    const pic = async n => { if (shots) await q.screenshot({ path: `${shots}/${n}.png` }); }, get = f => q.evaluate(f), whole = q.locator('.panel nav .whole > button'), variant = i => q.locator('.panel nav .item:not(.whole) > button').nth(i), done = q.getByRole('button', { name: 'Done', exact: true }), sync = q.getByRole('button', { name: 'Sync…' }), field = k => q.locator('#tag-' + k), apply = q.getByRole('button', { name: 'Apply', exact: true });
+    await q.locator('.rows .item > button').filter({ hasText: 'Bus 2' }).first().click(); await q.waitForTimeout(1200);
+    // Looking stays looking.
+    await whole.click(); assert.ok(await q.locator('.tagview').getByText('Town Transit').isVisible()); assert.equal(await done.count(), 0); assert.equal(await q.locator('.panel nav .on').count(), 1); await pic('30-line');
+    await variant(1).click(); await q.waitForTimeout(900); assert.equal(await done.count(), 0); assert.ok(await q.getByRole('tab', { name: /^Stops/ }).isVisible());
+    // Editing stays editing, on the line and on each variant.
+    await whole.click(); await q.keyboard.press('Control+e'); await done.waitFor(); assert.ok(await field('operator').isVisible()); assert.equal(await field('from').count(), 0); assert.equal(await sync.count(), 0);
+    const before = await get(() => JSON.stringify(app.route.members)); await q.keyboard.press('Delete'); assert.equal(await get(() => JSON.stringify(app.route.members)), before);
+    await field('operator').fill('New Transit'); await apply.click(); await sync.waitFor(); assert.equal(await get(() => app.line.tags.operator), 'New Transit'); assert.equal(await get(() => app.line.tags.type), 'route_master'); assert.equal(await get(() => app.route.tags.operator), 'Town Transit'); await pic('31-line-edit');
+    for (const i of [0, 1]) { await variant(i).click(); await q.waitForTimeout(900); assert.ok(await done.isVisible()); assert.ok(await get(() => app.editing)); assert.ok(await sync.isVisible()); }
+    await pic('32-variant'); await sync.click(); await q.waitForTimeout(200); await pic('33-sync');
+    assert.ok(await q.locator('.sync').getByRole('radio', { name: /^New Transit/ }).isChecked()); await q.getByRole('button', { name: 'Sync 1 tag' }).click(); await q.waitForFunction(() => app.route.tags.operator === 'New Transit'); await q.waitForTimeout(200); assert.equal(await sync.count(), 0);
+    assert.ok(await get(() => app.line.members.every(m => app.ds.relation(m.ref).tags.operator === 'New Transit' && app.ds.relation(m.ref).tags.from)));
+    await q.getByRole('button', { name: 'Undo', exact: true }).click(); await sync.waitFor(); assert.ok(await done.isVisible());
+    await q.getByRole('tab', { name: /^Ways/ }).click(); await q.waitForTimeout(200); await pic('34-ways-edit'); assert.equal(await q.locator('.ways').getByText(/residential|secondary|primary|tertiary/).count(), 0);
+    await whole.click(); await q.keyboard.press('Escape'); assert.equal(await done.count(), 0); assert.ok(await get(() => app.onLine)); await variant(0).click(); await q.getByRole('tab', { name: /^Ways/ }).click(); await q.waitForTimeout(300); await pic('35-ways-view'); await q.getByRole('tab', { name: /^Stops/ }).click(); await pic('36-stops');
+    await c.close();
   });
   await step('works on a phone-sized screen', async () => { await p.setViewportSize({ width: 390, height: 800 }); await p.waitForTimeout(600); await shot('13-phone'); assert.ok(await st(() => document.documentElement.scrollWidth <= innerWidth)); });
   await step('switches the language by touch before any route is listed', async () => {

@@ -4,7 +4,8 @@ import { buildFlow, Driver, drivenPath, type Choice } from './model/drive';
 import { applyV2, autoName, createMaster, createOpposite, duplicateRoute, isOneDirection, masterOf, matchOpposite, normaliseV2, planV2, type Match } from './model/create';
 import { classify, isPlatformTags, isStopTags, memberName, memberPoint, servedStops, stopEntries } from './model/members';
 import { colorOf, isRoute, modeOf, MODES } from './model/modes';
-import { learnRules, PLAIN, setNameRules, type NameRule } from './model/names';
+import { syncTags, variantsOf } from './model/sync';
+import { learnRules, nameParts, PLAIN, setNameRules, type NameRule } from './model/names';
 import { appendPath, applyGap, applySegment, countGaps, cutsFor, moveMember, planGap, planSegment, planTurn, realisePath, removeMembers, setPath, stopInsertIndex, wayInsertIndex, type SegmentPlan } from './model/paths';
 import { Router, type Edge, type Path } from './model/router';
 import { piecesOf, repairLate, splitWay } from './model/split';
@@ -28,6 +29,7 @@ export type Dialog =
   | { kind: 'save' } | { kind: 'settings' } | { kind: 'bulk' } | { kind: 'create' }
   | { kind: 'opposite'; route: number; matches: Match[] }
   | { kind: 'segment'; route: number }
+  | { kind: 'sync'; master: number }
   | { kind: 'split'; roads: { name: string; uses: string }[]; turns: boolean; answer: (ok: boolean) => void }
   | { kind: 'conflicts'; list: Conflict[] };
 export interface Toast { id: number; text: string; tone: 'info' | 'error' }
@@ -109,7 +111,7 @@ export class App {
   private useBackend(b?: Backend) {
     this.backend = b ?? (this.settings.server === 'sandbox' ? new SandboxBackend(this.settings) : new LiveBackend(this.settings));
     this.ds = new Dataset();
-    this.listed = []; this.selected = null; this.member = null; this.chosen = new Set(); this.checked.clear(); this.area = null; this.roadsHave = []; this.stopsHave = []; this.routesHave = []; this.driver = null; this.picked = null; this.drive = null; this.splitting = null; this.quiet?.abort(); this.issues.clear(); this.loadedView = null; this.tool = 'none'; this.settling = this.filling = this.filled = null;
+    this.listed = []; this.selected = null; this.onLine = false; this.member = null; this.chosen = new Set(); this.checked.clear(); this.area = null; this.roadsHave = []; this.stopsHave = []; this.routesHave = []; this.driver = null; this.picked = null; this.drive = null; this.splitting = null; this.quiet?.abort(); this.issues.clear(); this.loadedView = null; this.tool = 'none'; this.settling = this.filling = this.filled = null;
     if (this.backend.name !== 'demo') {
       this.restoreDraft();
       whoAmI(this.settings).then(u => { this.user = u; this.emit(); }).catch(() => {});
@@ -118,7 +120,7 @@ export class App {
   subscribe = (f: () => void) => { this.subs.add(f); return () => { this.subs.delete(f); }; };
   snapshot = () => this.version;
   emit() { this.version++; this.subs.forEach(f => f()); }
-  set(p: Partial<Pick<App, 'query' | 'onlyIssues' | 'leftHand' | 'member' | 'chosen' | 'hover' | 'dialog'>>) { Object.assign(this, p); this.emit(); }
+  set(p: Partial<Pick<App, 'query' | 'onlyIssues' | 'leftHand' | 'member' | 'chosen' | 'hover' | 'dialog'>>) { Object.assign(this, p); if (p.member != null) this.onLine = false; this.emit(); }
 
   say(text: string, tone: Toast['tone'] = 'info') {
     const id = ++this.toastId;
@@ -239,7 +241,29 @@ export class App {
   // ---- Selecting a route --------------------------------------------------
   get route(): OsmRelation | undefined { return this.selected === null ? undefined : this.ds.relation(this.selected); }
   isFresh(id: number) { return id < 0 || this.ds.fresh.has('r' + id) || this.ds.edits.has('r' + id); }
-  get editing() { return this.selected !== null && this.editId === this.selected; }
+  /** Edit mode is on, for the route or for its line. */
+  get editMode() { return this.selected !== null && this.editId === this.selected; }
+  /** Stops and ways of the open route can be changed. */
+  get editing() { return this.editMode && !this.onLine; }
+  /** The panel shows the route_master of the open route. */
+  onLine = false;
+  get line(): OsmRelation | undefined { return this.selected === null ? undefined : masterOf(this.ds, this.selected); }
+  /** Look at the whole line. View or edit mode stays as it is. */
+  async showLine() {
+    const m = this.line, ds = this.ds;
+    if (!m) return;
+    this.leaveTool(); this.member = null; this.chosen = new Set(); this.hover = null; this.onLine = true;
+    this.emit(); this.loadForTool();
+    if (this.isFresh(m.id)) return;
+    try { const got = await this.backend.current({ relations: [m.id] }); if (ds === this.ds) ds.load(got, 'api'); this.emit(); } catch { /* read again before the first change */ }
+  }
+  setLineTags(tags: Tags) { const id = this.line!.id; return this.edit([id], 'Edit tags of the line', tx => tx.tags('relation', id, () => tags)); }
+  async syncLine(master: number, chosen: Record<string, string>) {
+    this.dialog = null;
+    const m = this.ds.relation(master), n = Object.keys(chosen).length;
+    if (!m || (await this.edit([master, ...variantsOf(this.ds, m).map(r => r.id)], 'Sync tags of the line', tx => { syncTags(tx, master, chosen); return true; })) === undefined) return;
+    this.say(`${n} ${n === 1 ? 'tag is' : 'tags are'} the same on the whole line now`);
+  }
   setEditing(on: boolean) {
     this.editId = on ? this.selected : null;
     if (!on) { this.leaveTool(); this.chosen = new Set(); }
@@ -249,7 +273,7 @@ export class App {
   /** Opens a route to look at, or with `edit` to change it. The one being edited stays so when it is opened again. */
   async open(id: number | null, zoom = false, edit = false) {
     if (edit) this.editId = id; else if (this.editId !== id) this.editId = null;
-    this.selected = id; this.member = null; this.chosen = new Set(); this.hover = null;
+    this.selected = id; this.member = null; this.chosen = new Set(); this.hover = null; this.onLine = false;
     if (['pick', 'drive', 'split'].includes(this.tool) || id === null) this.leaveTool();
     this.picked = null;
     if (id === null) return this.emit();
@@ -324,6 +348,7 @@ export class App {
   }
   private clampSelection() {
     if (this.selected !== null && !this.ds.relation(this.selected)) { this.selected = null; this.leaveTool(); }
+    if (!this.line) this.onLine = false;
     const n = this.route?.members.length ?? 0;
     if (this.member !== null && this.member >= n) this.member = null;
     if (this.chosen.size) this.chosen = new Set(); // positions may have moved
@@ -347,7 +372,7 @@ export class App {
     const next = this.tool === t ? 'none' : t;
     this.leaveTool();
     this.tool = next;
-    if (next === 'pick') { this.selected = null; this.member = null; this.chosen = new Set(); }
+    if (next === 'pick') { this.selected = null; this.onLine = false; this.member = null; this.chosen = new Set(); }
     this.emit();
     this.loadForTool();
   }
@@ -441,6 +466,7 @@ export class App {
     const r = this.route;
     if (!r) return this.pick(type, id, at);
     const has = r.members.flatMap((m, i) => (m.type === type && m.ref === id ? [i] : []));
+    if (this.onLine && this.editMode && !has.length) return this.say('Choose a variant to change its stops and roads');
     // While a route is only looked at, a click elsewhere goes on to what was clicked.
     if (!this.editing && !has.length) { this.open(null); return this.pick(type, id, at); }
     // Another click on a road the route passes twice goes on to the next pass.
@@ -770,6 +796,12 @@ export class App {
     const m = id === undefined ? undefined : masterOf(this.ds, id), old = id === undefined ? undefined : this.ds.relation(id)?.tags;
     const near = [old, ...(m?.members ?? []).map(x => this.ds.relation(x.ref)?.tags)].find(x => x?.route === t.route && x?.ref && x.name?.includes(x.ref) && /=>|→|⇒/.test(x.name));
     return autoName(t, near ?? this.nameModel(t.route ?? ''), m?.tags?.name);
+  }
+  /** The name of a line is what its variants say before their stops: "Bus 201". */
+  suggestLineName(t: Tags): string {
+    if (!t.ref) return '';
+    const { route_master: route = '', type: _, ...rest } = t;
+    return nameParts(this.suggestName({ ...rest, route, from: 'A', to: 'B' }))?.prefix.replace(/[:：]\s*$/, '') ?? '';
   }
   async createRoute(tags: Tags) {
     const id = await this.edit([], 'New route', tx => tx.create({ type: 'relation', tags: { type: 'route', 'public_transport:version': '2', ...tags }, members: [] }));

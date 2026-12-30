@@ -52,7 +52,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
       if (app.tool === 'pick') { if (p.stop && p.member === undefined) { const n = app.ds.node(p.stop.id); app.pick(p.stop.type, p.stop.id, n ? [n.lon, n.lat] : p.lonlat); } else if (p.way) app.pick('way', p.way, p.lonlat); return; }
       if (app.tool === 'split') { if (p.split !== undefined) app.splitAt(p.split); return; }
       if (keys.current.shift && app.route) {
-        if (!app.editing) return app.say('Press Edit to change this route');
+        if (!app.editing) return app.say(app.editMode ? 'Choose a variant to change its stops and roads' : 'Press Edit to change this route');
         // Only what is in the route counts here, so a stop beside its road does not get in the way.
         // The route itself is asked as well as the picture, which may lag a moment behind the last click.
         const has = (type: string, id?: number) => app.route!.members.some(m => m.type === type && m.ref === id), o = p.own.find(x => x.way === p.way) ?? p.own[0];
@@ -80,14 +80,14 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
       if (driveKey(app, e)) return;
       // By the place of the key, so that it works with any keyboard layout. In a text field on a Mac, Ctrl + E goes to the end of the line.
       const typing = (e.target as HTMLElement).closest?.('input:not([type=checkbox]),textarea');
-      if (e.code === 'KeyE' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && app.route && !app.dialog && !(typing && /Mac|iP/.test(navigator.platform) && e.ctrlKey)) { e.preventDefault(); if (!app.editing) app.setEditing(true); return; }
+      if (e.code === 'KeyE' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && app.route && !app.dialog && !(typing && /Mac|iP/.test(navigator.platform) && e.ctrlKey)) { e.preventDefault(); if (!app.editMode) app.setEditing(true); return; }
       if ((e.target as HTMLElement).closest?.('input,textarea,select,dialog')) return;
       const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
       if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? app.redo() : app.undo(); }
       else if (mod && k === 'y') { e.preventDefault(); app.redo(); }
       else if (e.code === 'KeyN' && !mod && !e.shiftKey && !e.altKey && app.tool === 'none') { e.preventDefault(); app.setTool('pick'); }
       else if ((e.key === 'Delete' || e.key === 'Backspace') && app.editing && !app.dialog && (app.member !== null || app.chosen.size)) { e.preventDefault(); app.remove(app.chosen.size ? [...app.chosen] : [app.member!]); }
-      else if (e.key === 'Escape') { if (document.querySelector('.context')) return setMenu(null); setPick(null); setPlace(null); if (app.tool !== 'none') app.setTool('none'); else if (app.picked) app.unpick(); else if (app.member !== null || app.chosen.size) app.set({ member: null, chosen: new Set() }); else if (app.editing) app.setEditing(false); else app.open(null); }
+      else if (e.key === 'Escape') { if (document.querySelector('.context')) return setMenu(null); setPick(null); setPlace(null); if (app.tool !== 'none') app.setTool('none'); else if (app.picked) app.unpick(); else if (app.member !== null || app.chosen.size) app.set({ member: null, chosen: new Set() }); else if (app.editMode) app.setEditing(false); else app.open(null); }
     };
     const leave = (e: BeforeUnloadEvent) => { if (!demo && app.ds.edits.size) e.preventDefault(); };
     window.addEventListener('keydown', key, true); window.addEventListener('beforeunload', leave);

@@ -41,9 +41,9 @@ function Flag({ app, r }: { app: App; r: OsmRelation }) {
 export function RouteItem({ app, r, onOpen, check, actions }: { app: App; r: OsmRelation; onOpen: () => void; check?: string; actions?: boolean }) {
   const hold = useRef(onHold(() => app.toggleCheck(r.id)));
   return (
-    <div className={'item' + (app.selected === r.id ? ' on' : '')} onMouseEnter={() => app.set({ hover: r.id })} onMouseLeave={() => app.set({ hover: null })} {...(check && hold.current)}>
+    <div className={'item' + (app.selected === r.id && !app.onLine ? ' on' : '')} onMouseEnter={() => app.set({ hover: r.id })} onMouseLeave={() => app.set({ hover: null })} {...(check && hold.current)}>
       {check && <input type="checkbox" aria-label={check} checked={app.checked.has(r.id)} onChange={() => app.toggleCheck(r.id)} />}
-      <button aria-current={app.selected === r.id || undefined} onClick={onOpen}><RouteLabel r={r} />{app.ds.edits.has('r' + r.id) && <Edited />}</button>
+      <button aria-current={(app.selected === r.id && !app.onLine) || undefined} onClick={onOpen}><RouteLabel r={r} />{app.ds.edits.has('r' + r.id) && <Edited />}</button>
       {actions && <Actions app={app} id={r.id} name={routeTitle(r)} />}
       <Flag app={app} r={r} />
     </div>

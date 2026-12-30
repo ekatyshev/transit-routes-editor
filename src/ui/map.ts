@@ -150,7 +150,7 @@ export class MapView {
         this.app.backend.roads([-1, -1, 1, 1], 'bus', new AbortController().signal).then(els => this.put('base', els.filter(e => e.type === 'way').map(e => line((e as any).geometry.map((g: any) => [g.lon, g.lat]), { w: e.tags?.highway === 'secondary' ? 1.3 : 0.8 }))));
       }
     }
-    m.setFilter('routes-hover', ['in', ['get', 'id'], ['literal', [app.hover ?? 0].flat()]]);
+    m.setFilter('routes-hover', ['in', ['get', 'id'], ['literal', [app.hover ?? (app.onLine ? app.line?.members.map(m => m.ref) : undefined) ?? 0].flat()]]);
     const use = app.picked?.routes;
     m.setPaintProperty('routes', 'line-opacity', use?.length ? ['case', ['in', ['get', 'id'], ['literal', use]], 0.9, 0.12] : sel || app.drive ? 0.18 : 0.75);
 
