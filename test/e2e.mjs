@@ -51,7 +51,7 @@ try {
       const m = mapView.map; if (m.isMoving()) return false; if (Math.abs(m.getZoom() - z) > 0.01) { m.jumpTo({ zoom: z }); return false; }
       return ['selstops', 'selstops-n'].map(l => m.queryRenderedFeatures({ layers: [l] }).length > 0).join() === want;
     }, [z, want], { timeout: 8000 }).catch(async e => { throw new Error(`zoom ${z}: ${JSON.stringify(await st(() => [mapView.map.getZoom(), mapView.map.isMoving(), mapView.map.loaded(), app.selected, ...['selstops', 'selstops-n'].map(l => mapView.map.queryRenderedFeatures({ layers: [l] }).length)]))}`, { cause: e }); });
-    const z = await st(() => mapView.map.getZoom()); await seen(11.9, 'true,false'); await shot('1d-far'); await seen(12.1, 'true,true'); await p.evaluate(z => mapView.map.jumpTo({ zoom: z }), z); await p.waitForTimeout(500); await p.keyboard.press('Escape');
+    const z = await st(() => mapView.map.getZoom()); await seen(12.9, 'true,false'); await shot('1d-far'); await seen(13.1, 'true,true'); await p.evaluate(z => mapView.map.jumpTo({ zoom: z }), z); await p.waitForTimeout(500); await p.keyboard.press('Escape');
   });
   await step('only looks at a route until Edit is pressed', async () => {
     await row('Bus 2').click(); await idle(); assert.equal(await st(() => app.editing), false); await p.waitForTimeout(700);

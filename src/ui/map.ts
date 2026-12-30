@@ -15,7 +15,7 @@ const line = (coordinates: LonLat[] | LonLat[][], properties: object, multi = fa
 const point = (coordinates: LonLat, properties: object) => ({ type: 'Feature', geometry: { type: 'Point', coordinates }, properties });
 const SIZE = 1.1;
 /** Zoom from which the stops of the open route carry their numbers. Further out they are small dots. */
-const NUMBERS = 12;
+const NUMBERS = 13;
 const ANY_RAIL = new Set(Object.values(RAIL_FOR).flat());
 const byZoom = (a: number, b: number): any => ['interpolate', ['linear'], ['zoom'], 10, a, 17, b];
 
