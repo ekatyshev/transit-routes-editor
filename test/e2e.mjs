@@ -11,6 +11,7 @@ const idle = () => p.waitForFunction(() => !window.app.busy && window.app.settli
 const st = f => p.evaluate(f);
 const step = async (name, f) => { await f(); console.log('ok', name); };
 const lines = () => st(() => { const m = new Set(), a = window.app; let n = 0; for (const i of a.listed) { const p = a.ds.parents('relation', i).find(p => p.tags?.type === 'route_master'); p ? m.add(p.id) : n++; } return [m.size, m.size + n]; });
+let clicked;
 const row = t => p.locator('.rows .item > button', { hasText: t }).first();
 const edit = () => p.locator('.panel').getByRole('button', { name: 'Edit', exact: true }).click();
 const gaps = () => st(() => app.issuesOf(app.selected).some(i => i.code === 'gaps'));
@@ -144,7 +145,7 @@ try {
   });
   // A slow machine may still be drawing the last change.
   const settled = async () => { for (let i = 0; i < 2; i++) { await p.waitForTimeout(80); await p.waitForFunction(() => !app.busy && !app.waiting && !app.reading && !mapView.map.isMoving() && mapView.map.loaded()); } };
-  const click = async q => { await settled(); const xy = await p.evaluate(q => window.mapView.map.project(q), q), box = await p.locator('.map').boundingBox(); await p.mouse.click(box.x + xy.x, box.y + xy.y); };
+  const click = async q => { clicked = q; await settled(); const xy = await p.evaluate(q => window.mapView.map.project(q), q), box = await p.locator('.map').boundingBox(); await p.mouse.click(box.x + xy.x, box.y + xy.y); };
   const sound = () => st(() => app.listed.filter(i => i > 0).map(i => app.issuesOf(i).some(x => x.code === 'gaps') ? i : 0).filter(Boolean).join());
   let gapsBefore = '';
   await step('fetches all routes of a clicked road before opening one', async () => {
@@ -343,5 +344,10 @@ const had = await st(() => app.drive.laid.length); await click(at); await p.wait
     const m = await q.locator('.map').boundingBox(); await hold(m.x + 40, m.y + 80); assert.ok(await q.locator('.context').isVisible()); if (shots) await q.screenshot({ path: `${shots}/29-phone-menu.png` }); await c.close();
   });
   assert.deepEqual(errors, []);
-} catch (e) { await shot('fail'); console.error(e.message, (e.stack ?? '').match(/e2e\.mjs:\d+:\d+/g), errors); process.exitCode = 1; }
+} catch (e) {
+  await shot('fail');
+  // What the page looked like, for a run whose pictures cannot be seen.
+  console.error('state:', await p.evaluate(at => { const m = window.mapView?.map, a = window.app, d = document.querySelector('.map').getBoundingClientRect(), x = at && m.project(at); return JSON.stringify({ tool: a.tool, dialog: a.dialog?.kind, busy: a.busy, member: a.member, members: a.route?.members.length, picked: !!a.picked, editing: a.editing, stopEdit: a.stopEdit, toasts: a.toasts.map(t => t.text), zoom: m.getZoom(), map: [d.width, d.height], last: x && [x.x, x.y, document.elementFromPoint(d.x + x.x, d.y + x.y)?.outerHTML.slice(0, 90), [...new Set(m.queryRenderedFeatures([[x.x - 6, x.y - 6], [x.x + 6, x.y + 6]]).map(f => f.layer.id + ' ' + JSON.stringify(f.properties).slice(0, 60)))]] }); }, clicked).catch(e => e.message));
+  console.error(e.message, (e.stack ?? '').match(/e2e\.mjs:\d+:\d+/g), errors); process.exitCode = 1;
+}
 await b.close();
