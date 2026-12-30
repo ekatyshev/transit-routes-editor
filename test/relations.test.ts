@@ -94,7 +94,7 @@ describe('deleting and copying a route', () => {
     expect(a.ds.relation(1)).toBeUndefined(); expect(left(a)).toEqual([]);
   });
   it('an empty line goes too, and out of what contains it', async () => {
-    const a = await start(Rel(3, 'r1', line), Rel(4, 'r3 r2', { type: 'network' }));
+    const a = await start(Rel(3, 'r1', line), Rel(4, 'r3 r1 r2', { type: 'network' }));
     await bulk(a); await a.deleteRoute();
     expect(a.ds.relation(3)).toBeUndefined(); expect(show(a.ds, 4)).toBe('r2'); expect(left(a)).toEqual([]);
   });

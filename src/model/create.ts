@@ -81,9 +81,11 @@ export function createMaster(tx: Tx, ids: number[]): number {
 }
 /** Delete a relation and take it out of everything that contains it, as OSM refuses it otherwise. A line left without routes goes too. All parents must be loaded. */
 export function removeRelation(tx: Tx, id: number) {
-  const parents = tx.ds.parents('relation', id);
+  const parents = tx.ds.parents('relation', id).map(p => p.id);
   tx.remove('relation', id);
-  for (const p of parents) {
+  for (const i of parents) {
+    const p = tx.ds.relation(i); // as it is now: deleting a line may just have changed or removed it
+    if (!p) continue;
     const rest = p.members.filter(m => !(m.type === 'relation' && m.ref === id));
     if (!rest.length && p.tags?.type === 'route_master') removeRelation(tx, p.id); else tx.members(p.id, () => rest);
   }
