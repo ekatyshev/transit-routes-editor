@@ -39,7 +39,7 @@ export function RouteList({ app, covered }: { app: App; covered: boolean }) {
         {app.area && !found && <p className="where">Inside <b>{app.area.name}</b> <button className="link" onClick={() => app.clearArea()}>Hide outline</button></p>}
       </section>}
       <section className="filter">
-        <input aria-label="Filter routes" placeholder="Filter by number, name, operator" value={app.query} onChange={e => app.set({ query: e.target.value })} />
+        <input aria-label="Filter routes" placeholder="Filter by number or name" value={app.query} onChange={e => app.set({ query: e.target.value })} />
         <div className="row">
           {types.length > 0 ? <button className="link" aria-expanded={showModes} onClick={() => setShowModes(!showModes)}>{on === types.length ? 'All route types' : `${on} of ${count(types.length, 'type')}`} {showModes ? '▴' : '▾'}</button> : <span />}
           <label><input type="checkbox" checked={app.onlyIssues} onChange={e => app.set({ onlyIssues: e.target.checked })} />Only with problems</label>

@@ -19,7 +19,7 @@ import { Dataset, type Edits, type Tx } from './osm/dataset';
 import { rebase, resolve, type Conflict } from './osm/merge';
 import { commitUpload, toOsc } from './osm/osc';
 import { keyOf, type BBox, type Key, type LonLat, type Member, type OsmElement, type OsmNode, type OsmRelation, type OsmWay, type Tags } from './osm/types';
-import { label, languages, setLang } from './ui/lang';
+import { label, languages, setLang, searchText } from './ui/lang';
 import { DemoBackend } from './demo/backend';
 
 export type Tool = 'none' | 'newstop' | 'pick' | 'drive' | 'split';
@@ -235,7 +235,7 @@ export class App {
     const q = this.query.trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean);
     return this.listed.map(i => this.ds.relation(i)).filter((r): r is OsmRelation => !!r)
       .filter(r => this.shows(r))
-      .filter(r => { if (!words.length) return true; const t = r.tags ?? {}, s = [t.ref, r.id, ...[t, masterOf(this.ds, r.id)?.tags ?? {}].flatMap(t => Object.entries(t)).flatMap(([k, v]) => (/^(name|from|to|operator|network)(:|$)/.test(k) ? [v] : []))].join(' ').toLowerCase(); return words.every(w => s.includes(w)); })
+      .filter(r => { if (!words.length) return true; const s = searchText(r.tags, masterOf(this.ds, r.id)?.tags); return words.every(w => s.includes(w)); })
       .filter(r => !this.onlyIssues || this.seenIssues(r.id).length > 0)
       .sort((a, b) => (a.tags?.ref ?? '\uffff').localeCompare(b.tags?.ref ?? '\uffff', undefined, { numeric: true }) || (a.tags?.name ?? '').localeCompare(b.tags?.name ?? ''));
   }

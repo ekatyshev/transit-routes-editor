@@ -19,7 +19,9 @@ try {
   await p.waitForFunction(() => window.app?.listed.length > 5, null, { timeout: 20000 });
   await step('lists each line once, without its variants', async () => { const [masters, all] = await lines(); assert.ok(masters >= 2 && all < await st(() => app.listed.length)); assert.equal(await p.locator('.rows .line').count(), masters); assert.equal(await p.locator('.rows .item').count(), all); await p.waitForTimeout(1200); await shot('1-browse'); });
   await step('filters by text and by problems', async () => {
-    await p.getByLabel('Filter routes').fill('island vans'); assert.equal(await p.locator('.rows .item').count(), 1);
+    const find = async t => { await p.getByLabel('Filter routes').fill(t); return p.locator('.rows .item').count(); };
+    assert.equal(await find('m8'), 1); assert.equal(await find('weaver'), 1); assert.equal(await find('island vans'), 0);
+    for (const id of await st(() => app.listed.filter(i => String(i).length > 2))) assert.equal(await find(String(id)), 0);
     await p.getByLabel('Filter routes').fill(''); await p.getByLabel('Only with problems').check();
     assert.ok(await p.locator('.rows .item').count() < await st(() => app.listed.length)); await p.getByLabel('Only with problems').uncheck();
   });
@@ -212,7 +214,7 @@ const had = await st(() => app.drive.laid.length); await click(at); await p.wait
     await p.waitForFunction(() => app.route.tags.ref === '100' && app.route.tags.operator === 'Test Buses' && app.route.tags.interval === '15');
   });
   await step('edits many routes at once', async () => {
-    await p.getByLabel('Filter routes').fill('town'); const box = p.locator('.rows .item input').first(), seen = () => box.evaluate(e => getComputedStyle(e).opacity); await p.mouse.move(700, 500); assert.equal(await seen(), '0'); await p.locator('.head input').check(); assert.equal(await seen(), '1'); await p.getByRole('button', { name: 'Edit selected' }).click();
+    await p.getByLabel('Filter routes').fill('bus'); const box = p.locator('.rows .item input').first(), seen = () => box.evaluate(e => getComputedStyle(e).opacity); await p.mouse.move(700, 500); assert.equal(await seen(), '0'); await p.locator('.head input').check(); assert.equal(await seen(), '1'); await p.getByRole('button', { name: 'Edit selected' }).click();
     await p.getByLabel('New value').fill('Town Transit Ltd'); await shot('10-bulk'); await p.locator('.modal-body > button.main').first().click(); await idle();
     assert.ok(await st(() => [...app.checked].every(i => app.ds.relation(i).tags.operator === 'Town Transit Ltd')));
     const boxes = p.locator('.modal-body .plain input'); for (let i = 0; i < await boxes.count(); i++) await boxes.nth(i).check();

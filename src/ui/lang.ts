@@ -18,6 +18,15 @@ export function ends(t: Tags): string | undefined {
   return m ? `${m[1]} – ${m[2]}` : `${shown(t, 'from')} – ${shown(t, 'to')}`;
 }
 
+/**
+ * What the search in the list looks through: the number and the name, as the row shows them. A line is one row, so its
+ * variants are looked at only for what the line itself lacks; otherwise a row could be found by something it does not show.
+ */
+export function searchText(route: Tags | undefined, line?: Tags): string {
+  const t = route ?? {};
+  return (line ? [line.ref ?? t.ref, shown(line, 'name') ?? shown(t, 'name')] : [t.ref, shown(t, 'name'), ends(t)]).filter(Boolean).join(' ').toLowerCase();
+}
+
 const CODE = /^(?:name|from|to|via|operator|network):([a-z]{2,3}(?:-[A-Za-z]{2,8})?)$/;
 /** Languages present among these tags, most used first. */
 export function languages(all: Iterable<Tags | undefined>): string[] {
