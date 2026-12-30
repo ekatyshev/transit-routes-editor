@@ -31,7 +31,7 @@ The top row of a line's variants opens its `route_master`. Its tags can be read 
 
 When tags that describe the whole line (type, ref, colour, operator, network and their forms such as `operator:wikidata`) differ between the `route_master` and its variants, the panel says so, and "Sync…" lets you choose the value for each. A tag that is only on the `route_master`, or only on all the variants, is not pointed out, because the wiki advises against repeating tags. "Sync tags with variants" on the line lists those too.
 
-A moment after a route is selected all its members are downloaded. `Ctrl + E` (on a Mac also `Cmd + E`) starts editing it.
+A moment after a route is selected all its members are downloaded. `Ctrl + E` (on a Mac also `Cmd + E`) starts editing it, and `Ctrl + S` (`Cmd + S`) is the same as Done: it ends editing and keeps the changes for review. Nothing is sent to OSM by it. Tags typed but not applied yet are applied first.
 
 A new stop is put on the map at once and asks for its name afterwards. Point at a stop to see its name.
 

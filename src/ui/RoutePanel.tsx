@@ -17,6 +17,14 @@ const lineTitle = (m: OsmRelation) => shown(m.tags, 'name') ?? `Line ${m.tags?.r
 /** A route_master that does not say its type is drawn like the route it belongs to. */
 const badgeOf = (m: OsmRelation, r: OsmRelation) => (modeOf(m.tags).id === 'other' ? { ...m, tags: { ...m.tags, route_master: r.tags?.route ?? '' } } : m);
 
+/** Done: what is typed in the tag form is kept, as if Apply had been pressed first. */
+export function finish(app: App) {
+  const form = document.querySelector<HTMLFormElement>('.panel form.tagedit');
+  if (form?.querySelector('.bad')) return app.say('Two tags have the same key. Remove one of them first', 'error');
+  if (form?.querySelector('button.main:not(:disabled)')) form.requestSubmit();
+  app.setEditing(false);
+}
+
 type Tab = 'stops' | 'ways' | 'info';
 export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
   const [tab, setTab] = useState<Tab>('stops'), [more, setMore] = useState(false);
@@ -31,7 +39,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
   const nav = master && (
     <nav aria-label="This line">
       <div className={'item whole' + (app.onLine ? ' on' : '')} onMouseEnter={() => app.set({ hover: siblings.map(s => s.id) })} onMouseLeave={() => app.set({ hover: null })}>
-        <button aria-current={app.onLine || undefined} title="Properties of the whole line (route_master)" onClick={() => app.showLine()}><span className="t">{lineTitle(master)}</span></button>
+        <button aria-current={app.onLine || undefined} title="Properties of the whole line (route_master)" onClick={() => app.showLine()}><span className="t">Whole line</span></button>
         <small>{count(siblings.length + unread, 'variant')}</small>
         {app.ds.edits.has('r' + master.id) && <Edited />}
       </div>
@@ -42,13 +50,17 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
   const uneven = master ? unevenTags(app.ds, master) : [], notable = uneven.filter(t => t.notable).map(t => t.key === 'route' ? 'type' : t.key);
   const differ = notable.length > 0 && <div className="lack"><span title={notable.join(', ')}>{notable.length > 2 ? `${notable.length} tags differ` : `${notable.join(' and ')} ${notable.length > 1 ? 'differ' : 'differs'}`} within this line</span>{app.editMode && <button onClick={() => app.set({ dialog: { kind: 'sync', master: master!.id } })}>Sync…</button>}</div>;
   const osm = (x: OsmRelation) => app.backend.name === 'demo' ? '' : x.id > 0 ? <> · <a href={`https://www.openstreetmap.org/relation/${x.id}`} target="_blank" rel="noreferrer">{x.id}</a> v{x.version}</> : ' · new';
-  const mode = app.editMode ? <div className="editing"><b>Editing</b><span className="grow" /><button className="main" onClick={() => app.setEditing(false)}>Done</button></div> : null;
+  const mode = app.editMode ? <div className="editing"><b>Editing</b><span className="grow" /><button className="main" title="Ctrl + S" aria-keyshortcuts="Control+S Meta+S" onClick={() => finish(app)}>Done</button></div> : null;
   const start = <button className="main" title="Ctrl + E" aria-keyshortcuts="Control+E Meta+E" onClick={() => app.setEditing(true)}>Edit</button>;
+  // The title stands for the whole line, so it stays the same whichever variant is open.
+  const first = siblings[0] ?? r, whole = master && { ...badgeOf(master, first), tags: { ...(first.tags?.ref && { ref: first.tags.ref }), ...(first.tags?.colour && { colour: first.tags.colour }), ...badgeOf(master, first).tags } };
+  const top = <div className="row"><Badge r={whole ?? r} /><h2>{master ? lineTitle(master) : routeTitle(r)}</h2><button className="quiet" onClick={() => app.open(null)} aria-label="Close route">✕</button></div>;
+  const look = { '--c': colorOf((whole ?? r).tags) } as any;
   if (app.onLine && master) return (
-    <aside className="panel" style={{ '--c': colorOf(master.tags) } as any}>
+    <aside className="panel" style={look}>
       <header>
-        <div className="row"><Badge r={badgeOf(master, r)} /><h2>{lineTitle(master)}</h2><button className="quiet" onClick={() => app.open(null)} aria-label="Close route">✕</button></div>
-        <p>Whole line · {count(siblings.length + unread, 'variant')}{osm(master)}</p>
+        {top}
+        <p>{modeOf(whole!.tags).label} · {count(siblings.length + unread, 'variant')}{osm(master)}</p>
         {nav}
       </header>
       {mode ?? <div className="tools">{start}</div>}
@@ -60,9 +72,9 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
     </aside>
   );
   return (
-    <aside className="panel" style={{ '--c': colorOf(r.tags) } as any}>
+    <aside className="panel" style={look}>
       <header>
-        <div className="row"><Badge r={r} /><h2>{routeTitle(r)}</h2><button className="quiet" onClick={() => app.open(null)} aria-label="Close route">✕</button></div>
+        {top}
         <p>{modeOf(r.tags).label} · {count(stops.length, 'stop')} · {(routeLength(app.ds, legs) / 1000).toFixed(1)} km · {schema === 'v2' ? 'PTv2' : schema === 'v1' ? 'PTv1' : 'mixed schema'}{osm(r)}{app.filling === r.id && <span role="status"> · downloading members…</span>}</p>
         {nav}
       </header>

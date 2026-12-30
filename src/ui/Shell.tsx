@@ -8,7 +8,7 @@ import { RouteItem } from './RouteItem';
 import { label, languageName } from './lang';
 import { RouteList } from './RouteList';
 import { DrivePanel, driveKey, PickPanel } from './Start';
-import { RoutePanel } from './RoutePanel';
+import { finish, RoutePanel } from './RoutePanel';
 
 const UNDO = icon('M7.500 4 3.500 8l4 4M3.500 8h8.500a4.300 4.300 0 0 1 0 8.600H8'), REDO = icon('M12.500 4l4 4-4 4M16.500 8H8a4.300 4.300 0 0 0 0 8.600h4');
 // "language" from Heroicons (MIT)
@@ -77,12 +77,15 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
     el.current!.addEventListener('mousedown', click, true);
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && document.querySelector('.menu:popover-open')) return; // closes the menu only
+      const mod = e.ctrlKey || e.metaKey;
+      // Ctrl + S is Done. The page itself is nothing to save, so the browser's own dialog never opens.
+      if (e.code === 'KeyS' && mod && !e.shiftKey && !e.altKey) { e.preventDefault(); if (app.editMode && !app.dialog) finish(app); return; }
       if (driveKey(app, e)) return;
       // By the place of the key, so that it works with any keyboard layout. In a text field on a Mac, Ctrl + E goes to the end of the line.
       const typing = (e.target as HTMLElement).closest?.('input:not([type=checkbox]),textarea');
       if (e.code === 'KeyE' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && app.route && !app.dialog && !(typing && /Mac|iP/.test(navigator.platform) && e.ctrlKey)) { e.preventDefault(); if (!app.editMode) app.setEditing(true); return; }
       if ((e.target as HTMLElement).closest?.('input,textarea,select,dialog')) return;
-      const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+      const k = e.key.toLowerCase();
       if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? app.redo() : app.undo(); }
       else if (mod && k === 'y') { e.preventDefault(); app.redo(); }
       else if (e.code === 'KeyN' && !mod && !e.shiftKey && !e.altKey && app.tool === 'none') { e.preventDefault(); app.setTool('pick'); }
