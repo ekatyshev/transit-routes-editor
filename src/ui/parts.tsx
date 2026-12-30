@@ -15,7 +15,7 @@ const lum = (hex: string) => {
 export const inkOn = (hex: string) => (lum(hex) > 0.3 ? '#303240' : '#fff');
 export function Badge({ r }: { r: OsmRelation }) {
   const c = colorOf(r.tags);
-  return <span className="badge" style={{ background: c, color: inkOn(c), boxShadow: lum(c) > 0.85 ? 'inset 0 0 0 1px #b9c0cc' : undefined }} title={modeOf(r.tags).label} data-mode={modeOf(r.tags).id}><ModeIcon mode={modeOf(r.tags).id} /><span>{r.tags?.ref || '–'}</span></span>;
+  return <span className="badge" style={{ background: c, color: inkOn(c), boxShadow: lum(c) > 0.85 ? 'inset 0 0 0 1px #b9c0cc' : undefined }} data-tip={modeOf(r.tags).label} data-mode={modeOf(r.tags).id}><ModeIcon mode={modeOf(r.tags).id} /><span>{r.tags?.ref || '–'}</span></span>;
 }
 export const routeTitle = (r: OsmRelation) => {
   const t = r.tags ?? {};

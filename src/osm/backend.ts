@@ -13,6 +13,8 @@ export interface Settings {
   clientId: { live: string; sandbox: string };
   /** Templates for route names; null takes them from the routes in the list. */
   names?: NameRule[] | null;
+  /** False hides what may be wrong but is not certain to be. */
+  maybe?: boolean;
 }
 export const DEFAULT_OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
 /** Lists that were the default before. Someone who never changed theirs gets the new one. */

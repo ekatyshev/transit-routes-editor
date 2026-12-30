@@ -23,7 +23,7 @@ try {
     const find = async t => { await p.getByLabel('Filter routes').fill(t); return p.locator('.rows .item').count(); };
     assert.equal(await find('m8'), 1); assert.equal(await find('weaver'), 1); assert.equal(await find('island vans'), 0);
     for (const id of await st(() => app.listed.filter(i => String(i).length > 2))) assert.equal(await find(String(id)), 0);
-    await p.getByLabel('Filter routes').fill(''); const types = p.getByRole('button', { name: 'Route types' }); await types.click(); await p.getByLabel('Only with problems').check(); assert.match(await types.getAttribute('title'), /only with problems/);
+    await p.getByLabel('Filter routes').fill(''); const types = p.getByRole('button', { name: 'Route types' }); await types.click(); await p.getByLabel('Only with problems').check(); assert.match(await types.getAttribute('data-tip'), /only with problems/);
     assert.ok(await p.locator('.rows .item').count() < await st(() => app.listed.length)); await p.getByLabel('Only with problems').uncheck(); await p.keyboard.press('Escape'); assert.equal(await p.locator('.modes').count(), 0);
   });
   await step('offers the route types found here, with icons', async () => {
@@ -64,7 +64,7 @@ try {
     await edit(); assert.ok(await p.locator('.tagedit input').count() > 5); await shot('1f-edit'); await p.getByRole('button', { name: 'Done', exact: true }).click(); assert.equal(await st(() => app.editing), false); await p.getByRole('tab', { name: /^Stops/ }).click();
     // The buttons of a row show on hover, left of the number of problems.
     const r = p.locator('.rows .item', { hasText: 'Chapel Street' }), pen = r.getByRole('button', { name: /^Edit/ }); await r.hover(); await p.waitForTimeout(100); await shot('1g-hover');
-    assert.ok((await pen.boundingBox()).x < (await r.locator('.flag').boundingBox()).x); await pen.click(); await idle(); assert.ok(await st(() => app.editing && app.route.tags.ref === '5'));
+    assert.ok((await pen.boundingBox()).x < (await r.locator('.flag:not(.maybe)').boundingBox()).x); await pen.click(); await idle(); assert.ok(await st(() => app.editing && app.route.tags.ref === '5'));
     // Ticking a route does not move the list.
     const head = async () => (await p.locator('.rows').boundingBox()).y, y = await head(); await r.hover(); await r.locator('input').check(); assert.ok(await p.getByRole('button', { name: 'Edit selected' }).isVisible()); assert.equal(await head(), y); await shot('1h-ticked'); await r.locator('input').uncheck();
     // Editing starts with every member read from the OSM API.
@@ -114,9 +114,9 @@ try {
   });
   await step('converts a PTv1 route to PTv2', async () => {
     await p.locator('.rows .item', { hasText: 'Bus 7' }).locator('> button').click(); await idle(); await edit(); const n = await st(() => app.listed.length);
-    await shot('5a-v1'); await p.getByRole('button', { name: 'Convert to PTv2' }).click(); await idle();
+    await shot('5a-v1'); await p.getByRole('button', { name: 'Convert to PTv2', exact: true }).click(); await idle();
     await p.waitForFunction(n => app.listed.length === n + 1, n);
-    assert.deepEqual(await st(() => app.issuesOf(app.selected).filter(i => i.severity !== 'maybe')), []); assert.equal(await p.getByRole('button', { name: 'Convert to PTv2' }).count(), 0); assert.ok(await st(() => app.route.members.every(m => ['', 'stop', 'platform'].includes(m.role)))); await shot('5-v2');
+    assert.deepEqual(await st(() => app.issuesOf(app.selected).filter(i => i.severity !== 'maybe')), []); assert.equal(await p.getByRole('button', { name: 'Convert to PTv2', exact: true }).count(), 0); assert.ok(await st(() => app.route.members.every(m => ['', 'stop', 'platform'].includes(m.role)))); await shot('5-v2');
   });
   await step('creates the opposite direction', async () => {
     await p.locator('.rows .item > button', { has: p.locator('[data-mode=trolleybus]') }).first().click(); await idle(); await edit(); const n = await st(() => app.listed.length);
@@ -248,7 +248,7 @@ const had = await st(() => app.drive.laid.length); await click(at); await p.wait
     await p.keyboard.press('Delete'); await p.waitForFunction(n => app.route.members.length === n, n);
   });
   await step('shows the line of travel and splits a road by hand', async () => {
-    await p.getByRole('tab', { name: /^Ways/ }).click(); await shot('21-ways'); assert.deepEqual(await p.locator('.ways .rail title').allTextContents(), ['The route starts here', 'The route ends here']); const rows = await p.locator('.ways li').count(); assert.equal(await p.locator('.ways .rail').count(), rows); assert.equal(await p.locator('.ways .rail.brk').count(), 0);
+    await p.getByRole('tab', { name: /^Ways/ }).click(); await shot('21-ways'); assert.deepEqual(await p.locator('.ways .rail[data-tip]').evaluateAll(l => l.map(e => e.dataset.tip)), ['The route starts here', 'The route ends here']); const rows = await p.locator('.ways li').count(); assert.equal(await p.locator('.ways .rail').count(), rows); assert.equal(await p.locator('.ways .rail.brk').count(), 0);
     const i = await st(() => [...document.querySelectorAll('.ways li')].findIndex((_, k) => { const w = app.route.members.filter(m => m.type === 'way')[k]; return app.ds.way(w.ref).nodes.length > 3; })); assert.ok(i >= 0);
     await p.locator('.ways .text').nth(i).click(); await p.waitForTimeout(700); await p.getByRole('button', { name: 'Split…' }).click(); await p.waitForTimeout(900); await shot('22-split');
     await click(await st(() => app.splitPoints().find(q => q.junction).at)); const ok = p.getByRole('button', { name: 'Split and continue' }); await ok.waitFor(); await shot('23-confirm'); await ok.click();
@@ -338,7 +338,7 @@ const had = await st(() => app.drive.laid.length); await click(at); await p.wait
     await q.keyboard.press('Meta+s'); assert.equal(await get(() => app.editMode), false); await q.keyboard.press('Control+e'); await done.waitFor(); await get(() => { app.ds.undo(); app.emit(); }); await q.getByRole('tab', { name: /^Stops/ }).click(); await q.keyboard.press('Meta+s'); assert.equal(await done.count(), 0); await q.keyboard.press('Control+e'); await done.waitFor();
     // The mark of unsaved changes stands right of everything else in a row.
     await q.evaluate(() => { const id = app.listed.find(i => app.ds.relation(i).tags.ref === '5'); app.ds.change('x', tx => tx.tags('relation', id, t => ({ ...t, note: 'x' }))); app.emit(); }); await q.waitForTimeout(200);
-    const five = q.locator('.rows .item', { hasText: 'Chapel Street' }), box = async s => (await five.locator(s).boundingBox()); assert.ok((await box('.edited')).x >= (await box('.flag')).x + (await box('.flag')).width); await pic('37-marks'); await q.evaluate(() => { app.ds.undo(); app.emit(); }); await q.waitForTimeout(200);
+    const five = q.locator('.rows .item', { hasText: 'Chapel Street' }), box = async s => (await five.locator(s).boundingBox()); assert.ok((await box('.edited')).x >= (await box('.flag:not(.maybe)')).x + (await box('.flag:not(.maybe)')).width); await pic('37-marks'); await q.evaluate(() => { app.ds.undo(); app.emit(); }); await q.waitForTimeout(200);
     await pic('32-variant'); await sync.click(); await q.waitForTimeout(200); await pic('33-sync');
     assert.ok(await q.locator('.sync').getByRole('radio', { name: /^New Transit/ }).isChecked()); await q.getByRole('button', { name: 'Sync 1 tag' }).click(); await q.waitForFunction(() => app.route.tags.operator === 'New Transit'); await q.waitForTimeout(200); assert.equal(await sync.count(), 0);
     assert.ok(await get(() => app.line.members.every(m => app.ds.relation(m.ref).tags.operator === 'New Transit' && app.ds.relation(m.ref).tags.from)));
@@ -347,13 +347,16 @@ const had = await st(() => app.drive.laid.length); await click(at); await p.wait
     await whole.click(); await q.keyboard.press('Escape'); assert.equal(await done.count(), 0); assert.ok(await get(() => app.onLine)); await variant(0).click(); await q.getByRole('tab', { name: /^Ways/ }).click(); await q.waitForTimeout(300); await pic('35-ways-view'); await q.getByRole('tab', { name: /^Stops/ }).click(); await pic('36-stops');
     await c.close();
   });
-  await step('hides possible issues until asked, and renames and deletes stops', async () => {
+  await step('shows possible issues everywhere or only in the panel, and renames and deletes stops', async () => {
     const c = await b.newContext({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 2 }), q = await c.newPage(); q.on('pageerror', e => errors.push(String(e))); await q.goto(url); await q.waitForFunction(() => window.app?.listed.length > 5 && !app.busy); await q.waitForTimeout(800);
     const pic = async n => { if (shots) await q.screenshot({ path: `${shots}/${n}.png` }); }, get = f => q.evaluate(f);
     // A road of route 2 becomes one-way against it: that is only a possible issue.
     await get(() => { const r = app.listed.map(i => app.ds.relation(i)).find(r => r.tags.ref === '2'), w = r.members.find(m => m.type === 'way').ref; app.ds.change('x', tx => { tx.tags('way', w, t => ({ ...t, oneway: 'yes' })); }); if (!app.issuesOf(r.id).some(i => i.code === 'oneway')) app.ds.change('x', tx => tx.tags('way', w, t => ({ ...t, oneway: '-1' }))); app.emit(); window.two = r.id; app.open(r.id, true); });
-    await q.waitForTimeout(1300); assert.equal(await q.locator('.flag.maybe').count(), 0); assert.equal(await q.locator('.issues').getByText(/against one-way/).count(), 0); assert.equal(await q.locator('.panel nav input').count(), 0); assert.equal(await q.locator('.panel > header p').count(), 0);
-    await q.getByRole('button', { name: /^Show \d+ possible issue/ }).click(); assert.ok(await q.locator('.issues .maybe').getByText(/against one-way/).isVisible()); assert.ok(await q.locator('.rows .flag.maybe').count() > 0); await q.getByRole('tab', { name: /^Ways/ }).click(); await q.waitForTimeout(200); assert.equal(await q.locator('.ways .rail.against').count(), 1); await pic('40-maybe');
+    await q.waitForTimeout(1300); assert.ok(await q.locator('.rows .flag.maybe').count() > 0); assert.ok(await q.locator('.issues .maybe').getByText(/against one-way/).isVisible());
+    const all = await q.locator('.rows .flag.maybe').count(); await q.getByRole('button', { name: 'Hide possible issues' }).click(); assert.equal(await q.locator('.panel .flag.maybe').count(), 0); assert.equal(await q.locator('.rows .flag.maybe').count(), all);
+    await q.getByRole('button', { name: 'Settings', exact: true }).click(); await q.getByRole('tab', { name: 'Validation' }).click(); assert.ok(await q.getByLabel('Show possible issues').isChecked()); await pic('43-validation'); await q.getByLabel('Show possible issues').uncheck(); await q.getByRole('button', { name: 'Save settings' }).click(); await q.waitForTimeout(300);
+    assert.equal(await q.locator('.flag.maybe').count(), 0); assert.equal(await q.locator('.issues').getByText(/against one-way/).count(), 0); assert.equal(await q.locator('.panel nav input').count(), 0); assert.equal(await q.locator('.panel > header p').count(), 0);
+    await q.getByRole('button', { name: /^Show \d+ possible issue/ }).click(); assert.ok(await q.locator('.issues .maybe').getByText(/against one-way/).isVisible()); assert.equal(await q.locator('.rows .flag.maybe').count(), 0); await q.getByRole('tab', { name: /^Ways/ }).click(); await q.waitForTimeout(200); assert.equal(await q.locator('.ways .rail.against').count(), 1); await pic('40-maybe');
     await q.getByRole('button', { name: 'Hide possible issues' }).click(); assert.equal(await q.locator('.flag.maybe').count(), 0); assert.equal(await q.locator('.ways .rail.against').count(), 0);
     // Rename from the list of stops.
     await q.getByRole('tab', { name: /^Stops/ }).click(); await q.keyboard.press('Control+e'); await q.waitForTimeout(900); await q.locator('.stops .text').nth(2).click(); await q.waitForTimeout(700); await q.getByRole('button', { name: 'Edit stop…' }).click(); const form = q.locator('.stop-edit'); await form.waitFor(); await pic('41-stop');
@@ -363,6 +366,14 @@ const had = await st(() => app.drive.laid.length); await click(at); await p.wait
     await q.locator('.stops .text').nth(2).click(); await q.waitForTimeout(700); await q.getByRole('button', { name: 'Edit stop…' }).click(); const n = await get(() => app.route.members.length); await form.getByRole('button', { name: 'Delete', exact: true }).click(); await form.getByRole('alert').waitFor(); assert.match(await form.getByRole('alert').innerText(), /Also used by \d+ routes?/); await pic('42-stop-delete');
     await form.getByRole('button', { name: 'Delete everywhere' }).click(); await q.waitForFunction(n => app.route.members.length === n - 1, n); assert.ok(await get(() => !app.ds.node(window.stop) && !app.ds.relation(window.other).members.some(m => m.ref === window.stop))); assert.equal(await form.count(), 0);
     await q.getByRole('button', { name: 'Undo', exact: true }).click(); assert.ok(await get(() => app.ds.node(window.stop).tags.name === 'Mill Lane' && app.ds.relation(window.other).members.some(m => m.ref === window.stop))); await c.close();
+  });
+  await step('shows tips with the name, the keys and the use of a button', async () => {
+    const tip = p.locator('.tip:popover-open'); await p.evaluate(() => { const r = app.listed.map(i => app.ds.relation(i)).find(r => r.tags.ref === '1'); return app.open(r.id, true, true); }); await idle(); await p.waitForTimeout(500);
+    await p.getByRole('button', { name: 'Build path from stops' }).hover(); await tip.waitFor(); assert.equal(await tip.locator('b').innerText(), 'Build path from stops'); assert.match(await tip.locator('p').innerText(), /^Along the roads/); await shot('55-tip');
+    await p.getByRole('button', { name: 'Done', exact: true }).hover(); await tip.getByText('Ctrl + S').waitFor(); await shot('56-tip-key');
+    // Also on a button that is off, and on those of the map itself.
+    await p.locator('.ways li, .stops li').first().waitFor(); await p.evaluate(() => { app.ds.future = []; app.emit(); }); const redo = await p.getByRole('button', { name: 'Redo', exact: true }).boundingBox(); await p.mouse.move(redo.x + 10, redo.y + 10); await tip.getByText('Redo').waitFor();
+    await p.getByRole('button', { name: 'Zoom in' }).hover(); await tip.getByText('Zoom in').waitFor(); assert.equal(await p.getByRole('button', { name: 'Zoom in' }).getAttribute('title'), null); await p.mouse.move(600, 500); await p.waitForFunction(() => !document.querySelector('.tip:popover-open')); await p.evaluate(() => app.setEditing(false));
   });
   await step('works on a phone-sized screen', async () => { await p.setViewportSize({ width: 390, height: 800 }); await p.waitForTimeout(600); await shot('13-phone'); assert.ok(await st(() => document.documentElement.scrollWidth <= innerWidth)); });
   await step('switches the language by touch before any route is listed', async () => {
@@ -385,7 +396,7 @@ const had = await st(() => app.drive.laid.length); await click(at); await p.wait
       if (u.pathname === '/oauth2/authorize') { asked.push(u); const back = `${u.searchParams.get('redirect_uri')}?${new URLSearchParams({ ...(deny ? { error: 'access_denied' } : { code: 'c1' }), state: u.searchParams.get('state') })}`; return r.fulfill({ contentType: 'text/html', headers: { 'cross-origin-opener-policy': 'same-origin' }, body: `<a id="go" href="${back.replaceAll('&', '&amp;')}">Authorize</a>` }); }
       if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 200, headers: cors });
       if (u.pathname === '/oauth2/token') { asked.push(u); return r.fulfill({ json: { access_token: 't1' }, headers: cors }); }
-      if (u.pathname.endsWith('/user/details.json')) return r.fulfill({ json: { user: { display_name: 'Tester' } }, headers: cors });
+      if (u.pathname.endsWith('/user/details.json')) return r.fulfill({ json: { user: { display_name: 'Tester', img: { href: 'https://pictures.invalid/a.png' } } }, headers: cors });
       return r.abort();
     });
     await q.addInitScript(() => { if (!localStorage.getItem('tre:settings')) localStorage.setItem('tre:settings', JSON.stringify({ server: 'sandbox', overpass: ['https://overpass.invalid/'], names: null, clientId: { live: '', sandbox: 'id1' } })); });
@@ -394,10 +405,11 @@ const had = await st(() => app.drive.laid.length); await click(at); await p.wait
     const login = q.getByRole('button', { name: 'Log in' }); { const x = await login.boundingBox(); assert.ok(x.x >= 0 && x.x + x.width <= 390, `Log in at ${x.x}`); } if (shots) await q.screenshot({ path: `${shots}/50-phone-login.png` });
     deny = true; await login.tap(); await q.locator('#go').tap(); await q.getByText('Sign-in was cancelled').waitFor(); assert.equal(await q.evaluate(() => mapView.app.ds.edits.size), 1); assert.equal(await q.evaluate(() => location.search), '');
     deny = false; await q.evaluate(() => mapView.app.set({ dialog: { kind: 'save' } })); await q.getByRole('button', { name: 'Sign in to save' }).tap(); await q.locator('#go').tap();
-    await q.waitForFunction(() => window.mapView?.app.user === 'Tester'); assert.ok(await q.getByRole('button', { name: 'Save to practice server' }).isVisible());
+    await q.waitForFunction(() => window.mapView?.app.user?.name === 'Tester'); assert.ok(await q.getByRole('button', { name: 'Save to practice server' }).isVisible());
     assert.equal(await q.evaluate(() => mapView.app.ds.edits.size), 1); assert.equal(await q.evaluate(() => location.search), ''); assert.ok((await q.evaluate(() => location.hash)).startsWith('#12.5/41.7')); assert.equal(c.pages().length, 1); assert.deepEqual(dialogs, []);
     assert.equal(asked.at(-1).searchParams.get('code'), 'c1'); assert.ok(asked.at(-1).searchParams.get('code_verifier'));
-    if (shots) await q.screenshot({ path: `${shots}/51-phone-save.png` }); await q.reload(); await q.waitForFunction(() => window.mapView?.app.user === 'Tester'); await c.close();
+    if (shots) await q.screenshot({ path: `${shots}/51-phone-save.png` }); await q.reload(); await q.waitForFunction(() => window.mapView?.app.user?.name === 'Tester');
+    const me = q.getByRole('button', { name: 'Account of Tester' }); await q.waitForFunction(() => document.querySelector('.avatar')?.textContent === 'T'); await me.tap(); assert.equal(await q.getByRole('link', { name: 'Open OSM profile' }).getAttribute('href'), 'https://master.apis.dev.openstreetmap.org/user/Tester'); if (shots) await q.screenshot({ path: `${shots}/57-account.png` }); await q.getByRole('button', { name: 'Log out' }).tap(); await q.getByRole('button', { name: 'Log in' }).waitFor(); await c.close();
   });
   assert.deepEqual(errors, []);
 } catch (e) {

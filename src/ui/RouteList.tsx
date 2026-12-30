@@ -39,7 +39,7 @@ const List = memo(function List({ app, covered }: ListProps) {
           <form onSubmit={async e => { e.preventDefault(); if (q.trim()) setFound((await app.findAreas(q.trim())) ?? null); }}>
             <input aria-label="City, district or region" placeholder="City, district, region" value={q} onChange={e => setQ(e.target.value)} />
             <button>Find</button>
-            <button type="button" title="Administrative units at the centre of the map" onClick={async () => setFound((await app.areasHere()) ?? null)}>Here</button>
+            <button type="button" data-tip="Administrative units at the centre of the map" onClick={async () => setFound((await app.areasHere()) ?? null)}>Here</button>
           </form>
         )}
         {found && <ul className="found">{found.length ? found.map(a => <li key={a.id}><button onClick={() => choose(a)}><b>{a.name}</b><small>{a.level ? `Admin level ${a.level}${a.detail && a.detail !== a.name ? ` · ${a.detail}` : ''}` : a.detail}</small></button></li>) : <li className="none">No administrative area found by that name</li>}</ul>}
@@ -48,7 +48,7 @@ const List = memo(function List({ app, covered }: ListProps) {
       <section className="filter">
         <div className="row">
           <input aria-label="Filter routes" placeholder="Filter by number or name" value={app.query} onChange={e => app.set({ query: e.target.value })} />
-          <button ref={menu.button} className={'icon' + (picked ? ' set' : '')} aria-expanded={menu.open} aria-label="Route types" title={picked ? `Shown: ${picked}` : 'Choose route types'} onClick={menu.toggle}>{FUNNEL}</button>
+          <button ref={menu.button} className={'icon' + (picked ? ' set' : '')} aria-expanded={menu.open} aria-label="Route types" data-tip={`Route types\n${picked ? `Shown: ${picked}` : 'Choose which routes to show'}`} onClick={menu.toggle}>{FUNNEL}</button>
         </div>
         {menu.open && <div className="more modes" ref={menu.menu}>
           {types.map(m => <label key={m.id}><input type="checkbox" checked={app.modes.has(m.id)} onChange={() => app.toggleMode(m.id)} /><span className="kind" style={{ background: m.color }}><ModeIcon mode={m.id} /></span>{m.label}<small>{m.routes}</small></label>)}
@@ -56,7 +56,7 @@ const List = memo(function List({ app, covered }: ListProps) {
           <label><input type="checkbox" checked={app.onlyIssues} onChange={e => app.set({ onlyIssues: e.target.checked })} />Only with problems</label>
         </div>}
       </section>
-      <div className="new"><button className="main" onClick={() => app.newRoute()}>Create new route</button></div>
+      <div className="new"><button className="main go" onClick={() => app.newRoute()}>Create new route</button></div>
       <div className="row head">
         <label><input type="checkbox" checked={all} disabled={!rows.length} onChange={() => app.checkAll(all ? [] : rows.map(r => r.id))} />{app.checked.size ? `${app.checked.size} selected` : count(groups.length, 'route')}</label>
         <span className="grow" />
@@ -84,11 +84,11 @@ function Line({ app, master, items }: { app: App; master: OsmRelation; items: Os
       <input type="checkbox" aria-label={`Select all variants of ${name}`} checked={on === items.length} ref={e => { if (e) e.indeterminate = on > 0 && on < items.length; }} onChange={check} />
       <button aria-current={!!current || undefined} onClick={() => app.open(id, true)}>
         <Badge r={modeOf(master.tags).id === 'other' ? { ...master, tags: { ...master.tags, route_master: items[0].tags?.route ?? '' } } : master} />
-        <span className="t" title={title}>{name}</span>
+        <span className="t" data-tip={title}>{name}</span>
       </button>
       <Actions app={app} id={id} name={name} />
-      {maybe > 0 && <span className="flag maybe" title={`${count(maybe, 'variant')} with possible issues`}>{maybe}</span>}
-      {bad.length > 0 && <span className={'flag' + (bad.includes('blocker') ? ' stop' : '')} title={`${count(bad.length, 'variant')} with problems`}>{bad.length}</span>}
+      {maybe > 0 && <span className="flag maybe" data-tip={`${count(maybe, 'variant')} with possible issues`}>{maybe}</span>}
+      {bad.length > 0 && <span className={'flag' + (bad.includes('blocker') ? ' stop' : '')} data-tip={`${count(bad.length, 'variant')} with problems`}>{bad.length}</span>}
       {edited && <Edited />}
     </div>
   );

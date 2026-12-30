@@ -14,8 +14,8 @@ import { Router, type Edge, type Path } from './model/router';
 import { piecesOf, repairLate, splitWay } from './model/split';
 import { isClosed, traceRoute, type Leg } from './model/trace';
 import { apiBlockers, fixSafe, validateRoute, worst, type Issue } from './model/validate';
-import { finishSignIn, inOwnTab, leaveToSignIn, signedFetch, signIn, signOut, whoAmI } from './osm/auth';
-import { canSave, DEFAULT_OVERPASS, OLD_OVERPASS, SMALL, HttpError, LiveBackend, loadNeighbours, loadParents, prepareSplit, SandboxBackend, type Area, type Backend, type Settings, type Target, type Wanted } from './osm/backend';
+import { finishSignIn, inOwnTab, leaveToSignIn, signedFetch, signIn, signOut, whoAmI, type User } from './osm/auth';
+import { canSave, DEFAULT_OVERPASS, OLD_OVERPASS, SERVERS, SMALL, HttpError, LiveBackend, loadNeighbours, loadParents, prepareSplit, SandboxBackend, type Area, type Backend, type Settings, type Target, type Wanted } from './osm/backend';
 import { Dataset, type Edits, type Tx } from './osm/dataset';
 import { rebase, resolve, type Conflict } from './osm/merge';
 import { commitUpload, toOsc } from './osm/osc';
@@ -64,13 +64,15 @@ export class App {
   ds = new Dataset();
   backend!: Backend;
   settings: Settings;
-  user: string | null = null;
+  user: User | null = null;
   listed: number[] = [];
   modes = new Set(MODES.map(m => m.id));
   query = '';
   onlyIssues = false;
-  /** Things that may be wrong are shown too, not only what certainly is. */
-  showMaybe = store.get<boolean>('maybe') ?? false;
+  /** Things that may be wrong are shown too, not only what certainly is. The panel of the open route can differ from the rest. */
+  get showMaybe() { return this.settings.maybe !== false; }
+  get panelMaybe() { return this.inPanel ?? this.showMaybe; }
+  private inPanel: boolean | null = null;
   /** The stop whose name is being edited, and whether it was just made. */
   stopEdit: { type: OsmElement['type']; id: number; at: LonLat; made?: boolean } | null = null;
   area: Area | null = null;
@@ -343,12 +345,12 @@ export class App {
       .filter(r => !this.onlyIssues || this.seenIssues(r.id).length > 0)
       .sort((a, b) => BY_NUMBER.compare(a.tags?.ref ?? '\uffff', b.tags?.ref ?? '\uffff') || BY_NUMBER.compare(a.tags?.name ?? '', b.tags?.name ?? ''));
   }
-  setMaybe(on: boolean) { this.showMaybe = on; store.set('maybe', on); this.emit(); }
+  setMaybe(on: boolean) { this.inPanel = on; this.emit(); }
   /** For lists: what is known now. Routes not looked at yet, or changed since, are worked through in the background. */
-  seenIssues(id: number): Issue[] {
+  seenIssues(id: number, inPanel = false): Issue[] {
     const c = this.issues.get(id), now = id === this.selected || this.valid(id);
     if (!now) { this.unjudged.add(id); this.judging ||= window.setTimeout(() => this.judge(), 50); }
-    return (now ? this.issuesOf(id) : c?.list ?? []).filter(i => this.showMaybe || i.severity !== 'maybe'); }
+    return (now ? this.issuesOf(id) : c?.list ?? []).filter(i => (inPanel ? this.panelMaybe : this.showMaybe) || i.severity !== 'maybe'); }
   private judge() {
     this.judging = 0;
     const end = performance.now() + 8;
@@ -1313,11 +1315,13 @@ export class App {
   logout() { signOut(this.settings); this.user = null; this.emit(); }
   /** False while the server is for viewing only. */
   get canSave() { return this.backend.name === 'demo' || canSave(this.settings.server); }
+  get profile() { return `${SERVERS[this.settings.server].web}/user/${encodeURIComponent(this.user?.name ?? '')}`; }
   get canSignIn() { return !!this.settings.clientId[this.settings.server]; }
   saveSettings(s: Settings) {
     const moved = s.server !== this.settings.server;
     this.retry('settings');
     if (moved && this.ds.edits.size) return this.say('Save or discard your changes before switching servers', 'error', 'settings');
+    if ((s.maybe !== false) !== this.showMaybe) this.inPanel = null;
     this.settings = s; store.set('settings', s); this.issues.clear(); this.dialog = null;
     if (moved || this.backend.name !== 'demo') { if (moved) this.useBackend(); else { this.backend = s.server === 'sandbox' ? new SandboxBackend(s) : new LiveBackend(s); whoAmI(s).then(u => { this.user = u; this.emit(); }).catch(() => {}); } }
     this.emit();

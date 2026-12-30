@@ -32,7 +32,7 @@ const store = () => openStore(`${hash}:${user}`);
 async function refresh() { done = user && file ? (await (await store()).done()).length : 0; show(); }
 const guard = (f: () => Promise<void>) => () => { f().catch(e => { say((e as Error).message, true); show(); }); };
 
-$('signin').onclick = guard(async () => { user = await signIn(settings); say(''); await refresh(); });
+$('signin').onclick = guard(async () => { user = (await signIn(settings))?.name ?? null; say(''); await refresh(); });
 $('file').onchange = guard(async () => {
   file = null; parts = []; done = 0; show();
   const f = $<HTMLInputElement>('file').files?.[0];
@@ -94,4 +94,4 @@ $('go').onclick = guard(async () => {
 });
 
 show();
-guard(async () => { user = await whoAmI(settings); await refresh(); })();
+guard(async () => { user = (await whoAmI(settings))?.name ?? null; await refresh(); })();

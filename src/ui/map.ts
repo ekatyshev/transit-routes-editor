@@ -15,7 +15,7 @@ type FC = { type: 'FeatureCollection'; features: any[] };
 const fc = (features: any[] = []): FC => ({ type: 'FeatureCollection', features });
 const line = (coordinates: LonLat[] | LonLat[][], properties: object, multi = false) => ({ type: 'Feature', geometry: { type: multi ? 'MultiLineString' : 'LineString', coordinates }, properties });
 const point = (coordinates: LonLat, properties: object) => ({ type: 'Feature', geometry: { type: 'Point', coordinates }, properties });
-const SIZE = 1.1;
+const SIZE = 1;
 /** Routes that are not selected. Darker than any street of the background, lighter than a selected route without a colour. */
 const OTHERS = '#94a1b2';
 /** Streets that can be clicked: a hint while no tool is on, clear while one is. */
@@ -68,9 +68,9 @@ export class MapView {
     // Each leg is drawn beside the road on the side traffic uses; repeats move further out.
     const offset = ['interpolate', ['linear'], ['zoom'], 11, 0, 14, ['*', ['get', 'off'], 3], 18, ['*', ['get', 'off'], 7]];
     L('old', 'old', 'line', { 'line-color': ['get', 'color'], 'line-width': byZoom(3, 5.5), 'line-offset': offset });
-    L('sel-case', 'sel', 'line', { 'line-color': '#fff', 'line-width': byZoom(5, 9), 'line-offset': offset });
-    L('sel', 'sel', 'line', { 'line-color': ['get', 'color'], 'line-width': byZoom(3, 5.5), 'line-offset': offset });
-    L('sel-arrow', 'sel', 'symbol', {}, { 'icon-image': ['get', 'arrow'], 'symbol-placement': 'line', 'symbol-spacing': 90, 'icon-size': SIZE, 'icon-offset': ['interpolate', ['linear'], ['zoom'], 11, ['literal', [0, 0]], 14, ['array', 'number', 2, ['get', 's14']], 18, ['array', 'number', 2, ['get', 's18']]], 'icon-allow-overlap': true, 'icon-rotation-alignment': 'map' });
+    L('sel-case', 'sel', 'line', { 'line-color': '#fff', 'line-width': byZoom(5, 10), 'line-offset': offset });
+    L('sel', 'sel', 'line', { 'line-color': ['get', 'color'], 'line-width': byZoom(3, 6.5), 'line-offset': offset });
+    L('sel-arrow', 'sel', 'symbol', {}, { 'icon-image': ['get', 'arrow'], 'symbol-placement': 'line', 'symbol-spacing': 80, 'icon-size': SIZE, 'icon-offset': ['interpolate', ['linear'], ['zoom'], 11, ['literal', [0, 0]], 14, ['array', 'number', 2, ['get', 's14']], 18, ['array', 'number', 2, ['get', 's18']]], 'icon-allow-overlap': true, 'icon-rotation-alignment': 'map' }, ['has', 'arrow']);
     m.setLayerZoomRange('sel-arrow', 14, 24);
     L('gaps', 'gaps', 'line', { 'line-color': '#d00000', 'line-width': 3, 'line-dasharray': [1, 2] });
     L('stops', 'stops', 'circle', { 'circle-radius': byZoom(2, 6), 'circle-color': ['case', ['get', 'platform'], '#fff', '#303240'], 'circle-stroke-color': '#303240', 'circle-stroke-width': 1.8 });
@@ -279,7 +279,7 @@ export class MapView {
       if (at < 1 || at > l.nodes.length - 2) return [line(legCoords(ds, l), props)];
       const c = (n: number[]) => n.map(i => ds.coord(i)).filter(Boolean) as LonLat[];
       const parts = [l.nodes.slice(at), l.nodes.slice(0, at + 1)], [rest, done] = l.dir === seat!.dir ? parts : parts.reverse(); // a single road is read the same way whichever end it is entered from
-      return [line(c(rest), { ...props, color: mix(color), arrow: this.arrow(mix(color)) }), line(c(done), props)]; }));
+      return [line(c(rest), { ...props, color: mix(color), arrow: undefined }), line(c(done), props)]; }));
     this.put('old', app.oldRoads().filter(l => !l.missing).map(l => { const off = side * (0.8 + l.lane * 1.6); return line(legCoords(ds, l), { way: l.way, color: mix(color), off }); }));
     this.put('gaps', gaps);
     const cutting = app.splitting !== null ? wayCoords(ds, app.splitting) : [];
@@ -305,11 +305,10 @@ function stopMark(n: string, color: string, on: boolean) {
   [...n].forEach((d, i) => { x.fillText(d, at, radius + (box.actualBoundingBoxAscent - box.actualBoundingBoxDescent) / 2); at += w[i] + gap; });
   return x.getImageData(0, 0, s, s);
 }
-/** A triangle in the route's colour, wider than the line and with a white border, so that it stands out from the line and the map alike. */
+/** A triangle that sits inside the line: white, or dark on a light colour as the numbers of the stops are. */
 function arrowMark(color: string) {
-  const w = 14, s = w * MARK, c = document.createElement('canvas'); c.width = c.height = s;
-  const x = c.getContext('2d')!; x.scale(MARK, MARK); x.lineJoin = 'round';
-  x.beginPath(); x.moveTo(3.2, 2.6); x.lineTo(11.4, 7); x.lineTo(3.2, 11.4); x.closePath();
-  x.strokeStyle = '#fff'; x.lineWidth = 3.4; x.stroke(); x.fillStyle = x.strokeStyle = color; x.lineWidth = 0.8; x.stroke(); x.fill();
+  const w = 9, s = w * MARK, c = document.createElement('canvas'); c.width = c.height = s;
+  const x = c.getContext('2d')!; x.scale(MARK, MARK); x.fillStyle = inkOn(color);
+  x.beginPath(); x.moveTo(1, 2); x.lineTo(8, 4.5); x.lineTo(1, 7); x.closePath(); x.fill();
   return x.getImageData(0, 0, s, s);
 }

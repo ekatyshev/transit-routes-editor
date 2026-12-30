@@ -57,7 +57,7 @@ function Save({ app, close }: { app: App; close: () => void }) {
     <Modal wide title="Review changes" onClose={close} foot={<>
       <button className="danger" onClick={() => app.discardAll()}>Discard all</button><span className="grow" />
       {demo ? <button onClick={() => setOsc(osc ? null : app.osc())}>{osc ? 'Hide' : 'Show'} change file</button> : <button className={app.canSave ? '' : 'main'} onClick={file}>Download .osc</button>}
-      {!app.canSave ? null : ready ? <button className="main" disabled={!!bad.length || !comment.trim() || !!app.busy} onClick={() => app.save(comment.trim(), source.trim())}>{app.busy ?? (demo ? 'Save to the sample' : app.backend.name === 'sandbox' ? 'Save to practice server' : 'Save to OpenStreetMap')}</button>
+      {!app.canSave ? null : ready ? <button className="main go" disabled={!!bad.length || !comment.trim() || !!app.busy} onClick={() => app.save(comment.trim(), source.trim())}>{app.busy ?? (demo ? 'Save to the sample' : app.backend.name === 'sandbox' ? 'Save to practice server' : 'Save to OpenStreetMap')}</button>
         : <button className="main" onClick={() => (app.canSignIn ? app.login() : app.set({ dialog: { kind: 'settings' } }))}>Sign in to save</button>}
     </>}>
       {!app.canSave && <div className="note">Your changes are kept in this browser. Download them as a change file to open them in JOSM.</div>}

@@ -1,6 +1,6 @@
 /* The look follows EPAM UUI (Promo theme, 6px grid): its greys, blue, sizes, radii, shadows and states. Yellow stands for what is selected or edited, here and on the map. */
 :root{--gray5:#fafafc;--gray10:#f5f6fa;--gray20:#ebedf5;--gray30:#e1e3eb;--gray40:#ced0db;--gray50:#acafbf;--gray60:#6c6f80;--gray70:#474a59;--gray80:#303240;
---blue5:#f5fbff;--blue10:#d6f2ff;--blue:#007bbd;--blue60:#006aa3;--blue70:#005685;--red:#c03316;--red10:#faded9;--red50:#db3a1a;--red70:#a02b13;--amber10:#fff2cc;--amber50:#ffc000;--sun:#ffc93c;--picked:#fff3cf;
+--blue5:#f5fbff;--blue10:#d6f2ff;--blue:#007bbd;--blue60:#006aa3;--blue70:#005685;--green:#67a300;--green60:#528500;--green70:#396f1f;--red:#c03316;--red10:#faded9;--red50:#db3a1a;--red70:#a02b13;--amber10:#fff2cc;--amber50:#ffc000;--sun:#ffc93c;--picked:#fff3cf;
 --ink:var(--gray80);--soft:var(--gray60);--line:var(--gray30);--fill:var(--gray10);--link:var(--blue);--bg:#fff;--mark:#7f8798;--way:#d3d8df;--warn:#e08a00;
 --shadow:0 6px 12px #1d1e260d,0 3px 12px #1d1e261a,0 0 6px #1d1e260d;--shadow3:0 0 10px #1d1e260d,0 6px 36px #1d1e261f,0 9px 15px #1d1e260d;
 --tick:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.8 6.200l2.200 2.200 4.300-4.600'/%3E%3C/svg%3E");--some:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' stroke='%23fff' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M3 6h6'/%3E%3C/svg%3E");
@@ -13,11 +13,12 @@ button,input,select,textarea{font:inherit;color:inherit}
 button{min-height:30px;background:#fff;border:1px solid var(--gray40);border-radius:3px;padding:2px 11px 0;cursor:pointer;color:var(--gray70);font-weight:600;line-height:18px;white-space:nowrap}
 button:hover:not(:disabled){background:var(--gray20)}button:active:not(:disabled){background:var(--gray30)}button:disabled{color:var(--gray50);border-color:var(--gray30);cursor:default}
 button.main{background:var(--blue);border-color:var(--blue);color:#fff}button.main:hover:not(:disabled){background:var(--blue60);border-color:var(--blue60)}button.main:active:not(:disabled){background:var(--blue70)}button.main:disabled{background:var(--gray30);border-color:var(--gray30);color:var(--gray50)}
+button.main.go:not(:disabled){background:var(--green);border-color:var(--green)}button.main.go:hover:not(:disabled){background:var(--green60);border-color:var(--green60)}button.main.go:active:not(:disabled){background:var(--green70)}
 button.main.done{background:#fff;border-color:var(--gray40);color:var(--gray70)}button.main.done:hover:not(:disabled){background:var(--gray20)}button.wide{width:100%;min-height:36px}
 button.quiet{background:none;border-color:transparent}button.quiet:hover:not(:disabled){background:var(--gray20)}
 button.ghost{background:none;border-color:transparent;color:var(--link)}button.ghost:hover:not(:disabled){background:var(--blue10)}button.ghost:disabled{color:var(--gray50)}
 button.danger:not(:disabled){color:var(--red)}button.danger:hover:not(:disabled){background:var(--red10)}
-button.link{min-height:0;background:none;border:0;padding:0;font-weight:500;line-height:inherit;color:var(--link)}button.link:hover:not(:disabled){background:none;color:var(--blue70)}.rail svg:has(title){pointer-events:auto}
+button.link{min-height:0;background:none;border:0;padding:0;font-weight:500;line-height:inherit;color:var(--link)}button.link:hover:not(:disabled){background:none;color:var(--blue70)}.rail[data-tip] svg{pointer-events:auto}
 button[aria-pressed=true],button[aria-pressed=true]:hover:not(:disabled){background:var(--blue10);border-color:var(--blue);color:var(--blue70)}
 :focus-visible{outline:2px solid #007bbd80;outline-offset:2px}
 input:not([type=checkbox],[type=radio]),select,textarea{width:100%;min-height:30px;background:#fff;border:1px solid var(--gray40);border-radius:3px;padding:3px 9px 1px;line-height:18px}
@@ -163,3 +164,13 @@ dialog.side{width:330px;margin:62px 382px auto auto;max-height:calc(100vh - 124p
 dialog.side .plain small{margin:0}
 /* On a phone everything in the header has to fit without scrolling, Log in too. The tags get a line of their own. */
 @media(max-width:640px){.top{gap:6px;flex-wrap:wrap;overflow:visible}.top .icon{width:32px}.top>div:nth-child(2) .main{margin-left:4px}.top>div:first-child{order:3;flex-basis:100%}.top .tag{flex:1;padding-block:2px 0;text-align:center}.top>div:last-child>.quiet:not(.icon){max-width:96px;padding-inline:6px;overflow:hidden;text-overflow:ellipsis}}
+
+/* What is off lets the pointer through, so that its tip can be found in every browser. */
+:disabled[data-tip]{pointer-events:none}
+.tip{position:fixed;inset:auto;margin:0;border:0;overflow:visible;max-width:min(320px,calc(100vw - 12px));padding:5px 11px;border-radius:3px;background:var(--gray80);color:#fff;font-size:14px;line-height:24px;font-weight:400;box-shadow:var(--shadow3);pointer-events:none;white-space:pre-line;overflow-wrap:break-word}
+.tip::after{content:"";position:absolute;left:var(--at);top:100%;translate:-50% -4px;width:8px;height:8px;rotate:45deg;background:inherit}.tip.below::after{top:-4px;translate:-50% 0}
+.tip div{display:flex;gap:10px;align-items:center}.tip b{font-weight:600}.tip p{font-size:13px;line-height:18px;color:var(--gray40);padding-bottom:3px}.tip kbd{background:#ffffff24;color:var(--gray20);font-size:12px;font-weight:600;padding:4px 6px 2px}
+.count{display:inline-block;min-width:18px;height:18px;margin:-4px 0 -4px 3px;padding:1px 6px 0;border-radius:9px;background:var(--gray30);color:var(--gray70);font-size:12px;line-height:18px;font-weight:600;text-align:center;vertical-align:1px}
+.avatar{width:30px;height:30px;min-height:0;padding:1px 0 0;border:0;border-radius:50%;background:var(--blue);color:#fff;font-weight:600;overflow:hidden;display:grid;place-items:center}.avatar:hover:not(:disabled){background:var(--blue60)}.avatar img{width:100%;height:calc(100% + 1px);margin-top:-1px;object-fit:cover;display:block}
+.menu>a{display:flex;align-items:center;min-height:30px;padding:2px 12px 0;text-decoration:none}.menu>a:hover{background:var(--gray20)}.menu button.danger{color:var(--red)}
+label.check{font-weight:400;cursor:pointer}

@@ -11,15 +11,20 @@ import { count, Modal } from './parts';
 
 type Set = (s: Settings) => void;
 export function SettingsForm({ app, close }: { app: App; close: () => void }) {
-  const [s, set] = useState<Settings>(app.settings), [left, setLeft] = useState(app.leftHand), [tab, setTab] = useState<'general' | 'routes'>('general');
+  const [s, set] = useState<Settings>(app.settings), [left, setLeft] = useState(app.leftHand), [tab, setTab] = useState<'general' | 'routes' | 'validation'>('general');
   const save = () => { app.set({ leftHand: left }); app.saveSettings({ ...s, overpass: s.overpass.map(x => x.trim()).filter(Boolean), names: s.names?.some(r => r.template.trim()) ? s.names.filter(r => r.template.trim()) : null }); };
   return (
     <Modal wide title="Settings" onClose={close} foot={<><button onClick={close}>Cancel</button><button className="main" onClick={save}>Save settings</button></>}>
-      <div className="tabs" role="tablist">{([['general', 'General'], ['routes', 'Routes']] as const).map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{t}</button>)}</div>
-      <div className="tab-body" role="tabpanel">{tab === 'general' ? <General app={app} s={s} set={set} /> : <Routes app={app} s={s} set={set} left={left} setLeft={setLeft} />}</div>
+      <div className="tabs" role="tablist">{([['general', 'General'], ['routes', 'Routes'], ['validation', 'Validation']] as const).map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{t}</button>)}</div>
+      <div className="tab-body" role="tabpanel">{tab === 'general' ? <General app={app} s={s} set={set} /> : tab === 'validation' ? <Validation s={s} set={set} /> : <Routes app={app} s={s} set={set} left={left} setLeft={setLeft} />}</div>
     </Modal>
   );
 }
+
+const Validation = ({ s, set }: { s: Settings; set: Set }) => <>
+  <label className="check"><input type="checkbox" checked={s.maybe !== false} onChange={e => set({ ...s, maybe: e.target.checked })} />Show possible issues</label>
+  <p><small>Things that may be fine as they are, such as an unusual order of stops. They count in the list of routes and in its filter “Only with problems”. In the panel of a route they can be shown or hidden separately.</small></p>
+</>;
 
 function General({ app, s, set }: { app: App; s: Settings; set: Set }) {
   if (app.backend.name === 'demo') return <p>The sample town works without a server. In the full editor, the OpenStreetMap and Overpass servers are chosen here.</p>;
@@ -70,13 +75,13 @@ function Routes({ app, s, set, left, setLeft }: { app: App; s: Settings; set: Se
     <ol className="rules">{rules.map((r, i) => (
       <li key={i}>
         <select aria-label="Route type" value={r.route} onChange={e => edit(i, { route: e.target.value })}><option value="">Any type</option>{MODES.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</select>
-        <input aria-label="Only with this tag" value={r.tag} placeholder="any tags" title="Only for routes with this tag, such as colour=blue" onChange={e => edit(i, { tag: e.target.value })} />
+        <input aria-label="Only with this tag" value={r.tag} placeholder="any tags" data-tip="Only for routes with this tag, such as colour=blue" onChange={e => edit(i, { tag: e.target.value })} />
         <input aria-label="Template" value={r.template} placeholder="Bus {ref}: {from} => {to}" onFocus={e => { at.current = { i, el: e.currentTarget }; }} onChange={e => edit(i, { template: e.target.value })} />
         <button className="quiet" aria-label="Remove this line" onClick={() => put(rules.filter((_, k) => k !== i))}>✕</button>
         <small>{r.template.trim() ? preview(r) : 'Not used while empty'}</small>
       </li>
     ))}</ol>
-    <div className="fields-in"><button onClick={() => put([...rules, { route: '', tag: '', template: '{ref}: {from} => {to}' }])}>+ Add a template</button><span className="grow" /><span>Insert</span>{FIELDS.map(([k, t]) => <button key={k} title={`{${k}}`} onMouseDown={e => e.preventDefault()} onClick={() => insert(k)}>{t}</button>)}</div>
+    <div className="fields-in"><button onClick={() => put([...rules, { route: '', tag: '', template: '{ref}: {from} => {to}' }])}>+ Add a template</button><span className="grow" /><span>Insert</span>{FIELDS.map(([k, t]) => <button key={k} data-tip={`{${k}}`} onMouseDown={e => e.preventDefault()} onClick={() => insert(k)}>{t}</button>)}</div>
     <div className="fields-in"><span>Fill in from</span><button disabled={!own} onClick={() => fill(null, SAMPLE)}>Routes in the list</button>{STYLES.map(x => <button key={x.id} onClick={() => fill(x.rules, x.example)}>{x.label}</button>)}{before && <button className="link" onClick={() => put(before)}>Put my templates back</button>}</div>
     <small>The first template that fits a route is used. An empty field disappears together with the text before it.</small>
   </>;

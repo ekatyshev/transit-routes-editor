@@ -9,14 +9,14 @@ import { Badge, icon, routeTitle } from './parts';
 /** Badge and name of a route on one line. Every place that names a route in a list uses this. */
 export const RouteLabel = ({ r, plain }: { r: OsmRelation; plain?: boolean }) => <>
   {!plain && <Badge r={r} />}
-  <span className="t" title={[routeTitle(r), [modeOf(r.tags).label, shown(r.tags, 'operator')].filter(Boolean).join(' · ')].join('\n')}>{routeTitle(r)}</span>
+  <span className="t" data-tip={[routeTitle(r), [modeOf(r.tags).label, shown(r.tags, 'operator')].filter(Boolean).join(' · ')].join('\n')}>{routeTitle(r)}</span>
 </>;
 
 export const PEN = icon('M4 16l.8-3.400L13.200 4.200a1.700 1.700 0 0 1 2.600 2.600L7.400 15.200zM11.800 5.600l2.600 2.600');
 /** Buttons that show while a row is pointed at. */
 export const Actions = ({ app, id, name }: { app: App; id: number; name: string }) => (
   <span className="hover-acts">
-    <button title="Edit" aria-label={`Edit ${name}`} onClick={() => app.open(id, true, true)}>{PEN}</button>
+    <button data-tip="Edit" aria-label={`Edit ${name}`} onClick={() => app.open(id, true, true)}>{PEN}</button>
   </span>
 );
 /** On a touch screen, where nothing can be pointed at, a long press ticks the row. */
@@ -32,12 +32,12 @@ export function onHold(f: () => void) {
 }
 
 /** Sits in the right margin of a row, after everything else, so it does not push the number of problems aside. */
-export const Edited = () => <span className="edited" role="img" aria-label="Edited" title="Edited, not saved yet" />;
-function Flag({ app, r }: { app: App; r: OsmRelation }) {
-  const is = app.seenIssues(r.id), maybe = is.filter(i => i.severity === 'maybe'), sure = is.filter(i => i.severity !== 'maybe'), title = (l: Issue[]) => l.map(i => i.title).join('\n');
+export const Edited = () => <span className="edited" role="img" aria-label="Edited" data-tip="Edited, not saved yet" />;
+function Flag({ app, r, inPanel }: { app: App; r: OsmRelation; inPanel?: boolean }) {
+  const is = app.seenIssues(r.id, inPanel), maybe = is.filter(i => i.severity === 'maybe'), sure = is.filter(i => i.severity !== 'maybe'), title = (l: Issue[]) => l.map(i => i.title).join('\n');
   return <>
-    {maybe.length > 0 && <span className="flag maybe" title={title(maybe)}>{maybe.length}</span>}
-    {sure.length > 0 && <span className={'flag' + (worst(is) === 'blocker' ? ' stop' : '')} title={title(sure)}>{worst(is) === 'blocker' ? '!' : sure.length}</span>}
+    {maybe.length > 0 && <span className="flag maybe" data-tip={title(maybe)}>{maybe.length}</span>}
+    {sure.length > 0 && <span className={'flag' + (worst(is) === 'blocker' ? ' stop' : '')} data-tip={title(sure)}>{worst(is) === 'blocker' ? '!' : sure.length}</span>}
   </>;
 }
 
@@ -49,7 +49,7 @@ export function RouteItem({ app, r, onOpen, check, actions, plain }: { plain?: b
       {check && <input type="checkbox" aria-label={check} checked={app.checked.has(r.id)} onChange={() => app.toggleCheck(r.id)} />}
       <button aria-current={(app.selected === r.id && !app.onLine) || undefined} onClick={onOpen}><RouteLabel r={r} plain={plain} /></button>
       {actions && <Actions app={app} id={r.id} name={routeTitle(r)} />}
-      <Flag app={app} r={r} />
+      <Flag app={app} r={r} inPanel={plain} />
       {app.ds.edits.has('r' + r.id) && <Edited />}
     </div>
   );

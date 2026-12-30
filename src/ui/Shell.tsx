@@ -10,6 +10,7 @@ import { label, languageName } from './lang';
 import { RouteList } from './RouteList';
 import { DrivePanel, driveKey, PickPanel, ReroutePanel } from './Start';
 import { finish, RoutePanel } from './RoutePanel';
+import { startTips } from './tips';
 
 const UNDO = icon('M7.500 4 3.500 8l4 4M3.500 8h8.500a4.300 4.300 0 0 1 0 8.600H8'), REDO = icon('M12.500 4l4 4-4 4M16.500 8H8a4.300 4.300 0 0 0 0 8.600h4');
 // "language" from Heroicons (MIT)
@@ -29,10 +30,25 @@ function LanguageMenu({ app }: { app: App }) {
   const found = app.languages(), all = ['', ...new Set([...found, ...(app.lang ? [app.lang] : []), 'en', ...own])];
   const name = (l: string) => (l ? languageName(l) : 'Local language');
   return <>
-    <button className={'quiet icon' + (app.lang ? ' set' : '')} popoverTarget="languages" aria-label="Language of names" title={`Names in: ${name(app.lang)}`}>{LANGUAGE}</button>
+    <button className={'quiet icon' + (app.lang ? ' set' : '')} popoverTarget="languages" aria-label="Language of names" data-tip={`Language of names\n${name(app.lang)}`}>{LANGUAGE}</button>
     <div id="languages" className="menu" popover="auto" ref={menu}>
       <p>Show names in</p>
       {all.map(l => <button key={l} aria-pressed={app.lang === l} onClick={() => { app.setLanguage(l); menu.current?.hidePopover(); }}>{name(l)}{l && !found.includes(l) && <small>no names here yet</small>}</button>)}
+    </div>
+  </>;
+}
+
+/** Who is signed in: the picture from OSM, or without one the first letter of the name. */
+function Account({ app }: { app: App }) {
+  const menu = useRef<HTMLDivElement>(null), name = app.user!.name, [bad, setBad] = useState<string | null>(null), picture = app.user!.picture;
+  return <>
+    <button className="avatar" popoverTarget="account" aria-label={`Account of ${name}`} data-tip={`${name}\nSigned in to ${app.backend.name === 'sandbox' ? 'the practice server' : 'OpenStreetMap'}`}>
+      {picture && picture !== bad ? <img src={picture} alt="" referrerPolicy="no-referrer" onError={() => setBad(picture)} /> : [...name][0]?.toUpperCase()}
+    </button>
+    <div id="account" className="menu" popover="auto" ref={menu}>
+      <p>{name}</p>
+      <a href={app.profile} target="_blank" rel="noreferrer" onClick={() => menu.current?.hidePopover()}>Open OSM profile</a>
+      <button className="danger" onClick={() => { menu.current?.hidePopover(); app.logout(); }}>Log out</button>
     </div>
   </>;
 }
@@ -71,7 +87,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
     };
     const v = (view.current = (window as any).mapView = new MapView(el.current!, app, onPick, demo ? { center: [0, 0], zoom: 14 } : { center: [44.7995, 41.7151], zoom: 12.5 }, demo, p => { app.stopEdit = null; setMenu(app.tool === 'none' || app.tool === 'pick' ? p : null); }));
     v.map.on('movestart', () => setMenu(null));
-    const off = app.subscribe(() => v.render());
+    const off = app.subscribe(() => v.render()), noTips = startTips();
     const click = (e: MouseEvent) => { keys.current = { alt: e.altKey, shift: e.shiftKey }; };
     el.current!.addEventListener('mousedown', click, true);
     const key = (e: KeyboardEvent) => {
@@ -95,7 +111,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
     // Back from the sign-in page without signing in: the browser may show this page as it was left.
     const shown = () => { app.leaving = false; };
     window.addEventListener('pageshow', shown); window.addEventListener('keydown', key, true); window.addEventListener('beforeunload', leave);
-    return () => { off(); window.removeEventListener('pageshow', shown); window.removeEventListener('keydown', key, true); window.removeEventListener('beforeunload', leave); v.map.remove(); };
+    return () => { off(); noTips(); window.removeEventListener('pageshow', shown); window.removeEventListener('keydown', key, true); window.removeEventListener('beforeunload', leave); v.map.remove(); };
   }, []);
 
   const picking = app.tool === 'pick' || !!app.picked;
@@ -109,13 +125,13 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
           {app.backend.name === 'sandbox' && <span className="tag">Practice server</span>}
         </div>
         <div>
-          <button className="quiet icon" disabled={!stepBack} onClick={() => app.undo()} aria-label="Undo" title={stepBack ? `Undo: ${stepBack}` : 'Undo'}>{UNDO}</button>
-          <button className="quiet icon" disabled={!stepOn} onClick={() => app.redo()} aria-label="Redo" title={stepOn ? `Redo: ${stepOn}` : 'Redo'}>{REDO}</button>
-          <button className="main" disabled={!n} onClick={() => app.review()}>{n ? `Review ${count(n, 'change')}` : 'No changes'}</button>
+          <button className="quiet icon" disabled={!stepBack} onClick={() => app.undo()} aria-label="Undo" data-tip={stepBack ? `Undo\n${stepBack}` : 'Undo'} data-key="Ctrl + Z">{UNDO}</button>
+          <button className="quiet icon" disabled={!stepOn} onClick={() => app.redo()} aria-label="Redo" data-tip={stepOn ? `Redo\n${stepOn}` : 'Redo'} data-key="Ctrl + Shift + Z">{REDO}</button>
+          <button className="main go" disabled={!n} onClick={() => app.review()}>{n ? `Review ${count(n, 'change')}` : 'No changes'}</button>
         </div>
         <div>
-          {!demo && app.canSave && (app.user ? <button className="quiet" onClick={() => app.logout()} title="Sign out">{app.user}</button> : <button className="quiet" onClick={() => (app.canSignIn ? app.login() : app.set({ dialog: { kind: 'settings' } }))}>Log in</button>)}
-          <button className="quiet icon" onClick={() => app.set({ dialog: { kind: 'settings' } })} aria-label="Settings" title="Settings">{GEAR}</button>
+          {!demo && app.canSave && (app.user ? <Account app={app} /> : <button className="quiet" onClick={() => (app.canSignIn ? app.login() : app.set({ dialog: { kind: 'settings' } }))}>Log in</button>)}
+          <button className="quiet icon" onClick={() => app.set({ dialog: { kind: 'settings' } })} aria-label="Settings" data-tip="Settings">{GEAR}</button>
           <LanguageMenu app={app} />
         </div>
       </header>
@@ -148,7 +164,7 @@ function Fetch({ app }: { app: App }) {
   if (app.busy || app.waiting || app.reading) return (
     <div className="fetch" role="status">
       <Spinner />{app.busy ?? (app.waiting ? 'Fetching routes' : 'Fetching streets')}
-      <button className="quiet" onClick={() => app.cancel()} aria-label="Cancel" title="Cancel">✕</button>
+      <button className="quiet" onClick={() => app.cancel()} aria-label="Cancel" data-tip="Cancel">✕</button>
     </div>
   );
   if (app.tool !== 'none' || can === 'have' || can === 'soon') return null;
@@ -167,7 +183,7 @@ function ContextMenu({ app, p, close, onStop }: { app: App; p: Pick; close: () =
   const on = p.stop ?? (p.way !== undefined ? { type: 'way' as const, id: p.way } : null);
   // The pass that was clicked, or the selected one when the route uses this road more than once.
   const own = app.onLine ? [] : p.own.filter(o => o.way === p.way).map(o => o.index), pass = own.find(i => i === app.member) ?? own[0], last = app.route && traceRoute(app.ds, app.route).at(-1)?.index;
-  const item = (text: string, f: () => void, off?: string) => <button role="menuitem" disabled={!!off} title={off} onClick={() => { close(); f(); }}>{text}</button>;
+  const item = (text: string, f: () => void, off?: string) => <button role="menuitem" disabled={!!off} data-tip={off} onClick={() => { close(); f(); }}>{text}</button>;
   const walk = (e: KeyboardEvent) => {
     const all = [...el.current!.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')], i = all.indexOf(document.activeElement as HTMLButtonElement);
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]?.focus(); }
@@ -205,7 +221,7 @@ function StopEditor({ app, stop: { type, id, made }, at }: { app: App; stop: Non
         <div className="row"><button type="button" onClick={() => setAsk(null)}>Keep it</button><button type="button" className="danger" onClick={() => app.deleteStop(type, id)}>Delete everywhere</button></div>
       </> : <div className="row">
         {/* Keeps the focus in the field, so that an unfinished name is not saved on the way. */}
-        <button type="button" className="danger" disabled={ask === 'checking'} title="Delete the stop from the map, not only from a route" onMouseDown={e => e.preventDefault()} onClick={remove}>{ask === 'checking' ? <><Spinner /> Checking</> : 'Delete'}</button>
+        <button type="button" className="danger" disabled={ask === 'checking'} data-tip="Delete the stop from the map, not only from a route" onMouseDown={e => e.preventDefault()} onClick={remove}>{ask === 'checking' ? <><Spinner /> Checking</> : 'Delete'}</button>
         <button className="main">Done</button>
       </div>}
     </form>

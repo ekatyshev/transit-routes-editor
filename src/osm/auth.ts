@@ -9,10 +9,13 @@ function auth(s: Settings, singlepage = false): osmAuth {
   if (!a) cache.set(k, (a = new osmAuth({ url: SERVERS[s.server].web, apiUrl: SERVERS[s.server].api, client_id: id, redirect_uri: redirectUri(), scope: 'read_prefs write_api', singlepage })));
   return a;
 }
-export async function whoAmI(s: Settings): Promise<string | null> {
+export interface User { name: string; picture?: string }
+export async function whoAmI(s: Settings): Promise<User | null> {
   if (!s.clientId[s.server] || !auth(s).authenticated()) return null;
   const r = await auth(s).fetch(SERVERS[s.server].api + '/api/0.6/user/details.json', {});
-  return r.ok ? (await r.json()).user.display_name : null;
+  if (!r.ok) return null;
+  const { user } = await r.json();
+  return { name: user.display_name, picture: user.img?.href };
 }
 /** Turns what went wrong into words for the person. */
 function explain(e: unknown): Error {
@@ -23,7 +26,7 @@ function explain(e: unknown): Error {
   if (code === 'invalid-state') return new Error('The sign-in was started again meanwhile. Sign in once more');
   return e as Error;
 }
-export async function signIn(s: Settings): Promise<string | null> {
+export async function signIn(s: Settings): Promise<User | null> {
   try { await auth(s).authenticateAsync(); } catch (e) { throw explain(e); }
   return whoAmI(s);
 }
@@ -34,7 +37,7 @@ export async function signIn(s: Settings): Promise<string | null> {
 export const inOwnTab = () => matchMedia('(hover: none), (pointer: coarse)').matches;
 export async function leaveToSignIn(s: Settings): Promise<void> { try { await auth(s, true).authenticateAsync(); } catch (e) { throw explain(e); } }
 /** After the return from OSM. Null when the page was opened in the usual way. */
-export function finishSignIn(s: Settings): Promise<string | null> | null {
+export function finishSignIn(s: Settings): Promise<User | null> | null {
   const q = new URLSearchParams(location.search), code = q.get('code'), error = q.get('error');
   if (!code && !error) return null;
   // The code works once, so it must not stay in the address for a reload.
