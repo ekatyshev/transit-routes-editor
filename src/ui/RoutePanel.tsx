@@ -11,7 +11,7 @@ import type { Issue } from '../model/validate';
 import { editorLinks } from '../osm/backend';
 import { keyOf, type OsmRelation, type Tags } from '../osm/types';
 import { label, languageName, shown } from './lang';
-import { Badge, count, routeTitle, Spinner } from './parts';
+import { Chevron, Badge, count, routeTitle, Spinner } from './parts';
 import { Edited, onHold, RouteItem } from './RouteItem';
 
 const lineTitle = (m: OsmRelation) => shown(m.tags, 'name') ?? `Line ${m.tags?.ref ?? ''}`;
@@ -97,7 +97,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
         <button disabled={!legs.length} title="Lay roads from the end of the route with the keyboard" onClick={() => app.continueRoute()}>Continue by keyboard</button>
         <button disabled={stops.length < 2} title="Route along the roads through all stops in order. Replaces the present ways." onClick={() => app.buildPath()}>Build path from stops</button>
         {schema !== 'v2' && <button title="One route for each direction under a route_master, stops first in travel order, ways without forward and backward" onClick={() => app.convertToV2()}>Convert to PTv2</button>}
-        <button ref={moreBtn} aria-expanded={more} onClick={() => setMore(!more)}>More {more ? '▴' : '▾'}</button>
+        <button ref={moreBtn} aria-expanded={more} onClick={() => setMore(!more)}>More<Chevron up={more} /></button>
         {more && <div className="more" ref={moreMenu}>
           <button onClick={act(() => app.planOpposite())}>Create the opposite direction</button>
           <button onClick={act(() => app.duplicate())}>Duplicate as a new variant</button>

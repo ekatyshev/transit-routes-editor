@@ -163,7 +163,7 @@ try {
     // An error goes away as soon as the same is tried again.
     await p.evaluate(w => { app.askedUses.clear(); window.good = app.backend.parents; app.backend.parents = async () => { throw new Error('no answer'); }; }, 0); await again(); await p.locator('.toasts .error').waitFor();
     await st(() => { app.backend.parents = good; }); assert.equal(await again(), true); assert.equal(await p.locator('.toasts .error').count(), 0); await st(() => release()); await p.waitForFunction(() => !app.picked.checking);
-    await p.evaluate(() => { app.unpick(); }); await click(q.one.at); await p.locator('.over .uses .spinner').waitFor(); await st(() => release()); await p.waitForFunction(id => app.selected === id && !app.picked, q.one.ids[0]);
+    await p.evaluate(() => { app.unpick(); }); await click(q.one.at); await p.locator('.over .uses .spinner').waitFor(); await st(() => release()); await p.waitForFunction(() => app.picked && !app.picked.checking); assert.equal(await st(() => app.selected), null); assert.equal(await p.locator('.over li').count(), 1); await p.locator('.over li button').first().click(); await p.waitForFunction(id => app.selected === id, q.one.ids[0]);
     await p.evaluate(() => { delete app.backend.parents; app.open(null); });
   });
   await step('offers to fetch routes by zoom', async () => {

@@ -7,7 +7,7 @@ import type { Area } from '../osm/backend';
 import type { OsmRelation } from '../osm/types';
 import { shown } from './lang';
 import { ModeIcon } from './ModeIcon';
-import { Badge, count } from './parts';
+import { Badge, Chevron, count } from './parts';
 import { Actions, Edited, onHold, RouteItem } from './RouteItem';
 
 /** `covered`: another panel lies over it, so it must not take the keyboard. It stays in place to keep its scroll position. */
@@ -46,7 +46,7 @@ const List = memo(function List({ app, covered }: ListProps) {
       <section className="filter">
         <input aria-label="Filter routes" placeholder="Filter by number or name" value={app.query} onChange={e => app.set({ query: e.target.value })} />
         <div className="row">
-          {types.length > 0 ? <button className="link" aria-expanded={showModes} onClick={() => setShowModes(!showModes)}>{on === types.length ? 'All route types' : `${on} of ${count(types.length, 'type')}`} {showModes ? '▴' : '▾'}</button> : <span />}
+          {types.length > 0 ? <button className="link" aria-expanded={showModes} onClick={() => setShowModes(!showModes)}>{on === types.length ? 'All route types' : `${on} of ${count(types.length, 'type')}`}<Chevron up={showModes} /></button> : <span />}
           <label><input type="checkbox" checked={app.onlyIssues} onChange={e => app.set({ onlyIssues: e.target.checked })} />Only with problems</label>
         </div>
         {showModes && types.length > 0 && <div className="modes">{types.map(m => <button key={m.id} aria-pressed={app.modes.has(m.id)} title={count(m.routes, 'route')} style={{ '--c': m.color } as any} onClick={() => app.toggleMode(m.id)}><ModeIcon mode={m.id} />{m.label}</button>)}</div>}

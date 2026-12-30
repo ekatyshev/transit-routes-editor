@@ -59,7 +59,7 @@ export class MapView {
     const L = (id: string, source: string, type: string, paint: any, layout: any = {}, filter?: any) => m.addLayer({ id, source, type, paint, layout: { ...(type === 'line' ? { 'line-cap': 'round', 'line-join': 'round' } : {}), ...layout }, ...(filter && { filter }) } as any);
     L('base-case', 'base', 'line', { 'line-color': '#c9cdc2', 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 2, 18, ['*', 22, ['get', 'w']]] });
     L('base-line', 'base', 'line', { 'line-color': '#ffffff', 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 1, 18, ['*', 18, ['get', 'w']]] });
-    L('area', 'area', 'line', { 'line-color': '#14213d', 'line-width': 2, 'line-dasharray': [3, 2] });
+    L('area', 'area', 'line', { 'line-color': '#303240', 'line-width': 2, 'line-dasharray': [3, 2] });
     // Everything is drawn in solid colours: see-through lines blend where they cross or lie over each other.
     L('roads', 'roads', 'line', { 'line-color': ROADS, 'line-width': byZoom(1, 3) });
     L('routes', 'routes', 'line', { 'line-color': OTHERS, 'line-width': byZoom(1.5, 4) });
@@ -73,25 +73,27 @@ export class MapView {
     L('sel-arrow', 'sel', 'symbol', { 'icon-color': '#fff' }, { 'icon-image': 'arrow', 'symbol-placement': 'line', 'symbol-spacing': 90, 'icon-size': SIZE, 'icon-offset': ['interpolate', ['linear'], ['zoom'], 11, ['literal', [0, 0]], 14, ['array', 'number', 2, ['get', 's14']], 18, ['array', 'number', 2, ['get', 's18']]], 'icon-allow-overlap': true, 'icon-rotation-alignment': 'map' });
     m.setLayerZoomRange('sel-arrow', 14, 24);
     L('gaps', 'gaps', 'line', { 'line-color': '#d00000', 'line-width': 3, 'line-dasharray': [1, 2] });
-    L('stops', 'stops', 'circle', { 'circle-radius': byZoom(2, 6), 'circle-color': ['case', ['get', 'platform'], '#fff', '#14213d'], 'circle-stroke-color': '#14213d', 'circle-stroke-width': 1.8 });
+    L('stops', 'stops', 'circle', { 'circle-radius': byZoom(2, 6), 'circle-color': ['case', ['get', 'platform'], '#fff', '#303240'], 'circle-stroke-color': '#303240', 'circle-stroke-width': 1.8 });
     // Circle and number are one picture, so that a stop lying over another one covers its number as well.
-    L('selstops', 'selstops', 'circle', { 'circle-radius': ['case', ['get', 'active'], 7, 4.5], 'circle-color': ['case', ['get', 'active'], '#ffc93c', ['get', 'color']] });
-    m.setLayerZoomRange('selstops', 0, NUMBERS);
+    // From afar the same marks as below, without numbers: the picked stop is yellow inside a ring of the route's colour.
+    L('selstops', 'selstops', 'circle', { 'circle-radius': ['case', ['get', 'active'], 8.5, 4.5], 'circle-color': ['get', 'color'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.25 }, { 'circle-sort-key': ['get', 'over'] });
+    L('selstops-on', 'selstops', 'circle', { 'circle-radius': 6, 'circle-color': '#ffc93c' }, {}, ['get', 'active']);
+    for (const l of ['selstops', 'selstops-on']) m.setLayerZoomRange(l, 0, NUMBERS);
     L('selstops-n', 'selstops', 'symbol', {}, { 'icon-image': ['get', 'mark'], 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'symbol-sort-key': ['get', 'over'] });
     m.setLayerZoomRange('selstops-n', NUMBERS, 24);
     // Laying a route: what is laid, each direction up to the nearest intersection, dotted on to where routes turn.
     const part = (k: string) => ['==', ['get', 'part'], k];
-    L('drive-far', 'drive', 'line', { 'line-color': '#14213d', 'line-width': byZoom(3, 5), 'line-dasharray': [0.1, 2] }, {}, part('far'));
+    L('drive-far', 'drive', 'line', { 'line-color': '#303240', 'line-width': byZoom(3, 5), 'line-dasharray': [0.1, 2] }, {}, part('far'));
     L('drive-near-case', 'drive', 'line', { 'line-color': '#fff', 'line-width': byZoom(6, 10) }, {}, part('near'));
-    L('drive-near', 'drive', 'line', { 'line-color': '#14213d', 'line-width': byZoom(3.5, 6) }, {}, part('near'));
-    L('drive-pts', 'drivepts', 'circle', { 'circle-radius': ['match', ['get', 'kind'], 'minor', 4, 'pass', 5.5, 'near', 7, 'busy', 8, 'far', 14, 9], 'circle-color': ['match', ['get', 'kind'], 'head', ['get', 'color'], 'busy', '#ffc93c', 'far', '#ffc93c', '#fff'], 'circle-stroke-color': ['match', ['get', 'kind'], 'head', '#fff', '#14213d'], 'circle-stroke-width': ['match', ['get', 'kind'], 'minor', 1.5, 2.5] });
-    L('drive-turns', 'drivepts', 'symbol', { 'text-color': '#14213d' }, { 'text-field': ['concat', '⇧', ['get', 'key']], 'text-size': 14, 'text-font': ['Overpass Variable', 'sans-serif'], 'text-allow-overlap': true }, ['==', ['get', 'kind'], 'far']);
-    L('drive-keys', 'drivekeys', 'circle', { 'circle-radius': 14, 'circle-color': '#14213d', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 });
+    L('drive-near', 'drive', 'line', { 'line-color': '#303240', 'line-width': byZoom(3.5, 6) }, {}, part('near'));
+    L('drive-pts', 'drivepts', 'circle', { 'circle-radius': ['match', ['get', 'kind'], 'minor', 4, 'pass', 5.5, 'near', 7, 'busy', 8, 'far', 14, 9], 'circle-color': ['match', ['get', 'kind'], 'head', ['get', 'color'], 'busy', '#ffc93c', 'far', '#ffc93c', '#fff'], 'circle-stroke-color': ['match', ['get', 'kind'], 'head', '#fff', '#303240'], 'circle-stroke-width': ['match', ['get', 'kind'], 'minor', 1.5, 2.5] });
+    L('drive-turns', 'drivepts', 'symbol', { 'text-color': '#303240' }, { 'text-field': ['concat', '⇧', ['get', 'key']], 'text-size': 14, 'text-font': ['Overpass Variable', 'sans-serif'], 'text-allow-overlap': true }, ['==', ['get', 'kind'], 'far']);
+    L('drive-keys', 'drivekeys', 'circle', { 'circle-radius': 14, 'circle-color': '#303240', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 });
     L('drive-keys-n', 'drivekeys', 'symbol', { 'text-color': '#ffc93c' }, { 'text-field': ['get', 'key'], 'text-size': 16, 'text-font': ['Overpass Variable', 'sans-serif'], 'text-allow-overlap': true });
-    L('splitpts', 'splitpts', 'circle', { 'circle-radius': ['case', ['get', 'junction'], 9, 5], 'circle-color': ['case', ['get', 'junction'], '#ffc93c', '#fff'], 'circle-stroke-color': '#14213d', 'circle-stroke-width': 2 });
+    L('splitpts', 'splitpts', 'circle', { 'circle-radius': ['case', ['get', 'junction'], 9, 5], 'circle-color': ['case', ['get', 'junction'], '#ffc93c', '#fff'], 'circle-stroke-color': '#303240', 'circle-stroke-width': 2 });
     this.ready = true;
     // Marks drawn before the font has arrived are drawn again.
-    document.fonts.load(FONT, '0123456789').then(() => { for (const id of this.marks) { const [, n, color, radius] = id.split(' '); m.updateImage(id, stopMark(n, color, Number(radius))); } }, () => {});
+    document.fonts.load(FONT, '0123456789').then(() => { for (const id of this.marks) { const [, n, color, on] = id.split(' '); m.updateImage(id, stopMark(n, color, !!on)); } }, () => {});
 
     const near = (p: { x: number; y: number }, layers: string[], r: number) => m.queryRenderedFeatures([[p.x - r, p.y - r], [p.x + r, p.y + r]], { layers });
     m.on('click', e => {
@@ -234,9 +236,9 @@ export class MapView {
   }
   private marks = new Set<string>();
   /** The name of a picture of a stop: a filled circle with its number. Drawn when it is needed for the first time. */
-  private mark(n: string, color: string, radius: number): string {
-    const id = `stop ${n} ${color} ${radius}`;
-    if (!this.marks.has(id)) { this.marks.add(id); if (this.map.hasImage(id)) this.map.removeImage(id); this.map.addImage(id, stopMark(n, color, radius), { pixelRatio: MARK }); }
+  private mark(n: string, color: string, on: boolean): string {
+    const id = `stop ${n} ${color} ${on ? 'on' : ''}`;
+    if (!this.marks.has(id)) { this.marks.add(id); if (this.map.hasImage(id)) this.map.removeImage(id); this.map.addImage(id, stopMark(n, color, on), { pixelRatio: MARK }); }
     return id;
   }
   private renderSelected() {
@@ -248,7 +250,7 @@ export class MapView {
       if (cut.length > 1) this.put('range', [line(cut, {})]);
       const p = app.picked;
       if (ask.length) this.put('range', ask); else if (p) this.put('range', p.type === 'way' && wayCoords(ds, p.id).length > 1 ? [line(wayCoords(ds, p.id), {})] : []);
-      if (p && p.type !== 'way') this.put('selstops', [point(p.at, { mark: this.mark('', '#ffc93c', 13), over: 0, index: -1, type: p.type, ref: p.id, active: true })]);
+      if (p && p.type !== 'way') this.put('selstops', [point(p.at, { mark: this.mark('', NEUTRAL, true), color: NEUTRAL, over: 0, index: -1, type: p.type, ref: p.id, active: true })]);
       return;
     }
     const color = colorOf(r.tags), legs = traceRoute(ds, r), side = app.leftHand ? -1 : 1, gaps: any[] = [];
@@ -269,16 +271,18 @@ export class MapView {
     this.put('selstops', servedStops(ds, r).flatMap((s, i) => {
       if (!s.at) return [];
       const active = s.entries.some(e => e.index === app.member);
-      return [point(s.at, { mark: active ? this.mark(String(i + 1), '#ffc93c', 13) : this.mark(String(i + 1), color, 11), over: active ? 1e6 : i, color, index: s.entries[0].index, type: s.entries[0].member.type, ref: s.entries[0].member.ref, active })];
+      return [point(s.at, { mark: this.mark(String(i + 1), color, active), over: active ? 1e6 : i, color, index: s.entries[0].index, type: s.entries[0].member.type, ref: s.entries[0].member.ref, active })];
     }));
   }
 }
 const MARK = 3, FONT = '750 11px "Overpass Variable"';
-function stopMark(n: string, color: string, radius: number) {
-  const s = radius * 2 * MARK, c = document.createElement('canvas'); c.width = c.height = s;
+/** A disc in the route's colour with a thin white border, as the route line has. The picked stop is yellow with a ring of that colour. */
+function stopMark(n: string, color: string, on: boolean) {
+  const radius = on ? 14.5 : 12.5, s = radius * 2 * MARK, c = document.createElement('canvas'); c.width = c.height = s;
   const x = c.getContext('2d')!, gap = 0.4; x.scale(MARK, MARK);
-  x.fillStyle = color; x.beginPath(); x.arc(radius, radius, radius, 0, Math.PI * 2); x.fill();
-  x.font = `${FONT}, sans-serif`; x.fillStyle = inkOn(color); x.textBaseline = 'alphabetic';
+  const disc = (r: number, c: string) => { x.fillStyle = c; x.beginPath(); x.arc(radius, radius, r, 0, Math.PI * 2); x.fill(); };
+  disc(radius, '#fff'); disc(radius - 1.5, color); if (on) disc(radius - 4.5, '#ffc93c');
+  x.font = `${FONT}, sans-serif`; x.fillStyle = inkOn(on ? '#ffc93c' : color); x.textBaseline = 'alphabetic';
   // Digit by digit, because not every browser can space letters on a canvas.
   const w = [...n].map(d => x.measureText(d).width), box = x.measureText('0');
   let at = radius - (w.reduce((a, b) => a + b, 0) + gap * (n.length - 1)) / 2;

@@ -599,10 +599,10 @@ export class App {
   }
   /** When OSM was last asked what uses a road or stop. The answer is good for a minute, or until a route there is saved. */
   private askedUses = new Map<string, number>();
-  /** On a road clicked with no tool on a single route is opened at once, but only when OSM knows of no other. */
+  /** Look at a road or stop: the routes that use it are listed on the left, however many there are. */
   async pick(type: OsmElement['type'], id: number, at: LonLat) {
     this.suit(type, id);
-    const p: Picked = (this.picked = { type, id, at, routes: [], checking: Date.now() - (this.askedUses.get(keyOf(type, id)) ?? 0) > 60000 }), straight = type === 'way' && this.tool === 'none' && !this.editing, ds = this.ds;
+    const p: Picked = (this.picked = { type, id, at, routes: [], checking: Date.now() - (this.askedUses.get(keyOf(type, id)) ?? 0) > 60000 }), ds = this.ds;
     this.retry('pick');
     const using = () => { p.routes = this.ds.parents(type, id).filter(r => isRoute(r.tags)).map(r => r.id); this.list(p.routes); };
     using(); this.emit();
@@ -614,7 +614,6 @@ export class App {
     }
     catch (e) { p.failed = true; if (this.picked === p) this.say(`Could not check which routes use it: ${(e as Error).message}`, 'error', 'pick'); }
     p.checking = false;
-    if (straight && !p.failed && this.picked === p && p.routes.length === 1) return this.open(p.routes[0]);
     this.emit();
   }
   /** A click on a stop or road with no tool on: to the open route, or else a look at what uses it. */

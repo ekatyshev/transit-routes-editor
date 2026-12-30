@@ -12,7 +12,7 @@ const lum = (hex: string) => {
   const [r, g, b] = [0, 2, 4].map(i => { const v = parseInt(h.slice(i, i + 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 };
-export const inkOn = (hex: string) => (lum(hex) > 0.3 ? '#14213d' : '#fff');
+export const inkOn = (hex: string) => (lum(hex) > 0.3 ? '#303240' : '#fff');
 export function Badge({ r }: { r: OsmRelation }) {
   const c = colorOf(r.tags);
   return <span className="badge" style={{ background: c, color: inkOn(c), boxShadow: lum(c) > 0.85 ? 'inset 0 0 0 1px #b9c0cc' : undefined }} title={modeOf(r.tags).label} data-mode={modeOf(r.tags).id}><ModeIcon mode={modeOf(r.tags).id} /><span>{r.tags?.ref || '–'}</span></span>;
@@ -34,5 +34,6 @@ export function Modal({ title, onClose, children, foot, wide, side }: { side?: b
 }
 /** The only sign of loading in the app. */
 export const Spinner = () => <i className="spinner" aria-hidden="true" />;
+export const Chevron = ({ up }: { up: boolean }) => <svg className="chev" viewBox="0 0 12 12" aria-hidden="true"><path d={up ? 'M3 7.500l3-3 3 3' : 'M3 4.500l3 3 3-3'} /></svg>;
 export const icon = (d: string, size = 20) => <svg viewBox={`0 0 ${size} ${size}`} width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
 export const count = (n: number, one: string, many = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : many}`;
