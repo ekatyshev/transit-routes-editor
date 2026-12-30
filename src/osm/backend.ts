@@ -48,6 +48,8 @@ export interface Backend {
   full(relation: number): Promise<Incoming[]>;
   current(keys: { nodes?: number[]; ways?: number[]; relations?: number[] }): Promise<Incoming[]>;
   parents(type: 'way' | 'relation' | 'node', id: number): Promise<Incoming[]>;
+  /** The ways a point is part of. */
+  waysOf(node: number): Promise<Incoming[]>;
   upload(osc: (changeset: number) => string, tags: Record<string, string>, signed: SignedFetch): Promise<{ changeset: number; rows: DiffRow[] }>;
 }
 
@@ -196,6 +198,7 @@ export class LiveBackend implements Backend {
     for (const j of jobs) out.push(...(await this.get(j)).elements);
     return out;
   }
+  async waysOf(node: number) { return node < 0 ? [] : ((await this.get(`/node/${node}/ways.json`)).elements as Incoming[]); }
   async parents(type: 'way' | 'relation' | 'node', id: number) { return id < 0 ? [] : ((await this.get(`/${type}/${id}/relations.json`)).elements as Incoming[]); }
 
   async upload(osc: (c: number) => string, tags: Record<string, string>, signed: SignedFetch) {

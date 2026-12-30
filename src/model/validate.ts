@@ -6,8 +6,12 @@ import { FALLBACK, modeOf } from './modes';
 import { countGaps, planTurn, repairOrder, stopPositions, stopsFirst } from './paths';
 import { onewayFor, traceLine, traceRoute } from './trace';
 
-/** `blocker` is only for things the OSM API itself refuses. Everything else is advice and never stops an upload. */
-export type Severity = 'blocker' | 'warning' | 'hint';
+/**
+ * `blocker` is only for things the OSM API itself refuses. Everything else is advice and never stops an upload.
+ * `problem` is certainly wrong in the relation. `maybe` can be right as it is, or cannot be put right in a route
+ * relation, such as a bus going against one-way where the road lacks the tag that allows it. Those are hidden until asked for.
+ */
+export type Severity = 'blocker' | 'problem' | 'maybe';
 export interface Issue {
   code: string; severity: Severity; title: string; detail?: string;
   /** Positions in relation.members this is about. */
@@ -43,60 +47,60 @@ export function validateRoute(ds: Dataset, r: OsmRelation): Issue[] {
 
   // Members
   const gone = at(i => ds.isDeleted(keyOf(r.members[i].type, r.members[i].ref)));
-  if (gone.length) out.push({ code: 'deleted', severity: 'warning', title: `${plural(gone.length, 'member')} no longer in OSM`, members: gone, fix: { label: 'Remove them', run: tx => tx.members(r.id, ms => ms.filter((_, i) => !gone.includes(i))) } });
+  if (gone.length) out.push({ code: 'deleted', severity: 'problem', title: `${plural(gone.length, 'member')} no longer in OSM`, members: gone, fix: { label: 'Remove them', run: tx => tx.members(r.id, ms => ms.filter((_, i) => !gone.includes(i))) } });
 
   const legs = traceRoute(ds, r), known = legs.filter(l => !l.missing);
   if (schema === 'v1') {
-    out.push({ code: 'v1', severity: 'hint', title: 'Both directions in one relation (PTv1)', detail: 'You can edit it as it is, or press Convert to PTv2.' });
+    out.push({ code: 'v1', severity: 'maybe', title: 'Both directions in one relation (PTv1)', detail: 'You can edit it as it is, or press Convert to PTv2.' });
   } else {
     const gaps = legs.filter(l => l.gapBefore);
     if (gaps.length) {
       const repair = repairOrder(ds, r);
       out.push({
-        code: 'gaps', severity: 'warning', title: plural(gaps.length, 'gap') + ' in the path', members: gaps.map(l => l.index),
+        code: 'gaps', severity: 'problem', title: plural(gaps.length, 'gap') + ' in the path', members: gaps.map(l => l.index),
         detail: legs.some((l, i) => l.gapBefore && planTurn(ds, r, i)) ? 'The route turns off partway along a road, so the road has to be split there.' : undefined,
         ...(repair && { bulk: repair.complete, fix: { label: repair.label, run: tx => tx.members(r.id, ms => stopsFirst(ds, ms, repair.ways)) } }),
       });
     }
     const wrong = known.filter(l => { const o = onewayFor(ds.way(l.way)?.tags, mode.rail); return o !== 0 && o !== l.dir; });
-    if (wrong.length) out.push({ code: 'oneway', severity: 'warning', title: `${plural(wrong.length, 'way')} travelled against one-way`, members: wrong.map(l => l.index) });
+    if (wrong.length) out.push({ code: 'oneway', severity: 'maybe', title: `${plural(wrong.length, 'way')} travelled against one-way`, members: wrong.map(l => l.index) });
 
     const firstPath = cls.indexOf('path'), late = at(i => firstPath >= 0 && i > firstPath && (cls[i] === 'stop' || cls[i] === 'platform'));
-    if (late.length) out.push({ code: 'order', severity: 'hint', bulk: true, title: `${plural(late.length, 'stop')} listed after the ways`, members: late, fix: { label: 'Move stops to the top', run: tx => tx.members(r.id, ms => stopsFirst(ds, ms)) } });
+    if (late.length) out.push({ code: 'order', severity: 'maybe', bulk: true, title: `${plural(late.length, 'stop')} listed after the ways`, members: late, fix: { label: 'Move stops to the top', run: tx => tx.members(r.id, ms => stopsFirst(ds, ms)) } });
 
     const roles = at(i => cls[i] !== 'other' && !!ds.get(keyOf(r.members[i].type, r.members[i].ref)) && canonicalRole(ds, r.members[i]) !== r.members[i].role);
-    if (roles.length) out.push({ code: 'roles', severity: 'hint', bulk: schema === 'v2', title: `${plural(roles.length, 'member')} with an unusual role`, members: roles, fix: { label: 'Set standard roles', run: tx => tx.members(r.id, ms => ms.map((m, i) => (roles.includes(i) ? { ...m, role: canonicalRole(ds, m) } : m))) } });
+    if (roles.length) out.push({ code: 'roles', severity: 'maybe', bulk: schema === 'v2', title: `${plural(roles.length, 'member')} with an unusual role`, members: roles, fix: { label: 'Set standard roles', run: tx => tx.members(r.id, ms => ms.map((m, i) => (roles.includes(i) ? { ...m, role: canonicalRole(ds, m) } : m))) } });
 
     if (known.length && !countGaps(legs) && known.length === legs.length) {
       const stops = servedStops(ds, r), line = traceLine(ds, legs), pos = stopPositions(line, stops);
       const far = pos.flatMap((p, i) => (stops[i].at && p.along === null ? [i] : []));
-      if (far.length) out.push({ code: 'far', severity: 'warning', title: `${plural(far.length, 'stop')} away from the path`, detail: far.slice(0, 3).map(i => `${stops[i].name || 'Unnamed stop'}, ${Math.round(pos[i].d)} m`).join('; '), members: far.map(i => stops[i].entries[0].index) });
+      if (far.length) out.push({ code: 'far', severity: 'maybe', title: `${plural(far.length, 'stop')} away from the path`, detail: far.slice(0, 3).map(i => `${stops[i].name || 'Unnamed stop'}, ${Math.round(pos[i].d)} m`).join('; '), members: far.map(i => stops[i].entries[0].index) });
       const jumbled = pos.flatMap((p, i) => (!p.inOrder ? [i] : []));
       if (jumbled.length) {
         const order = stops.map((s, i) => ({ s, along: pos[i].along ?? (i ? pos[i - 1].along : 0) ?? 0 })).sort((a, b) => a.along - b.along);
-        out.push({ code: 'jumbled', severity: 'warning', title: `${plural(jumbled.length, 'stop')} out of order`, members: jumbled.map(i => stops[i].entries[0].index), detail: jumbled.slice(0, 3).map(i => stops[i].name || 'Unnamed stop').join('; '),
+        out.push({ code: 'jumbled', severity: 'problem', title: `${plural(jumbled.length, 'stop')} out of order`, members: jumbled.map(i => stops[i].entries[0].index), detail: jumbled.slice(0, 3).map(i => stops[i].name || 'Unnamed stop').join('; '),
           fix: { label: 'Order along the path', run: tx => tx.members(r.id, ms => { const o = order.flatMap(x => x.s.entries.map(e => ms[e.index])), rest = ms.filter(m => !o.includes(m)); return stopsFirst(ds, [...o, ...rest]); }) } });
       }
     }
   }
-  if (!cls.includes('path')) out.push({ code: 'nopath', severity: 'hint', title: 'No ways yet', detail: cls.some(c => c !== 'other') ? 'Build the path from the stops.' : undefined });
-  if (!cls.some(c => c === 'stop' || c === 'platform')) out.push({ code: 'nostops', severity: 'hint', title: 'No stops yet' });
+  if (!cls.includes('path')) out.push({ code: 'nopath', severity: 'maybe', title: 'No ways yet', detail: cls.some(c => c !== 'other') ? 'Build the path from the stops.' : undefined });
+  if (!cls.some(c => c === 'stop' || c === 'platform')) out.push({ code: 'nostops', severity: 'maybe', title: 'No stops yet' });
 
   // Tags
-  if (mode === FALLBACK) out.push({ code: 'mode', severity: 'warning', title: `Unknown route type “${t.route ?? ''}”` });
-  if (!t.ref) out.push({ code: 'ref', severity: 'hint', title: 'No route number (ref)' });
-  if (schema === 'v2' && t['public_transport:version'] !== '2') out.push({ code: 'version', severity: 'hint', bulk: true, title: 'Not marked as PTv2', fix: { label: 'Add public_transport:version=2', run: setTag(r, x => { x['public_transport:version'] = '2'; }) } });
-  if (t.color && !t.colour) out.push({ code: 'color', severity: 'hint', bulk: true, title: 'Uses color instead of colour', fix: { label: 'Rename to colour', run: setTag(r, x => { x.colour = x.color; delete x.color; }) } });
+  if (mode === FALLBACK) out.push({ code: 'mode', severity: 'problem', title: `Unknown route type “${t.route ?? ''}”` });
+  if (!t.ref) out.push({ code: 'ref', severity: 'maybe', title: 'No route number (ref)' });
+  if (schema === 'v2' && t['public_transport:version'] !== '2') out.push({ code: 'version', severity: 'maybe', bulk: true, title: 'Not marked as PTv2', fix: { label: 'Add public_transport:version=2', run: setTag(r, x => { x['public_transport:version'] = '2'; }) } });
+  if (t.color && !t.colour) out.push({ code: 'color', severity: 'maybe', bulk: true, title: 'Uses color instead of colour', fix: { label: 'Rename to colour', run: setTag(r, x => { x.colour = x.color; delete x.color; }) } });
   if (schema !== 'v1') {
     const stops = servedStops(ds, r), a = stops[0]?.name, b = stops.at(-1)?.name;
-    if ((!t.from && a) || (!t.to && b)) out.push({ code: 'fromto', severity: 'hint', bulk: true, title: 'From or to is missing', fix: { label: 'Take them from the end stops', run: setTag(r, x => { x.from ||= a ?? ''; x.to ||= b ?? ''; if (!x.from) delete x.from; if (!x.to) delete x.to; }) } });
+    if ((!t.from && a) || (!t.to && b)) out.push({ code: 'fromto', severity: 'maybe', bulk: true, title: 'From or to is missing', fix: { label: 'Take them from the end stops', run: setTag(r, x => { x.from ||= a ?? ''; x.to ||= b ?? ''; if (!x.from) delete x.from; if (!x.to) delete x.to; }) } });
     if (!t.name && t.from && t.to) {
       const like = (masterOf(ds, r.id)?.members ?? []).map(m => ds.relation(m.ref)?.tags).find(x => x?.name && x.route === t.route), name = autoName(t, like, masterOf(ds, r.id)?.tags?.name);
-      out.push({ code: 'name', severity: 'hint', title: 'No name', detail: name, fix: { label: 'Use this name', run: setTag(r, x => { x.name = name; }) } });
+      out.push({ code: 'name', severity: 'maybe', title: 'No name', detail: name, fix: { label: 'Use this name', run: setTag(r, x => { x.name = name; }) } });
     }
-    if (!masterOf(ds, r.id)) out.push({ code: 'master', severity: 'hint', title: 'Not in a route_master', fix: { label: 'Create one', run: tx => { createMaster(tx, [r.id]); } } });
+    if (!masterOf(ds, r.id)) out.push({ code: 'master', severity: 'maybe', title: 'Not in a route_master', fix: { label: 'Create one', run: tx => { createMaster(tx, [r.id]); } } });
   }
-  const rank = { blocker: 0, warning: 1, hint: 2 };
+  const rank = { blocker: 0, problem: 1, maybe: 2 };
   return out.sort((x, y) => rank[x.severity] - rank[y.severity]);
 }
 export type IssueLevel = Severity | 'none';

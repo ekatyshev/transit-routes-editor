@@ -1,7 +1,7 @@
 import { useRef, type MouseEvent, type TouchEvent } from 'react';
 import type { App } from '../app';
 import { modeOf } from '../model/modes';
-import { worst } from '../model/validate';
+import { worst, type Issue } from '../model/validate';
 import type { OsmRelation } from '../osm/types';
 import { shown } from './lang';
 import { Badge, icon, routeTitle } from './parts';
@@ -34,8 +34,11 @@ export function onHold(f: () => void) {
 /** Sits in the right margin of a row, after everything else, so it does not push the number of problems aside. */
 export const Edited = () => <span className="edited" role="img" aria-label="Edited" title="Edited, not saved yet" />;
 function Flag({ app, r }: { app: App; r: OsmRelation }) {
-  const is = app.issuesOf(r.id), w = worst(is), warnings = is.filter(i => i.severity === 'warning');
-  return w === 'warning' ? <span className="flag" title={warnings.map(i => i.title).join('\n')}>{warnings.length}</span> : w === 'blocker' ? <span className="flag stop" title={is[0].title}>!</span> : null;
+  const is = app.seenIssues(r.id), maybe = is.filter(i => i.severity === 'maybe'), sure = is.filter(i => i.severity !== 'maybe'), title = (l: Issue[]) => l.map(i => i.title).join('\n');
+  return <>
+    {maybe.length > 0 && <span className="flag maybe" title={title(maybe)}>{maybe.length}</span>}
+    {sure.length > 0 && <span className={'flag' + (worst(is) === 'blocker' ? ' stop' : '')} title={title(sure)}>{worst(is) === 'blocker' ? '!' : sure.length}</span>}
+  </>;
 }
 
 /** A route to open: one line, highlighted on the map while pointed at. With `check` it can be ticked, with `actions` it has buttons, and `plain` leaves out the badge where the panel already shows it. */

@@ -4,6 +4,7 @@ import { buildFlow, Driver, drivenPath, type Choice } from './model/drive';
 import { applyV2, autoName, createMaster, createOpposite, duplicateRoute, isOneDirection, masterOf, matchOpposite, normaliseV2, planV2, type Match } from './model/create';
 import { classify, isPlatformTags, isStopTags, memberName, memberPoint, servedStops, stopEntries } from './model/members';
 import { colorOf, isRoute, modeOf, MODES } from './model/modes';
+import { deleteStop } from './model/stops';
 import { syncTags, variantsOf } from './model/sync';
 import { learnRules, nameParts, PLAIN, setNameRules, type NameRule } from './model/names';
 import { appendPath, applyGap, applySegment, countGaps, cutsFor, moveMember, planGap, planSegment, planTurn, realisePath, removeMembers, setPath, stopInsertIndex, wayInsertIndex, type SegmentPlan } from './model/paths';
@@ -54,6 +55,10 @@ export class App {
   modes = new Set(MODES.map(m => m.id));
   query = '';
   onlyIssues = false;
+  /** Things that may be wrong are shown too, not only what certainly is. */
+  showMaybe = store.get<boolean>('maybe') ?? false;
+  /** The stop whose name is being edited, and whether it was just made. */
+  stopEdit: { type: OsmElement['type']; id: number; at: LonLat; made?: boolean } | null = null;
   area: Area | null = null;
   leftHand = false;
   /** Language of the names shown, '' for the local one. */
@@ -120,7 +125,7 @@ export class App {
   subscribe = (f: () => void) => { this.subs.add(f); return () => { this.subs.delete(f); }; };
   snapshot = () => this.version;
   emit() { this.version++; this.subs.forEach(f => f()); }
-  set(p: Partial<Pick<App, 'query' | 'onlyIssues' | 'leftHand' | 'member' | 'chosen' | 'hover' | 'dialog'>>) { Object.assign(this, p); if (p.member != null) this.onLine = false; this.emit(); }
+  set(p: Partial<Pick<App, 'query' | 'onlyIssues' | 'leftHand' | 'member' | 'chosen' | 'hover' | 'dialog' | 'stopEdit'>>) { Object.assign(this, p); if (p.member != null) this.onLine = false; this.emit(); }
 
   say(text: string, tone: Toast['tone'] = 'info') {
     const id = ++this.toastId;
@@ -223,9 +228,11 @@ export class App {
     return this.listed.map(i => this.ds.relation(i)).filter((r): r is OsmRelation => !!r)
       .filter(r => this.shows(r))
       .filter(r => { if (!words.length) return true; const t = r.tags ?? {}, s = [t.ref, r.id, ...[t, masterOf(this.ds, r.id)?.tags ?? {}].flatMap(t => Object.entries(t)).flatMap(([k, v]) => (/^(name|from|to|operator|network)(:|$)/.test(k) ? [v] : []))].join(' ').toLowerCase(); return words.every(w => s.includes(w)); })
-      .filter(r => !this.onlyIssues || ['warning', 'blocker'].includes(worst(this.issuesOf(r.id))))
+      .filter(r => !this.onlyIssues || this.seenIssues(r.id).length > 0)
       .sort((a, b) => (a.tags?.ref ?? '\uffff').localeCompare(b.tags?.ref ?? '\uffff', undefined, { numeric: true }) || (a.tags?.name ?? '').localeCompare(b.tags?.name ?? ''));
   }
+  setMaybe(on: boolean) { this.showMaybe = on; store.set('maybe', on); this.emit(); }
+  seenIssues(id: number): Issue[] { return this.issuesOf(id).filter(i => this.showMaybe || i.severity !== 'maybe'); }
   issuesOf(id: number): Issue[] {
     const c = this.issues.get(id), r = this.ds.relation(id);
     if (!r) return [];
@@ -273,7 +280,7 @@ export class App {
   /** Opens a route to look at, or with `edit` to change it. The one being edited stays so when it is opened again. */
   async open(id: number | null, zoom = false, edit = false) {
     if (edit) this.editId = id; else if (this.editId !== id) this.editId = null;
-    this.selected = id; this.member = null; this.chosen = new Set(); this.hover = null; this.onLine = false;
+    this.selected = id; this.member = null; this.chosen = new Set(); this.hover = null; this.onLine = false; this.stopEdit = null;
     if (['pick', 'drive', 'split'].includes(this.tool) || id === null) this.leaveTool();
     this.picked = null;
     if (id === null) return this.emit();
@@ -689,12 +696,41 @@ export class App {
       return ref;
     });
   }
-  /** Part of the same step, so that one Undo takes the stop back. */
-  nameNewStop(id: number, name: string) {
-    const n = this.ds.node(id);
-    if (!n || (n.tags?.name ?? '') === name) return;
-    const joined = this.ds.past.at(-1)?.label === 'New stop' && !this.ds.past.at(-1)!.before.has('n' + id);
-    return this.edit([], joined ? 'New stop' : 'Name stop', tx => tx.tags('node', id, ({ name: _, ...t }) => (name ? { ...t, name } : t)), joined);
+  /** Open the editor of a stop that exists, whether or not it is in the open route. */
+  editStop(type: OsmElement['type'], id: number) {
+    const at = memberPoint(this.ds, { type, ref: id, role: '' });
+    if (!at) return this.say('This stop is not downloaded yet');
+    this.stopEdit = { type, id, at }; this.emit();
+    const b = this.view().bbox;
+    if (at[0] < b[0] || at[0] > b[2] || at[1] < b[1] || at[1] > b[3]) this.flyTo(at);
+  }
+  /** What else uses a stop, asked from the OSM database, since what is loaded may not show it all. Undefined when that failed. */
+  async stopUses(type: OsmElement['type'], id: number): Promise<{ inRoad: boolean; others: string } | undefined> {
+    const ds = this.ds;
+    try {
+      if (id > 0) {
+        const got = await Promise.all([this.backend.current({ [`${type}s`]: [id] }), this.backend.parents(type, id), type === 'node' ? this.backend.waysOf(id) : []]);
+        for (const els of got) ds.load(els, 'api');
+      }
+    } catch (e) { this.say(`Could not check what uses this stop, so it was not deleted: ${(e as Error).message}`, 'error'); return undefined; }
+    if (ds !== this.ds) return undefined;
+    this.emit();
+    const own = this.editing ? this.selected : null;
+    return { inRoad: ([...ds.all('way')] as OsmWay[]).some(w => type === 'node' && w.nodes.includes(id)), others: usesOf(ds.parents(type, id).filter(r => r.id !== own)) };
+  }
+  async deleteStop(type: OsmElement['type'], id: number) {
+    const name = nameOf(type, this.ds.get(keyOf(type, id))?.tags);
+    const how = await this.edit(this.ds.parents(type, id).map(r => r.id), 'Delete stop', tx => deleteStop(tx, type, id));
+    if (!how) return;
+    this.stopEdit = null; this.set({ member: null, chosen: new Set() });
+    this.say(`Deleted ${name}${how === 'untagged' ? '. Its point stays, because it is part of a road' : ''}. Nothing changes in OSM until you save`);
+  }
+  /** `names` holds name, name:en and so on. For a new stop it is part of the same step, so that one Undo takes the stop back. */
+  nameStop(type: OsmElement['type'], id: number, names: Tags) {
+    const n = this.ds.get(keyOf(type, id));
+    if (!n || Object.entries(names).every(([k, v]) => (n.tags?.[k] ?? '') === v)) return;
+    const joined = this.ds.past.at(-1)?.label === 'New stop' && !this.ds.past.at(-1)!.before.has(keyOf(type, id)) && id < 0;
+    return this.edit([], joined ? 'New stop' : 'Name stop', tx => tx.tags(type, id, t => Object.fromEntries(Object.entries({ ...t, ...names }).filter(([k, v]) => v || !(k in names)))), joined);
   }
   /** Beside a track a new stop belongs to its trains or trams, anywhere else to buses. */
   private modeNear(at: LonLat) {
@@ -1017,7 +1053,7 @@ export class App {
 const nameOf = (type: OsmElement['type'], t?: Tags) => label(t) ?? (type === 'way' ? 'an unnamed road' : 'an unnamed stop');
 /** "3 routes, 1 turn restriction, 1 boundary": what else a road belongs to. */
 function usesOf(rs: OsmRelation[]): string {
-  const names: Record<string, string> = { restriction: 'turn restriction', multipolygon: 'area', route: 'route', boundary: 'boundary' }, n = new Map<string, number>();
+  const names: Record<string, string> = { public_transport: 'stop area', route_master: 'route_master', restriction: 'turn restriction', multipolygon: 'area', route: 'route', boundary: 'boundary' }, n = new Map<string, number>();
   for (const r of rs) { const t = r.tags?.type ?? 'other', k = names[t] ?? (t === 'other' ? 'other relation' : `“${t}” relation`); n.set(k, (n.get(k) ?? 0) + 1); }
   return [...n].map(([k, c]) => `${c} ${c === 1 ? k : k.endsWith('y') ? k.slice(0, -1) + 'ies' : k + 's'}`).join(', ');
 }

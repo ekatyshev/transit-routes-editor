@@ -1,9 +1,10 @@
+import { isStop } from '../model/stops';
 import { modeOf } from '../model/modes';
 import { classify } from '../model/members';
 import { piecesOf } from '../model/split';
 import type { Dataset } from './dataset';
 import { summarise } from './osc';
-import { keyOf, type Member, type OsmRelation, type OsmWay } from './types';
+import { keyOf, type Member, type OsmElement, type OsmRelation, type OsmWay } from './types';
 
 const MAX = 255; // what OSM allows for a changeset comment
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
@@ -65,6 +66,12 @@ function write(ds: Dataset, room: number): string {
   if (newMasters) out.push(`add ${many(newMasters, 'route_master')}`);
   if (masters && !out.length) out.push(`update ${many(masters, 'route_master')}`);
   if (stops) out.push(`add ${many(stops, 'stop')}`);
+  // A stop on a road is deleted by taking its tags off.
+  const was = (e: OsmElement) => ds.base.get(keyOf(e.type, e.id))?.tags, touched = s.modified.filter(e => e.type !== 'relation' && isStop(was(e)) && JSON.stringify(was(e)) !== JSON.stringify(e.tags));
+  const kept = touched.filter(e => isStop(e.tags)), lost = touched.length - kept.length + s.deleted.filter(e => e.type === 'node' && isStop(e.tags)).length;
+  const named = kept.every(e => { const a = was(e)!, b = e.tags ?? {}; return Object.keys({ ...a, ...b }).every(k => a[k] === b[k] || /^name(:|$)/.test(k)); });
+  if (kept.length) out.push(`update ${named ? 'name' : 'tags'} of ${many(kept.length, 'stop')}`);
+  if (lost) out.push(`delete ${many(lost, 'stop')}`);
   if (parts.size) out.push(`split ${many(parts.size, 'road')}${out.length ? ' to fit' : ''}`);
   if (!out.length) return ds.edits.size ? 'Update public transport routes' : '';
   const t = out.join('; ');

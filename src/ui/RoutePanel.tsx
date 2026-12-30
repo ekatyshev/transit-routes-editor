@@ -4,7 +4,7 @@ import { masterOf } from '../model/create';
 import { guessSchema, memberPoint, servedStops, stopEntries, type StopEntry } from '../model/members';
 import { hexOf } from '../model/colours';
 import { colorOf, modeOf, MODES } from '../model/modes';
-import { planTurn, routeLength } from '../model/paths';
+import { planTurn } from '../model/paths';
 import { legCoords, linksOf, traceRoute, type Link } from '../model/trace';
 import { unevenTags } from '../model/sync';
 import type { Issue } from '../model/validate';
@@ -43,13 +43,12 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
         <small>{count(siblings.length + unread, 'variant')}</small>
         {app.ds.edits.has('r' + master.id) && <Edited />}
       </div>
-      <div className={app.checked.size ? 'ticking' : ''}>{siblings.map(s => <RouteItem key={s.id} plain app={app} r={s} onOpen={() => app.open(s.id, false, app.editMode)} check={`Select variant ${routeTitle(s)}`} />)}</div>
+      <div>{siblings.map(s => <RouteItem key={s.id} plain app={app} r={s} onOpen={() => app.open(s.id, false, app.editMode)} />)}</div>
       {unread > 0 && app.variants && <p>{app.variants === 'reading' ? `Reading ${unread} more…` : <>{unread} more could not be read. <button className="link" onClick={() => app.readVariants()}>Try again</button></>}</p>}
     </nav>
   );
   const uneven = master ? unevenTags(app.ds, master) : [], notable = uneven.filter(t => t.notable).map(t => t.key === 'route' ? 'type' : t.key);
   const differ = notable.length > 0 && <div className="lack"><span title={notable.join(', ')}>{notable.length > 2 ? `${notable.length} tags differ` : `${notable.join(' and ')} ${notable.length > 1 ? 'differ' : 'differs'}`} within this line</span>{app.editMode && <button onClick={() => app.set({ dialog: { kind: 'sync', master: master!.id } })}>Sync…</button>}</div>;
-  const osm = (x: OsmRelation) => app.backend.name === 'demo' ? '' : x.id > 0 ? <> · <a href={`https://www.openstreetmap.org/relation/${x.id}`} target="_blank" rel="noreferrer">{x.id}</a> v{x.version}</> : ' · new';
   const mode = app.editMode ? <div className="editing"><b>Editing</b><span className="grow" /><button className="main" title="Ctrl + S" aria-keyshortcuts="Control+S Meta+S" onClick={() => finish(app)}>Done</button></div> : null;
   const start = <button className="main" title="Ctrl + E" aria-keyshortcuts="Control+E Meta+E" onClick={() => app.setEditing(true)}>Edit</button>;
   // The title stands for the whole line, so it stays the same whichever variant is open.
@@ -60,7 +59,6 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
     <aside className="panel" style={look}>
       <header>
         {top}
-        <p>{modeOf(whole!.tags).label} · {count(siblings.length + unread, 'variant')}{osm(master)}</p>
         {nav}
       </header>
       {mode ?? <div className="tools">{start}</div>}
@@ -75,7 +73,6 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
     <aside className="panel" style={look}>
       <header>
         {top}
-        <p>{modeOf(r.tags).label} · {count(stops.length, 'stop')} · {(routeLength(app.ds, legs) / 1000).toFixed(1)} km · {schema === 'v2' ? 'PTv2' : schema === 'v1' ? 'PTv1' : 'mixed schema'}{osm(r)}{app.filling === r.id && <span role="status"> · downloading members…</span>}</p>
         {nav}
       </header>
       {!edit && <div className="tools">
@@ -114,9 +111,9 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
 }
 
 function Issues({ app, list }: { app: App; list: Issue[] }) {
-  const [open, setOpen] = useState(false);
+  const open = app.showMaybe;
   if (!list.length) return null;
-  const main = list.filter(i => i.severity !== 'hint'), shown = open ? list : main;
+  const main = list.filter(i => i.severity !== 'maybe'), shown = open ? list : main;
   return (
     <ul className="issues">
       {shown.map(i => (
@@ -126,7 +123,7 @@ function Issues({ app, list }: { app: App; list: Issue[] }) {
           {app.editing && i.fix && <button onClick={() => app.fix(i)}>{i.fix.label}</button>}
         </li>
       ))}
-      {list.length > main.length && <li><button className="link" onClick={() => setOpen(!open)}>{open ? 'Hide suggestions' : `Show ${count(list.length - main.length, 'suggestion')}`}</button></li>}
+      {list.length > main.length && <li><button className="link" title="These may be fine as they are, or cannot be changed in the route itself" onClick={() => app.setMaybe(!open)}>{open ? 'Hide possible issues' : `Show ${count(list.length - main.length, 'possible issue')}`}</button></li>}
     </ul>
   );
 }
@@ -150,7 +147,8 @@ function Stops({ app, r, stops }: { app: App; r: OsmRelation; stops: StopEntry[]
             <button title="Move up" disabled={!k} onClick={() => app.move(s.index, stops[k - 1].index)}>↑</button>
             <button title="Move down" disabled={k === stops.length - 1} onClick={() => app.move(s.index, stops[k + 1].index)}>↓</button>
             <Role value={s.member.role} options={['platform', 'platform_entry_only', 'platform_exit_only', 'stop', 'stop_entry_only', 'stop_exit_only']} onChange={v => app.setRole(s.index, v)} />
-            <button onClick={() => app.remove([s.index])}>Remove</button>
+            <button title="Take it out of this route" onClick={() => app.remove([s.index])}>Remove</button>
+            {app.ds.get(keyOf(s.member.type, s.member.ref)) && <button title="Rename or delete the stop itself" onClick={() => app.editStop(s.member.type, s.member.ref)}>Edit stop…</button>}
           </span>}
         </li>
       ))}
@@ -190,7 +188,7 @@ function Ways({ app, r }: { app: App; r: OsmRelation }) {
           const more = [t.junction, m.role && `role ${m.role}`, l.lane > 0 && `pass ${l.lane + 1}`].filter(Boolean).join(' · ');
           return (
             <WayRow key={l.index} at={app.member === l.index ? on : undefined} className={ticked || app.member === l.index ? 'on' : ''} onHold={() => app.editing && tick([l.index], !app.chosen.has(l.index))}>
-              {links[n].map(k => <Rail key={k.rail} k={k} two={two} />)}
+              {links[n].map(k => <Rail key={k.rail} k={k} two={two} warn={app.showMaybe} />)}
               {l.gapBefore && !two && <Gap app={app} r={r} at={l.index} leg={n} />}
               {app.editing && <input type="checkbox" aria-label={`Select ${name}`} checked={ticked} onChange={e => { if (!upTo(l.index, (e.nativeEvent as MouseEvent).shiftKey)) tick([l.index], !ticked); }} />}
               <button className="text" onClick={e => click(l.index, e.shiftKey)}>
@@ -214,12 +212,12 @@ function Gap({ app, r, at, leg }: { app: App; r: OsmRelation; at: number; leg: n
   const turn = planTurn(app.ds, r, leg);
   return <div className="gap"><span>{turn ? 'Turns off partway along the road' : 'Gap'}</span>{app.editing && <button onClick={() => app.fillGap(at)}>{turn ? 'Split there' : 'Fill along roads'}</button>}</div>;
 }
-/** One row of the line of travel. Red where it goes against one-way. */
-function Rail({ k, two }: { k: Link; two: boolean }) {
+/** One row of the line of travel. With possible issues shown it is orange where it goes against one-way. */
+function Rail({ k, two, warn }: { k: Link; two: boolean; warn: boolean }) {
   const text = [two && (k.rail ? 'Backward line' : 'Forward line'), k.missing ? 'not downloaded' : k.ring ? 'roundabout' : k.dir === 1 ? 'along the direction of the road' : 'against the direction of the road', k.against && 'against one-way', k.gap && 'gap before this road'].filter(Boolean).join(', ');
   return (
-    <span className={['rail', k.first && 'first', k.last && 'last', k.gap && 'brk', k.missing && 'missing', k.against && 'against'].filter(Boolean).join(' ')} style={{ left: k.rail ? 35 : 15 }} role="img" aria-label={text}>
-      {(k.missing || k.ring) && <svg viewBox="0 0 20 20">{k.missing ? <text x="10" y="15" textAnchor="middle" fontWeight="800">?</text> : <circle cx="10" cy="10" r="6" fill="#fff" stroke={k.against ? 'var(--red)' : 'var(--mark)'} strokeWidth="3" />}</svg>}
+    <span className={['rail', k.first && 'first', k.last && 'last', k.gap && 'brk', k.missing && 'missing', warn && k.against && 'against'].filter(Boolean).join(' ')} style={{ left: k.rail ? 35 : 15 }} role="img" aria-label={text}>
+      {(k.missing || k.ring) && <svg viewBox="0 0 20 20">{k.missing ? <text x="10" y="15" textAnchor="middle" fontWeight="800">?</text> : <circle cx="10" cy="10" r="6" fill="#fff" stroke={warn && k.against ? 'var(--warn)' : 'var(--mark)'} strokeWidth="3" />}</svg>}
     </span>
   );
 }

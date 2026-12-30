@@ -63,7 +63,7 @@ export function RouteList({ app, covered }: { app: App; covered: boolean }) {
 }
 
 function Line({ app, master, items }: { app: App; master: OsmRelation; items: OsmRelation[] }) {
-  const on = items.filter(r => app.checked.has(r.id)).length, bad = items.map(r => worst(app.issuesOf(r.id))).filter(w => w === 'warning' || w === 'blocker'), name = shown(master.tags, 'name') ?? `Line ${master.tags?.ref ?? ''}`;
+  const on = items.filter(r => app.checked.has(r.id)).length, seen = items.map(r => app.seenIssues(r.id)), bad = seen.map(worst).filter(w => w === 'problem' || w === 'blocker'), maybe = seen.filter(l => l.some(i => i.severity === 'maybe')).length, name = shown(master.tags, 'name') ?? `Line ${master.tags?.ref ?? ''}`;
   const total = Math.max(items.length, master.members.filter(m => m.type === 'relation').length), current = items.find(r => r.id === app.selected), edited = [master, ...items].some(r => app.ds.edits.has('r' + r.id));
   const check = () => { const c = new Set(app.checked); for (const r of items) on === items.length ? c.delete(r.id) : c.add(r.id); app.checkAll([...c]); };
   const title = [name, [modeOf(items[0].tags).label, shown(master.tags, 'operator')].filter(Boolean).join(' · '), total > items.length ? `${items.length} of ${total} variants in this list` : count(total, 'variant')].join('\n');
@@ -77,6 +77,7 @@ function Line({ app, master, items }: { app: App; master: OsmRelation; items: Os
         <span className="t" title={title}>{name}</span>
       </button>
       <Actions app={app} id={id} name={name} />
+      {maybe > 0 && <span className="flag maybe" title={`${count(maybe, 'variant')} with possible issues`}>{maybe}</span>}
       {bad.length > 0 && <span className={'flag' + (bad.includes('blocker') ? ' stop' : '')} title={`${count(bad.length, 'variant')} with problems`}>{bad.length}</span>}
       {edited && <Edited />}
     </div>

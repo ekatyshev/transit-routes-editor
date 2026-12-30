@@ -41,12 +41,11 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
   const el = useRef<HTMLDivElement>(null), view = useRef<MapView | null>(null), keys = useRef({ alt: false, shift: false });
   const [pick, setPick] = useState<Pick | null>(null);
   const [menu, setMenu] = useState<Pick | null>(null);
-  const [place, setPlace] = useState<{ id: number; at: LonLat } | null>(null);
-  const addStop = async (at: LonLat) => { const id = await app.addNewStop(at); if (id !== undefined) setPlace({ id, at }); };
+  const place = app.stopEdit, addStop = async (at: LonLat) => { const id = await app.addNewStop(at); if (id !== undefined) app.set({ stopEdit: { type: 'node', id, at, made: true } }); };
 
   useEffect(() => {
     const onPick = (p: Pick) => {
-      setPick(null); setPlace(null); setMenu(null);
+      setPick(null); app.stopEdit = null; setMenu(null);
       if (app.tool === 'newstop') return void addStop(p.lonlat);
       if (app.tool === 'drive') { if (p.drive) app.driveOn(p.drive.key, p.drive.edges); return; }
       if (app.tool === 'pick') { if (p.stop && p.member === undefined) { const n = app.ds.node(p.stop.id); app.pick(p.stop.type, p.stop.id, n ? [n.lon, n.lat] : p.lonlat); } else if (p.way) app.pick('way', p.way, p.lonlat); return; }
@@ -69,7 +68,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
       if (p.routes.length === 1) { app.open(p.routes[0]); return; }
       if (p.routes.length) setPick(p); else if (app.member !== null || app.chosen.size) app.set({ member: null, chosen: new Set() });
     };
-    const v = (view.current = (window as any).mapView = new MapView(el.current!, app, onPick, demo ? { center: [0, 0], zoom: 14 } : { center: [44.7995, 41.7151], zoom: 12.5 }, demo, p => { setPick(null); setPlace(null); setMenu(app.tool === 'none' || app.tool === 'pick' ? p : null); }));
+    const v = (view.current = (window as any).mapView = new MapView(el.current!, app, onPick, demo ? { center: [0, 0], zoom: 14 } : { center: [44.7995, 41.7151], zoom: 12.5 }, demo, p => { setPick(null); app.stopEdit = null; setMenu(app.tool === 'none' || app.tool === 'pick' ? p : null); }));
     v.map.on('movestart', () => setMenu(null));
     if (demo) v.map.once('load', () => app.loadView());
     const off = app.subscribe(() => v.render());
@@ -90,7 +89,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
       else if (mod && k === 'y') { e.preventDefault(); app.redo(); }
       else if (e.code === 'KeyN' && !mod && !e.shiftKey && !e.altKey && app.tool === 'none') { e.preventDefault(); app.setTool('pick'); }
       else if ((e.key === 'Delete' || e.key === 'Backspace') && app.editing && !app.dialog && (app.member !== null || app.chosen.size)) { e.preventDefault(); app.remove(app.chosen.size ? [...app.chosen] : [app.member!]); }
-      else if (e.key === 'Escape') { if (document.querySelector('.context')) return setMenu(null); setPick(null); setPlace(null); if (app.tool !== 'none') app.setTool('none'); else if (app.picked) app.unpick(); else if (app.member !== null || app.chosen.size) app.set({ member: null, chosen: new Set() }); else if (app.editMode) app.setEditing(false); else app.open(null); }
+      else if (e.key === 'Escape') { if (document.querySelector('.context')) return setMenu(null); setPick(null); app.stopEdit = null; if (app.tool !== 'none') app.setTool('none'); else if (app.picked) app.unpick(); else if (app.member !== null || app.chosen.size) app.set({ member: null, chosen: new Set() }); else if (app.editMode) app.setEditing(false); else app.open(null); }
     };
     const leave = (e: BeforeUnloadEvent) => { if (!demo && app.ds.edits.size) e.preventDefault(); };
     window.addEventListener('keydown', key, true); window.addEventListener('beforeunload', leave);
@@ -142,7 +141,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
           if (app.view().zoom >= 16) return addStop(menu.lonlat);
           const m = view.current!.map; m.once('moveend', () => addStop(menu.lonlat)); m.easeTo({ center: menu.lonlat, zoom: 16.5, duration: 400 });
         }} />}
-        {place && app.ds.node(place.id) && <NewStop key={place.id} app={app} id={place.id} at={view.current!.map.project(place.at)} close={() => setPlace(null)} />}
+        {place && view.current && app.ds.get(keyOf(place.type, place.id)) && <StopEditor key={place.type + place.id} app={app} stop={place} at={view.current.map.project(place.at)} />}
         <div className="toasts" aria-live="polite">{app.toasts.map(t => <div key={t.id} className={t.tone}>{t.text}<button className="quiet" onClick={() => app.dismiss(t.id)} aria-label="Dismiss">✕</button></div>)}</div>
       </main>
       {app.route && <RoutePanel app={app} r={app.route} />}
@@ -170,6 +169,7 @@ function ContextMenu({ app, p, close, onStop }: { app: App; p: Pick; close: () =
     <div className="pop context" role="menu" ref={el} style={{ left: `min(${p.at.x + 2}px, calc(100% - 214px))`, top: `min(${p.at.y + 2}px, calc(100% - 150px))` }} onKeyDown={e => walk(e.nativeEvent)} onContextMenu={e => e.preventDefault()}>
       {on && <p className="what">{label(app.ds.get(keyOf(on.type, on.id))?.tags) ?? (p.stop ? 'Unnamed stop' : 'Unnamed road')}</p>}
       {on && item('New route from here', () => { const n = on.type === 'node' ? app.ds.node(on.id) : undefined; app.startFrom(on.type, on.id, n ? [n.lon, n.lat] : p.lonlat); })}
+      {p.stop && item('Edit stop', () => app.editStop(p.stop!.type, p.stop!.id))}
       {!p.stop && p.way !== undefined && item('Split', () => app.startSplit(p.way!))}
       {!p.stop && p.way !== undefined && item('Recalculate route from here', () => {}, 'Not available yet')}
       {!on && item('Add new stop', onStop)}
@@ -178,14 +178,29 @@ function ContextMenu({ app, p, close, onStop }: { app: App; p: Pick; close: () =
   );
 }
 
-/** The stop is on the map already; this only asks for its name. */
-function NewStop({ app, id, at, close }: { app: App; id: number; at: Pick['at']; close: () => void }) {
-  const [name, setName] = useState(''), save = () => { app.nameNewStop(id, name.trim()); };
+/** Rename or delete a stop. A new one is on the map already, so for it this only asks the name. */
+function StopEditor({ app, stop: { type, id, made }, at }: { app: App; stop: NonNullable<App['stopEdit']>; at: Pick['at'] }) {
+  const tags = app.ds.get(keyOf(type, id))?.tags ?? {}, keys = ['name', ...(app.lang ? [`name:${app.lang}`] : [])];
+  const [names, setNames] = useState(() => Object.fromEntries(keys.map(k => [k, tags[k] ?? '']))), [ask, setAsk] = useState<'checking' | { inRoad: boolean; others: string } | null>(null);
+  const save = () => { app.nameStop(type, id, Object.fromEntries(Object.entries(names).map(([k, v]) => [k, v.trim()]))); }, close = () => app.set({ stopEdit: null });
+  const remove = async () => {
+    setAsk('checking');
+    const uses = await app.stopUses(type, id);
+    if (app.stopEdit?.id !== id) return; // closed meanwhile
+    if (uses?.others) setAsk(uses); else { setAsk(null); if (uses) app.deleteStop(type, id); }
+  };
   return (
-    <form className="pop" style={popAt(at)} onSubmit={e => { e.preventDefault(); save(); close(); }}>
-      <label htmlFor="stop-name">Name of the new stop</label>
-      <input id="stop-name" autoFocus autoComplete="off" value={name} onChange={e => setName(e.target.value)} onBlur={save} placeholder="Leave empty if unknown" />
-      <button className="main">Done</button>
+    <form className="pop stop-edit" style={popAt(at)} onSubmit={e => { e.preventDefault(); save(); close(); }}>
+      {keys.map((k, i) => <div key={k}><label htmlFor={'stop-' + k}>{i ? `Name, ${languageName(app.lang)}` : made ? 'Name of the new stop' : 'Name of the stop'}</label>
+        <input id={'stop-' + k} autoFocus={!i} autoComplete="off" value={names[k]} onChange={e => setNames({ ...names, [k]: e.target.value })} onBlur={save} placeholder="Leave empty if unknown" /></div>)}
+      {ask && ask !== 'checking' ? <>
+        <p role="alert">Also used by {ask.others}. Deleting takes it out of {/^1 [^,]*$/.test(ask.others) ? 'it' : 'all of them'} too.</p>
+        <div className="row"><button type="button" onClick={() => setAsk(null)}>Keep it</button><button type="button" className="danger" onClick={() => app.deleteStop(type, id)}>Delete everywhere</button></div>
+      </> : <div className="row">
+        {/* Keeps the focus in the field, so that an unfinished name is not saved on the way. */}
+        <button type="button" className="danger" disabled={ask === 'checking' || type !== 'node'} title={type !== 'node' ? 'This platform is drawn as a shape. It can be renamed here, but not deleted' : 'Delete the stop from the map, not only from a route'} onMouseDown={e => e.preventDefault()} onClick={remove}>{ask === 'checking' ? 'Checking…' : 'Delete'}</button>
+        <button className="main">Done</button>
+      </div>}
     </form>
   );
 }

@@ -106,7 +106,7 @@ try {
     await p.locator('.rows .item', { hasText: 'Bus 7' }).locator('> button').click(); await idle(); await edit(); const n = await st(() => app.listed.length);
     await shot('5a-v1'); await p.getByRole('button', { name: 'Convert to PTv2' }).click(); await idle();
     await p.waitForFunction(n => app.listed.length === n + 1, n);
-    assert.deepEqual(await st(() => app.issuesOf(app.selected).filter(i => i.severity !== 'hint')), []); assert.equal(await p.getByRole('button', { name: 'Convert to PTv2' }).count(), 0); assert.ok(await st(() => app.route.members.every(m => ['', 'stop', 'platform'].includes(m.role)))); await shot('5-v2');
+    assert.deepEqual(await st(() => app.issuesOf(app.selected).filter(i => i.severity !== 'maybe')), []); assert.equal(await p.getByRole('button', { name: 'Convert to PTv2' }).count(), 0); assert.ok(await st(() => app.route.members.every(m => ['', 'stop', 'platform'].includes(m.role)))); await shot('5-v2');
   });
   await step('creates the opposite direction', async () => {
     await p.locator('.rows .item > button', { has: p.locator('[data-mode=trolleybus]') }).first().click(); await idle(); await edit(); const n = await st(() => app.listed.length);
@@ -154,7 +154,7 @@ try {
     await p.waitForFunction(() => app.stopNodes().some(n => n.tags.name === 'Test Stop')); await p.getByRole('button', { name: 'Undo', exact: true }).click(); await p.waitForFunction(() => !app.stopNodes().some(n => n.tags.name === 'Test Stop'));
     const stop = await st(() => { const n = app.stopNodes().find(x => x.tags.name === 'Park / West'); return [n.lon, n.lat]; });
     { await settled(); const xy = await p.evaluate(q => mapView.map.project(q), stop), box = await p.locator('.map').boundingBox(); await p.mouse.move(box.x + xy.x + 1, box.y + xy.y); await p.waitForFunction(() => !document.querySelector('.stop-name').hidden); assert.equal(await p.locator('.stop-name').textContent(), 'Park / West'); await shot('29-stop-name'); await p.mouse.move(box.x + xy.x + 60, box.y + xy.y + 45); assert.ok(await p.locator('.stop-name').isHidden()); }
-    assert.deepEqual(await rightClick(stop), ['New route from here']); await shot('30-menu-stop'); await p.getByRole('menuitem', { name: 'New route from here' }).click(); await p.waitForFunction(() => app.picked?.type === 'node' && !app.picked.checking); await idle();
+    assert.deepEqual(await rightClick(stop), ['New route from here', 'Edit stop']); await shot('30-menu-stop'); await p.getByRole('menuitem', { name: 'New route from here' }).click(); await p.waitForFunction(() => app.picked?.type === 'node' && !app.picked.checking); await idle();
   });
   await step('lays a route from the keyboard', async () => {
     await p.keyboard.type('55'); await p.keyboard.press('Enter'); await p.waitForFunction(() => app.drive?.choices.length === 2); await p.waitForTimeout(700); await shot('15-direction');
@@ -264,6 +264,23 @@ try {
     await q.getByRole('tab', { name: /^Ways/ }).click(); await q.waitForTimeout(200); await pic('34-ways-edit'); assert.equal(await q.locator('.ways').getByText(/residential|secondary|primary|tertiary/).count(), 0);
     await whole.click(); await q.keyboard.press('Escape'); assert.equal(await done.count(), 0); assert.ok(await get(() => app.onLine)); await variant(0).click(); await q.getByRole('tab', { name: /^Ways/ }).click(); await q.waitForTimeout(300); await pic('35-ways-view'); await q.getByRole('tab', { name: /^Stops/ }).click(); await pic('36-stops');
     await c.close();
+  });
+  await step('hides possible issues until asked, and renames and deletes stops', async () => {
+    const c = await b.newContext({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 2 }), q = await c.newPage(); q.on('pageerror', e => errors.push(String(e))); await q.goto(url); await q.waitForFunction(() => window.app?.listed.length > 5 && !app.busy); await q.waitForTimeout(800);
+    const pic = async n => { if (shots) await q.screenshot({ path: `${shots}/${n}.png` }); }, get = f => q.evaluate(f);
+    // A road of route 2 becomes one-way against it: that is only a possible issue.
+    await get(() => { const r = app.listed.map(i => app.ds.relation(i)).find(r => r.tags.ref === '2'), w = r.members.find(m => m.type === 'way').ref; app.ds.change('x', tx => { tx.tags('way', w, t => ({ ...t, oneway: 'yes' })); }); if (!app.issuesOf(r.id).some(i => i.code === 'oneway')) app.ds.change('x', tx => tx.tags('way', w, t => ({ ...t, oneway: '-1' }))); app.emit(); window.two = r.id; app.open(r.id, true); });
+    await q.waitForTimeout(1300); assert.equal(await q.locator('.flag.maybe').count(), 0); assert.equal(await q.locator('.issues').getByText(/against one-way/).count(), 0); assert.equal(await q.locator('.panel nav input').count(), 0); assert.equal(await q.locator('.panel > header p').count(), 0);
+    await q.getByRole('button', { name: /^Show \d+ possible issue/ }).click(); assert.ok(await q.locator('.issues .maybe').getByText(/against one-way/).isVisible()); assert.ok(await q.locator('.rows .flag.maybe').count() > 0); await q.getByRole('tab', { name: /^Ways/ }).click(); await q.waitForTimeout(200); assert.equal(await q.locator('.ways .rail.against').count(), 1); await pic('40-maybe');
+    await q.getByRole('button', { name: 'Hide possible issues' }).click(); assert.equal(await q.locator('.flag.maybe').count(), 0); assert.equal(await q.locator('.ways .rail.against').count(), 0);
+    // Rename from the list of stops.
+    await q.getByRole('tab', { name: /^Stops/ }).click(); await q.keyboard.press('Control+e'); await q.waitForTimeout(900); await q.locator('.stops .text').nth(2).click(); await q.waitForTimeout(700); await q.getByRole('button', { name: 'Edit stop…' }).click(); const form = q.locator('.stop-edit'); await form.waitFor(); await pic('41-stop');
+    await form.locator('input').first().fill('Mill Lane'); await form.getByRole('button', { name: 'Done' }).click(); assert.equal(await form.count(), 0); assert.ok(await q.locator('.stops').getByText('Mill Lane').isVisible());
+    // Delete one that another route uses as well: that is said first.
+    await get(() => { const m = app.route.members[2], other = app.listed.find(i => app.ds.relation(i).tags.ref === '5'); window.stop = m.ref; window.other = other; app.ds.change('x', tx => tx.members(other, l => [...l, { ...m }])); app.emit(); });
+    await q.locator('.stops .text').nth(2).click(); await q.waitForTimeout(700); await q.getByRole('button', { name: 'Edit stop…' }).click(); const n = await get(() => app.route.members.length); await form.getByRole('button', { name: 'Delete', exact: true }).click(); await form.getByRole('alert').waitFor(); assert.match(await form.getByRole('alert').innerText(), /Also used by \d+ routes?/); await pic('42-stop-delete');
+    await form.getByRole('button', { name: 'Delete everywhere' }).click(); await q.waitForFunction(n => app.route.members.length === n - 1, n); assert.ok(await get(() => !app.ds.node(window.stop) && !app.ds.relation(window.other).members.some(m => m.ref === window.stop))); assert.equal(await form.count(), 0);
+    await q.getByRole('button', { name: 'Undo', exact: true }).click(); assert.ok(await get(() => app.ds.node(window.stop).tags.name === 'Mill Lane' && app.ds.relation(window.other).members.some(m => m.ref === window.stop))); await c.close();
   });
   await step('works on a phone-sized screen', async () => { await p.setViewportSize({ width: 390, height: 800 }); await p.waitForTimeout(600); await shot('13-phone'); assert.ok(await st(() => document.documentElement.scrollWidth <= innerWidth)); });
   await step('switches the language by touch before any route is listed', async () => {

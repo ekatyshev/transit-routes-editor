@@ -46,6 +46,10 @@ named in a message. Based on the [Public transport](https://wiki.openstreetmap.o
 
 ## Splitting roads
 
+A stop can be renamed or deleted, whether or not it is in the open route: right click it and choose "Edit stop", or select it in the Stops tab. Before a stop is deleted the editor asks OSM what uses it and names it. A stop that is a point of a road loses only its stop tags, so the road stays whole. Platforms drawn as a shape can be renamed but not deleted here.
+
+Issues are red when something in the relation is certainly wrong, such as a gap in the path, and yellow when it may be fine or cannot be changed in the relation, such as travel against one-way. Yellow ones are hidden until "Show possible issues" is pressed, and are not counted in the list until then.
+
 Where a route turns off partway along a road, the Ways tab offers "Split there", which keeps only the part that is driven.
 "Split…" on any way lets you choose the point yourself. Routes, areas and boundaries keep all parts in order;
 turn restrictions and similar relations keep the part at their junction.

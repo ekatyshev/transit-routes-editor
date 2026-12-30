@@ -60,6 +60,7 @@ export class DemoBackend implements Backend {
   async current(k: { nodes?: number[]; ways?: number[]; relations?: number[] }) {
     return this.copy([...(k.nodes ?? []).map(i => 'n' + i), ...(k.ways ?? []).map(i => 'w' + i), ...(k.relations ?? []).map(i => 'r' + i)].flatMap(i => { const e = this.ds.base.get(i); return e ? [e] : []; }));
   }
+  async waysOf(node: number) { return this.copy(([...this.ds.all('way')] as OsmWay[]).filter(w => w.nodes.includes(node))); }
   async parents(type: 'way' | 'relation' | 'node', id: number) { return this.copy(this.ds.parents(type, id)); }
   /** Takes the pending edits directly; there is no server to send XML to. */
   accept(edits: Map<string, OsmElement | null>): { changeset: number; rows: DiffRow[] } {
