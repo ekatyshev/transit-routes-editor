@@ -20,6 +20,11 @@ export const OLD_OVERPASS = [DEFAULT_OVERPASS.slice(0, 2)];
 /** Saving to the real OSM database is switched off for now: its data can be viewed and edited, but only the practice server takes changes. */
 export const LIVE_SAVING: boolean = false;
 export const canSave = (server: Settings['server']) => server !== 'live' || LIVE_SAVING;
+/** The relation as saved in OSM, in other editors. JOSM always works with the server set in JOSM itself, so it is only offered for the live one. */
+export const editorLinks = (id: number, server: 'live' | 'sandbox' | 'demo') => id < 0 || server === 'demo' ? [] : [
+  ...(server === 'live' ? [{ name: 'JOSM', url: `http://127.0.0.1:8111/load_object?new_layer=true&relation_members=true&objects=r${id}` }] : []),
+  { name: 'iD', url: `${SERVERS[server].web}/edit?editor=id&relation=${id}` },
+];
 export const SERVERS = {
   live: { api: 'https://api.openstreetmap.org', web: 'https://www.openstreetmap.org' },
   sandbox: { api: 'https://master.apis.dev.openstreetmap.org', web: 'https://master.apis.dev.openstreetmap.org' },

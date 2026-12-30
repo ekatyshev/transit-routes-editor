@@ -438,7 +438,15 @@ export class App {
   }
   zoomTo(id: number) {
     const r = this.ds.relation(id);
-    const pts = r ? [...traceRoute(this.ds, r).flatMap(l => l.nodes.map(n => this.ds.coord(n))), ...stopEntries(this.ds, r).map(s => s.at)].filter(Boolean) as LonLat[] : [];
+    if (r) this.fit([...traceRoute(this.ds, r).flatMap(l => l.nodes.map(n => this.ds.coord(n))), ...stopEntries(this.ds, r).map(s => s.at)]);
+  }
+  /** Show a gap between the two ways beside it. `leg` is the first one after the gap. */
+  zoomToGap(leg: number) {
+    const legs = this.route ? traceRoute(this.ds, this.route) : [];
+    this.fit([legs[leg - 1], legs[leg]].flatMap(l => l?.nodes.map(n => this.ds.coord(n)) ?? []));
+  }
+  private fit(at: (LonLat | undefined)[]) {
+    const pts = at.filter(Boolean) as LonLat[];
     if (pts.length) this.flyTo([Math.min(...pts.map(p => p[0])), Math.min(...pts.map(p => p[1])), Math.max(...pts.map(p => p[0])), Math.max(...pts.map(p => p[1]))]);
   }
   /** Re-read routes from the OSM database so that edits start from the current version. */

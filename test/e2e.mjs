@@ -90,6 +90,13 @@ try {
     if (await ok.isVisible()) { await shot('3-split'); await ok.click(); }
     await p.waitForFunction(() => !app.issuesOf(app.selected).some(i => i.code === 'gaps'));
   });
+  await step('zooms to the ways beside a gap', async () => {
+    const id = await st(() => app.listed.find(i => i > 0 && app.issuesOf(i).some(x => x.code === 'gaps') && app.ds.relation(i).tags.ref === '5')); assert.ok(id);
+    const was = await st(() => app.selected); await p.evaluate(i => app.open(i, true), id); await idle(); await p.waitForTimeout(700); await p.getByRole('tab', { name: /^Ways/ }).click();
+    await p.evaluate(() => mapView.map.jumpTo({ center: [-0.01, -0.01], zoom: 16 })); await p.locator('.gap .text').first().click(); await p.waitForTimeout(800); await shot('45-gap-zoom');
+    assert.ok(await st(() => { const at = app.issuesOf(app.selected).find(i => i.code === 'gaps').members[0], ways = app.route.members.map((m, i) => ({ m, i })).filter(x => x.m.type === 'way'), k = ways.findIndex(x => x.i === at), b = app.view().bbox; return [ways[k - 1], ways[k]].flatMap(x => app.ds.way(x.m.ref).nodes).every(n => { const c = app.ds.coord(n); return c[0] > b[0] && c[0] < b[2] && c[1] > b[1] && c[1] < b[3]; }); }));
+    await p.evaluate(i => app.open(i, true), was); await idle(); await p.getByRole('tab', { name: /^Stops/ }).click();
+  });
   await step('undo and redo', async () => { await p.getByRole('button', { name: 'Undo', exact: true }).click(); assert.ok(await gaps()); await p.getByRole('button', { name: 'Redo', exact: true }).click(); assert.ok(!(await gaps())); });
   await step('switches the language of names in the header', async () => {
     const l = await st(() => app.languages()[0]), pick = async n => { await p.getByRole('button', { name: 'Language of names' }).click(); await p.locator('.menu').getByRole('button', { name: n }).click(); assert.ok(!(await p.locator('.menu').isVisible())); }; assert.equal(l, 'de');

@@ -8,6 +8,7 @@ import { RAIL_FOR, wayCost } from '../model/router';
 import { legCoords, traceRoute } from '../model/trace';
 import { keyOf, type BBox, type LonLat, type OsmRelation, type OsmWay } from '../osm/types';
 import { label } from './lang';
+import { inkOn } from './parts';
 
 export interface Pick { at: { x: number; y: number }; lonlat: LonLat; road?: number; stop?: { type: 'node' | 'way' | 'relation'; id: number }; way?: number; member?: number; drive?: { key: string; edges: number }; split?: number; own: { way: number; index: number }[] }
 type FC = { type: 'FeatureCollection'; features: any[] };
@@ -73,8 +74,8 @@ export class MapView {
     m.setLayerZoomRange('sel-arrow', 14, 24);
     L('gaps', 'gaps', 'line', { 'line-color': '#d00000', 'line-width': 3, 'line-dasharray': [1, 2] });
     L('stops', 'stops', 'circle', { 'circle-radius': byZoom(2, 6), 'circle-color': ['case', ['get', 'platform'], '#fff', '#14213d'], 'circle-stroke-color': '#14213d', 'circle-stroke-width': 1.8 });
-    L('selstops', 'selstops', 'circle', { 'circle-radius': ['step', ['zoom'], ['case', ['get', 'active'], 7, 3.5], NUMBERS, ['case', ['get', 'active'], 13, 10]], 'circle-color': ['case', ['get', 'active'], '#ffc93c', '#fff'], 'circle-stroke-color': ['get', 'color'], 'circle-stroke-width': ['step', ['zoom'], 2, NUMBERS, 3] });
-    L('selstops-n', 'selstops', 'symbol', { 'text-color': '#14213d' }, { 'text-field': ['get', 'n'], 'text-size': 12, 'text-font': ['Overpass Variable', 'sans-serif'], 'text-allow-overlap': true });
+    L('selstops', 'selstops', 'circle', { 'circle-radius': ['step', ['zoom'], ['case', ['get', 'active'], 7, 4.5], NUMBERS, ['case', ['get', 'active'], 13, 11]], 'circle-color': ['case', ['get', 'active'], '#ffc93c', ['get', 'color']] });
+    L('selstops-n', 'selstops', 'symbol', { 'text-color': ['case', ['get', 'active'], '#14213d', ['get', 'ink']] }, { 'text-field': ['get', 'n'], 'text-size': 12, 'text-font': ['Overpass Variable', 'sans-serif'], 'text-allow-overlap': true });
     m.setLayerZoomRange('selstops-n', NUMBERS, 24);
     // Laying a route: what is laid, each direction up to the nearest intersection, dotted on to where routes turn.
     const part = (k: string) => ['==', ['get', 'part'], k];
@@ -254,7 +255,7 @@ export class MapView {
     this.put('gaps', gaps);
     const cutting = app.splitting !== null ? wayCoords(ds, app.splitting) : [];
     this.put('range', ask.length ? ask : cutting.length > 1 ? [line(cutting, {})] : legs.filter(l => !l.missing && (app.chosen.size ? app.chosen.has(l.index) : l.index === app.member)).map(l => line(legCoords(ds, l), {})));
-    this.put('selstops', servedStops(ds, r).flatMap((s, i) => (s.at ? [point(s.at, { n: String(i + 1), color, index: s.entries[0].index, type: s.entries[0].member.type, ref: s.entries[0].member.ref, active: s.entries.some(e => e.index === app.member) })] : [])));
+    this.put('selstops', servedStops(ds, r).flatMap((s, i) => (s.at ? [point(s.at, { n: String(i + 1), color, ink: inkOn(color), index: s.entries[0].index, type: s.entries[0].member.type, ref: s.entries[0].member.ref, active: s.entries.some(e => e.index === app.member) })] : [])));
   }
 }
 function arrow() {

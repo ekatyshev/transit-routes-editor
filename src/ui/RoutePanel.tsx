@@ -8,6 +8,7 @@ import { planTurn } from '../model/paths';
 import { legCoords, linksOf, traceRoute, type Link } from '../model/trace';
 import { unevenTags } from '../model/sync';
 import type { Issue } from '../model/validate';
+import { editorLinks } from '../osm/backend';
 import { keyOf, type OsmRelation, type Tags } from '../osm/types';
 import { label, languageName, shown } from './lang';
 import { Badge, count, routeTitle } from './parts';
@@ -38,7 +39,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
   // Only when the download that follows selecting a route was cancelled or failed.
   const lack = app.busy || app.settling === r.id || app.filling === r.id ? 0 : app.missing(r.id).length;
   const act = (f: () => unknown) => () => { setMore(false); f(); };
-  const josm = r.id > 0 && app.backend.name === 'live' && <a href={`http://127.0.0.1:8111/load_object?new_layer=true&relation_members=true&objects=r${r.id}`} target="_blank" rel="noreferrer">Open in JOSM</a>;
+  const others = (id: number, text = 'in') => editorLinks(id, app.backend.name).map(l => <a key={l.name} className="link" href={l.url} target="_blank" rel="noreferrer" title={`Open the version saved in OSM${l.name === 'JOSM' ? '. JOSM has to be running with Remote Control on' : ''}`}>{text} {l.name}</a>);
   const nav = master && (
     <nav aria-label="This line">
       <div className={'item whole' + (app.onLine ? ' on' : '')} onMouseEnter={() => app.set({ hover: siblings.map(s => s.id) })} onMouseLeave={() => app.set({ hover: null })}>
@@ -64,7 +65,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
         {top}
         {nav}
       </header>
-      {mode ?? <div className="tools">{start}</div>}
+      {mode ?? <div className="tools">{start}{others(master.id)}</div>}
       {app.editMode && !differ && <div className="tools"><button disabled={!uneven.length} title={uneven.length ? 'Compare the tags of the line with those of its variants' : 'The shared tags are the same on the whole line'} onClick={() => app.set({ dialog: { kind: 'sync', master: master.id } })}>Sync tags with variants</button></div>}
       {differ}
       <div className="scroll line-tags">
@@ -80,7 +81,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
       </header>
       {!edit && <div className="tools">
         {start}
-        {josm}
+        {others(r.id)}
       </div>}
       {mode}
       {edit && <div className="tools">
@@ -93,7 +94,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
           <button onClick={act(() => app.planOpposite())}>Create the opposite direction</button>
           <button onClick={act(() => app.duplicate())}>Duplicate as a new variant</button>
           <button onClick={act(() => app.zoomTo(r.id))}>Zoom to the route</button>
-          {josm}
+          {others(r.id, 'Open in')}
           <button className="danger" onClick={act(() => app.deleteRoute())}>Delete this route</button>
         </div>}
       </div>}
@@ -126,7 +127,7 @@ function Issues({ app, list }: { app: App; list: Issue[] }) {
           {app.editing && i.fix && <button onClick={() => app.fix(i)}>{i.fix.label}</button>}
         </li>
       ))}
-      {list.length > main.length && <li><button className="link" title="These may be fine as they are, or cannot be changed in the route itself" onClick={() => app.setMaybe(!open)}>{open ? 'Hide possible issues' : `Show ${count(list.length - main.length, 'possible issue')}`}</button></li>}
+      {list.length > main.length && <li className="possible"><button className="link" title="These may be fine as they are, or cannot be changed in the route itself" onClick={() => app.setMaybe(!open)}>{open ? 'Hide possible issues' : `Show ${count(list.length - main.length, 'possible issue')}`}</button></li>}
     </ul>
   );
 }
@@ -213,14 +214,14 @@ function WayRow({ at, className, onHold: f, children }: { at?: RefObject<HTMLLIE
 
 function Gap({ app, r, at, leg }: { app: App; r: OsmRelation; at: number; leg: number }) {
   const turn = planTurn(app.ds, r, leg);
-  return <div className="gap"><span>{turn ? 'Turns off partway along the road' : 'Gap'}</span>{app.editing && <button onClick={() => app.fillGap(at)}>{turn ? 'Split there' : 'Fill along roads'}</button>}</div>;
+  return <div className="gap"><button className="text" title="Show on the map" onClick={() => app.zoomToGap(leg)}>{turn ? 'Turns off partway along the road' : 'Gap'}</button>{app.editing && <button onClick={() => app.fillGap(at)}>{turn ? 'Split there' : 'Fill along roads'}</button>}</div>;
 }
 /** One row of the line of travel. With possible issues shown it is orange where it goes against one-way. */
 function Rail({ k, two, warn }: { k: Link; two: boolean; warn: boolean }) {
   const text = [two && (k.rail ? 'Backward line' : 'Forward line'), k.missing ? 'not downloaded' : k.ring ? 'roundabout' : k.dir === 1 ? 'along the direction of the road' : 'against the direction of the road', k.against && 'against one-way', k.gap && 'gap before this road'].filter(Boolean).join(', ');
   return (
     <span className={['rail', k.first && 'first', k.last && 'last', k.gap && 'brk', k.missing && 'missing', warn && k.against && 'against'].filter(Boolean).join(' ')} style={{ left: k.rail ? 35 : 15 }} role="img" aria-label={text}>
-      {(k.missing || k.ring) && <svg viewBox="0 0 20 20">{k.missing ? <text x="10" y="15" textAnchor="middle" fontWeight="800">?</text> : <circle cx="10" cy="10" r="6" fill="#fff" stroke={warn && k.against ? 'var(--warn)' : 'var(--mark)'} strokeWidth="3" />}</svg>}
+      {(k.missing || k.ring) && <svg viewBox="0 0 20 20">{k.missing ? <text x="10" y="15" textAnchor="middle" fontWeight="800">?</text> : <circle cx="10" cy="10" r="6" fill="#fff" stroke={warn && k.against ? 'var(--warn)' : 'var(--way)'} strokeWidth="3" />}</svg>}
     </span>
   );
 }
