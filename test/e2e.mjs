@@ -346,6 +346,29 @@ const had = await st(() => app.drive.laid.length); await click(at); await p.wait
     const r = await q.locator('.rows .item').nth(2).boundingBox(); await hold(r.x + 120, r.y + 10); assert.equal(await q.evaluate(() => app.checked.size), 1); assert.equal(await q.evaluate(() => app.selected), null); assert.ok(await q.locator('.rows .item input').first().isVisible());
     const m = await q.locator('.map').boundingBox(); await hold(m.x + 40, m.y + 80); assert.ok(await q.locator('.context').isVisible()); if (shots) await q.screenshot({ path: `${shots}/29-phone-menu.png` }); await c.close();
   });
+  // The real editor on a phone against a stand-in for the practice server. Nothing here reaches OSM.
+  await step('signs in on a phone in the same tab, and keeps the changes', async () => {
+    const c = await b.newContext({ viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true }), q = await c.newPage(), site = new URL(url).origin, asked = [], dialogs = [];
+    let deny = false; q.on('dialog', d => { dialogs.push(d.type()); d.accept(); });
+    await c.route(u => u.origin !== site, r => {
+      const u = new URL(r.request().url()), cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+      if (u.pathname === '/oauth2/authorize') { asked.push(u); const back = `${u.searchParams.get('redirect_uri')}?${new URLSearchParams({ ...(deny ? { error: 'access_denied' } : { code: 'c1' }), state: u.searchParams.get('state') })}`; return r.fulfill({ contentType: 'text/html', headers: { 'cross-origin-opener-policy': 'same-origin' }, body: `<a id="go" href="${back.replaceAll('&', '&amp;')}">Authorize</a>` }); }
+      if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 200, headers: cors });
+      if (u.pathname === '/oauth2/token') { asked.push(u); return r.fulfill({ json: { access_token: 't1' }, headers: cors }); }
+      if (u.pathname.endsWith('/user/details.json')) return r.fulfill({ json: { user: { display_name: 'Tester' } }, headers: cors });
+      return r.abort();
+    });
+    await q.addInitScript(() => { if (!localStorage.getItem('tre:settings')) localStorage.setItem('tre:settings', JSON.stringify({ server: 'sandbox', overpass: ['https://overpass.invalid/'], names: null, clientId: { live: '', sandbox: 'id1' } })); });
+    await q.goto(`${site}/#12.5/41.7/44.8`); await q.waitForFunction(() => window.mapView?.app);
+    await q.evaluate(() => mapView.app.newRoute()); await q.waitForFunction(() => mapView.app.ds.edits.size === 1);
+    const login = q.getByRole('button', { name: 'Log in' }); { const x = await login.boundingBox(); assert.ok(x.x >= 0 && x.x + x.width <= 390, `Log in at ${x.x}`); } if (shots) await q.screenshot({ path: `${shots}/50-phone-login.png` });
+    deny = true; await login.tap(); await q.locator('#go').tap(); await q.getByText('Sign-in was cancelled').waitFor(); assert.equal(await q.evaluate(() => mapView.app.ds.edits.size), 1); assert.equal(await q.evaluate(() => location.search), '');
+    deny = false; await q.evaluate(() => mapView.app.set({ dialog: { kind: 'save' } })); await q.getByRole('button', { name: 'Sign in to save' }).tap(); await q.locator('#go').tap();
+    await q.waitForFunction(() => window.mapView?.app.user === 'Tester'); assert.ok(await q.getByRole('button', { name: 'Save to practice server' }).isVisible());
+    assert.equal(await q.evaluate(() => mapView.app.ds.edits.size), 1); assert.equal(await q.evaluate(() => location.search), ''); assert.ok((await q.evaluate(() => location.hash)).startsWith('#12.5/41.7')); assert.equal(c.pages().length, 1); assert.deepEqual(dialogs, []);
+    assert.equal(asked.at(-1).searchParams.get('code'), 'c1'); assert.ok(asked.at(-1).searchParams.get('code_verifier'));
+    if (shots) await q.screenshot({ path: `${shots}/51-phone-save.png` }); await q.reload(); await q.waitForFunction(() => window.mapView?.app.user === 'Tester'); await c.close();
+  });
   assert.deepEqual(errors, []);
 } catch (e) {
   await shot('fail');

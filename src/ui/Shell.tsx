@@ -88,9 +88,11 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
       else if ((e.key === 'Delete' || e.key === 'Backspace') && app.editing && !app.dialog && (app.member !== null || app.chosen.size)) { e.preventDefault(); app.remove(app.chosen.size ? [...app.chosen] : [app.member!]); }
       else if (e.key === 'Escape') { if (document.querySelector('.context')) return setMenu(null); app.stopEdit = null; if (app.tool !== 'none') app.setTool('none'); else if (app.picked) app.unpick(); else if (app.member !== null || app.chosen.size) app.set({ member: null, chosen: new Set() }); else if (app.editMode) app.setEditing(false); else app.open(null); }
     };
-    const leave = (e: BeforeUnloadEvent) => { if (!demo && app.ds.edits.size) e.preventDefault(); };
-    window.addEventListener('keydown', key, true); window.addEventListener('beforeunload', leave);
-    return () => { off(); window.removeEventListener('keydown', key, true); window.removeEventListener('beforeunload', leave); v.map.remove(); };
+    const leave = (e: BeforeUnloadEvent) => { if (!demo && app.ds.edits.size && !app.leaving) e.preventDefault(); };
+    // Back from the sign-in page without signing in: the browser may show this page as it was left.
+    const shown = () => { app.leaving = false; };
+    window.addEventListener('pageshow', shown); window.addEventListener('keydown', key, true); window.addEventListener('beforeunload', leave);
+    return () => { off(); window.removeEventListener('pageshow', shown); window.removeEventListener('keydown', key, true); window.removeEventListener('beforeunload', leave); v.map.remove(); };
   }, []);
 
   const picking = app.tool === 'pick' || !!app.picked;

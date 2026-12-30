@@ -100,6 +100,8 @@ To save directly, register an OAuth 2 application on openstreetmap.org (My Setti
 - Permissions: read user preferences, modify the map
 - Confidential application: unticked
 
+On a computer the sign-in opens in a window of its own. On a phone it takes place in the editor's tab, and the map and unsaved changes come back afterwards.
+
 Enter the client ID in Settings, or set `VITE_OSM_CLIENT_ID` in `.env` for all visitors. It is not a secret.
 The practice server (master.apis.dev.openstreetmap.org) needs its own account, application and `VITE_OSM_SANDBOX_CLIENT_ID`.
 

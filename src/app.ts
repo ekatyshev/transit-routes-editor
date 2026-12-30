@@ -13,7 +13,7 @@ import { Router, type Edge, type Path } from './model/router';
 import { piecesOf, repairLate, splitWay } from './model/split';
 import { isClosed, traceRoute, type Leg } from './model/trace';
 import { apiBlockers, fixSafe, validateRoute, worst, type Issue } from './model/validate';
-import { signedFetch, signIn, signOut, whoAmI } from './osm/auth';
+import { finishSignIn, inOwnTab, leaveToSignIn, signedFetch, signIn, signOut, whoAmI } from './osm/auth';
 import { canSave, DEFAULT_OVERPASS, OLD_OVERPASS, SMALL, HttpError, LiveBackend, loadNeighbours, loadParents, prepareSplit, SandboxBackend, type Area, type Backend, type Settings, type Target, type Wanted } from './osm/backend';
 import { Dataset, type Edits, type Tx } from './osm/dataset';
 import { rebase, resolve, type Conflict } from './osm/merge';
@@ -151,7 +151,13 @@ export class App {
     this.listed = []; this.selected = null; this.onLine = false; this.member = null; this.chosen = new Set(); this.checked.clear(); this.area = null; this.roadsHave = []; this.stopsHave = []; this.routesHave = []; this.driver = null; this.picked = null; this.drive = null; this.splitting = null; this.quiet?.abort(); this.issues.clear(); this.unjudged.clear(); this.loadedView = null; this.views = []; this.askedUses.clear(); this.finding = null; this.declined = ''; this.tool = 'none'; this.settling = this.filling = this.filled = null;
     if (this.backend.name !== 'demo') {
       this.restoreDraft();
-      whoAmI(this.settings).then(u => { this.user = u; this.emit(); }).catch(() => {});
+      const back = finishSignIn(this.settings), then = store.get<{ save: boolean }>('back');
+      store.set('back', null);
+      if (back) {
+        if (then?.save && this.ds.edits.size) this.dialog = { kind: 'save' };
+        back.then(u => { this.user = u; this.emit(); }).catch(e => this.say((e as Error).message, 'error', 'login'));
+      }
+      else whoAmI(this.settings).then(u => { this.user = u; this.emit(); }).catch(() => {});
     }
   }
   subscribe = (f: () => void) => { this.subs.add(f); return () => { this.subs.delete(f); }; };
@@ -1129,6 +1135,8 @@ export class App {
   }
 
   // ---- Drafts, sign-in, saving ---------------------------------------------
+  /** The page is left to sign in, with the changes kept, so the browser need not ask. */
+  leaving = false;
   private saveDraft() {
     if (this.backend.name === 'demo') return;
     store.set('draft:' + this.backend.name, this.ds.edits.size ? { edits: [...this.ds.edits], origins: [...this.ds.origins], splits: [...this.ds.splitSeen] } : null);
@@ -1156,7 +1164,16 @@ export class App {
   osc() { return toOsc(this.ds); }
   async login() {
     this.retry('login');
-    try { this.user = await signIn(this.settings); } catch (e) { this.say((e as Error).message, 'error', 'login'); }
+    try {
+      if (!inOwnTab()) this.user = await signIn(this.settings);
+      else {
+        // The page is left for a while. The map comes back by its address and the changes by the draft, if that could be kept.
+        store.set('back', { hash: location.hash, save: this.dialog?.kind === 'save' });
+        this.saveDraft();
+        this.leaving = JSON.stringify(store.get<{ edits: unknown[] }>('draft:' + this.backend.name)?.edits ?? []) === JSON.stringify([...this.ds.edits]);
+        await leaveToSignIn(this.settings);
+      }
+    } catch (e) { this.leaving = false; this.say((e as Error).message, 'error', 'login'); }
     this.emit();
   }
   logout() { signOut(this.settings); this.user = null; this.emit(); }

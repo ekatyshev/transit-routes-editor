@@ -156,4 +156,5 @@ dialog .tabs{padding:0;margin:-16px -24px 0;padding-inline:12px;position:sticky;
 dialog.side{width:330px;margin:62px 382px auto auto;max-height:calc(100vh - 124px)}dialog.side::backdrop{background:transparent}dialog.side li{display:grid;padding:6px 0}dialog.side li b{overflow-wrap:anywhere}
 @media(max-width:1000px){dialog.side{margin:62px 12px auto auto}}
 dialog.side .plain small{margin:0}
-@media(max-width:640px){.top{gap:6px}.top .icon{width:32px}.top>div:nth-child(2) .main{margin-left:4px}}
+/* On a phone everything in the header has to fit without scrolling, Log in too. The tags get a line of their own. */
+@media(max-width:640px){.top{gap:6px;flex-wrap:wrap;overflow:visible}.top .icon{width:32px}.top>div:nth-child(2) .main{margin-left:4px}.top>div:first-child{order:3;flex-basis:100%}.top .tag{flex:1;padding-block:2px 0;text-align:center}.top>div:last-child>.quiet:not(.icon){max-width:96px;padding-inline:6px;overflow:hidden;text-overflow:ellipsis}}
