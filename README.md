@@ -67,12 +67,13 @@ before doing anything, it is dropped.
 | `Shift` + number | The same, on to where many existing routes turn |
 | `Space`, `Shift` + `Space` | Straight on, to the closest intersection or the busy turn |
 | `0` | Turn back |
-| `Backspace` | Undo the last step |
-| `Enter`, `Esc` | Finish, or leave without changes |
+| `Backspace` | Take the last step back; Undo and Redo do the same |
+| `Enter`, `Esc` | Stop drawing. What was added stays in the route |
 
 Every circle on the map can be clicked too. Small ones are yards and service roads, which do not count as intersections
-unless existing routes use them. "Many" means at least a quarter of the routes on that road. Roads are split only when you finish,
-and only where the route turns on to or off a road partway. The first and the last road stay whole.
+unless existing routes use them. "Many" means at least a quarter of the routes on that road. Every key press adds its
+roads to the route at once. A road is split only where the route turns on to or off it partway, and that is asked at the turn itself.
+The last road is added whole; the part beyond the place you have reached is drawn faintly.
 
 ## Names of routes
 

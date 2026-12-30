@@ -12,7 +12,7 @@ import { traceRoute } from './trace';
 
 /** Which routes pass each junction, and between which neighbouring nodes. 0 stands for a terminus. */
 export type Flow = Map<number, { route: number; from: number; to: number }[]>;
-export function buildFlow(ds: Dataset, mode: Mode): Flow {
+export function buildFlow(ds: Dataset, mode: Mode, except?: number): Flow {
   const flow: Flow = new Map(), ends = new Map<number, number>();
   for (const w of ds.all('way')) if (w.type === 'way') {
     for (const n of w.nodes) ends.set(n, (ends.get(n) ?? 0) + 1);
@@ -23,7 +23,7 @@ export function buildFlow(ds: Dataset, mode: Mode): Flow {
     if (l) l.push(x); else flow.set(node, [x]);
   };
   for (const r of ds.all('relation') as Generator<OsmRelation>) {
-    if (!isRoute(r.tags) || modeOf(r.tags).rail !== mode.rail) continue;
+    if (r.id === except || !isRoute(r.tags) || modeOf(r.tags).rail !== mode.rail) continue;
     const legs = traceRoute(ds, r);
     legs.forEach((l, k) => {
       if (l.missing || l.nodes.length < 2) return;

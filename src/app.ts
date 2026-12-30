@@ -1,13 +1,14 @@
 import { applyTagOp, type TagOp } from './model/bulk';
 import { project } from './model/geo';
-import { buildFlow, Driver, drivenPath, type Choice } from './model/drive';
+import { buildFlow, Driver, type Choice } from './model/drive';
+import { applyStep, planStep, seatOf, type Stand, type Step } from './model/lay';
 import { applyV2, autoName, createMaster, createOpposite, duplicateRoute, isOneDirection, masterOf, matchOpposite, normaliseV2, planV2, type Match } from './model/create';
-import { classify, isPlatformTags, isStopTags, memberName, memberPoint, servedStops, stopEntries } from './model/members';
+import { classify, pathIndexes, isPlatformTags, isStopTags, memberName, memberPoint, servedStops, stopEntries } from './model/members';
 import { colorOf, isRoute, modeOf, MODES } from './model/modes';
 import { deleteStop } from './model/stops';
 import { syncTags, variantsOf } from './model/sync';
 import { learnRules, nameParts, PLAIN, setNameRules, type NameRule } from './model/names';
-import { appendPath, applyGap, applySegment, countGaps, cutsFor, moveMember, planGap, planSegment, planTurn, realisePath, removeMembers, setPath, stopInsertIndex, wayInsertIndex, type SegmentPlan } from './model/paths';
+import { applyGap, applySegment, countGaps, cutsFor, moveMember, planGap, planSegment, planTurn, realisePath, removeMembers, setPath, stopInsertIndex, wayInsertIndex, type SegmentPlan } from './model/paths';
 import { Router, type Edge, type Path } from './model/router';
 import { piecesOf, repairLate, splitWay } from './model/split';
 import { isClosed, traceRoute, type Leg } from './model/trace';
@@ -25,7 +26,9 @@ export type Tool = 'none' | 'newstop' | 'pick' | 'drive' | 'split';
 /** A stop or road chosen on the map, with the routes that use it. */
 export interface Picked { type: OsmElement['type']; id: number; at: LonLat; routes: number[]; checking: boolean }
 /** A route being laid from the keyboard. Nothing is written to the route until it is finished. */
-export interface Drive { route: number; start: { at: LonLat; way?: number; node?: number } | null; steps: Edge[][]; choices: Choice[]; sure: boolean }
+/** One key press: where it led, and the change it made to the data. Going on along the same road makes none. */
+interface Laid { stand: Stand; len: number; step: unknown }
+export interface Drive { route: number; start: { at: LonLat; way?: number; node?: number } | null; laid: Laid[]; undone: Laid[]; choices: Choice[]; busy: boolean }
 export type Dialog =
   | { kind: 'save' } | { kind: 'settings' } | { kind: 'bulk' }
   | { kind: 'opposite'; route: number; matches: Match[] }
@@ -48,6 +51,8 @@ const store = {
 
 /** The step that makes a new, empty route. */
 const BLANK = 'New route';
+/** Stands for roads laid before, which Backspace does not take back. */
+const LEFT = {};
 
 export class App {
   ds = new Dataset();
@@ -282,8 +287,6 @@ export class App {
   }
   /** Opens a route to look at, or with `edit` to change it. The one being edited stays so when it is opened again. */
   async open(id: number | null, zoom = false, edit = false) {
-    // Roads laid by keyboard are not in the route until they are finished, so leaving them asks once.
-    if (id !== this.selected && this.drive?.steps.length && !this.drive.sure) { this.drive.sure = true; return this.emit(); }
     if (id !== this.selected) this.dropBlank();
     if (edit) this.editId = id; else if (this.editId !== id) this.editId = null;
     this.selected = id; this.member = null; this.chosen = new Set(); this.hover = null; this.onLine = false; this.stopEdit = null;
@@ -368,10 +371,18 @@ export class App {
     this.listed = this.listed.filter(i => this.ds.relation(i) || this.ds.base.has('r' + i));
   }
   undo() {
-    if (this.drive?.steps.length) return this.driveBack();
+    if (this.lastLaid) return this.driveBack();
     const l = this.ds.undo(); if (l) { this.clampSelection(); this.replan(); this.saveDraft(); this.say(`Undid: ${l}`); }
   }
-  redo() { if (this.drive) return; const l = this.ds.redo(); if (l) { this.clampSelection(); this.saveDraft(); this.say(`Redid: ${l}`); } }
+  redo() {
+    const v = this.drive, u = v?.undone.at(-1);
+    if (v && u && (!u.step || this.ds.future.at(-1) === u.step)) {
+      if (u.step) { this.ds.redo(); this.saveDraft(); }
+      v.undone.pop(); v.laid.push(u);
+      this.replan(); this.emit(); return this.lookAhead();
+    }
+    const l = this.ds.redo(); if (l) { this.clampSelection(); this.replan(); this.saveDraft(); this.say(`Redid: ${l}`); }
+  }
 
   // ---- Editing one route --------------------------------------------------
   setTags(tags: Tags) { const id = this.selected!; return this.edit([id], 'Edit tags', tx => tx.tags('relation', id, () => tags)); }
@@ -389,7 +400,9 @@ export class App {
     this.emit();
     this.loadForTool();
   }
-  private leaveTool() { this.tool = 'none'; this.drive = null; this.picked = null; this.splitting = null; }
+  /** Where drawing was left, to go on from there and not from the far end of the last road. */
+  private leftAt: { route: number; stand: Stand } | null = null;
+  private leaveTool() { const l = this.drive?.laid.at(-1); if (l) this.leftAt = { route: this.drive!.route, stand: l.stand }; this.tool = 'none'; this.drive = null; this.picked = null; this.splitting = null; }
   /** The route type whose roads the current tool works with. */
   get toolMode() { const m = this.tool === 'pick' || !this.route ? this.startMode : modeOf(this.route.tags).id; return m === 'other' ? 'bus' : m; }
   /** Stops and roads are fetched only while a tool needs them and the view is close enough. */
@@ -570,22 +583,26 @@ export class App {
     if (!quiet || left) this.say(left ? `${left} members could not be read` : gone ? `All members downloaded. ${gone} no longer exist in OSM` : 'All members downloaded');
     return !left;
   }
+  private driverKey() { return `${this.ds.geoRev}|${this.ds.rev}|${this.toolMode}|${this.drive?.route}`; }
   private driving() {
-    const mode = this.toolMode, key = `${this.ds.geoRev}|${this.ds.rev}|${mode}`;
+    const mode = this.toolMode, key = this.driverKey();
     if (this.driver?.key === key) return this.driver;
     const m = modeOf({ route: mode }), router = new Router(this.ds, m), have = this.roadsHave.filter(h => h.mode === mode || h.mode === ANY).map(h => h.bbox);
-    const d = new Driver(this.ds, router, buildFlow(this.ds, m), p => have.some(b => b[0] <= p[0] && b[1] <= p[1] && b[2] >= p[0] && b[3] >= p[1]));
+    const d = new Driver(this.ds, router, buildFlow(this.ds, m, this.drive?.route), p => have.some(b => b[0] <= p[0] && b[1] <= p[1] && b[2] >= p[0] && b[3] >= p[1]));
     return (this.driver = { key, router, d });
   }
   /** Work the directions out again: after a step, and when more roads have arrived. */
   private replan() {
-    const v = this.drive;
-    if (!v) return;
-    const { router, d } = this.driving(), last = v.steps.at(-1)?.at(-1);
-    if (last) { const h = router.arriving(last.way, last.dir, last.j); v.choices = h ? d.next([h]) : []; }
-    else if (v.start) v.choices = d.begin(router.startAt(v.start.at, v.start, this.leftHand));
-    else { const r = this.ds.relation(v.route); v.choices = r ? d.next(d.headsOf(r)) : []; }
+    const v = this.drive, r = v && this.ds.relation(v.route);
+    if (!v || !r || v.busy) return;
+    const { router, d } = this.driving(), seat = seatOf(this.ds, r, v.laid.at(-1)?.stand), head = seat && router.arriving(seat.way, seat.dir, seat.to);
+    // Without a place to go on from, or when the route was changed otherwise meanwhile, its end is taken.
+    v.choices = head ? d.next([head]) : this.unlaid ? d.begin(router.startAt(v.start!.at, v.start!, this.leftHand)) : d.next(d.headsOf(r));
   }
+  /** A new route that has only the place it starts from. */
+  private get unlaid() { const r = this.drive?.start && this.ds.relation(this.drive.route); return !!r && pathIndexes(this.ds, r).length === 0; }
+  /** The last key press, when it is also the last change made. */
+  get lastLaid(): boolean { const l = this.drive?.laid.at(-1); return !!l && (!l.step || this.ds.past.at(-1) === l.step); }
   /**
    * Start a new route and open it for editing at once. With a stop or road to start from, its way is laid from
    * there by keyboard. The number, type and the rest are filled in in the panel, whenever that suits.
@@ -602,7 +619,7 @@ export class App {
     if (!from) return this.loadForTool();
     if (this.selected !== id) return;
     this.setTool('drive');
-    this.drive = { route: id, start: { at: from.at, ...(stop ? (from.type === 'node' ? { node: from.id } : {}) : { way: from.id }) }, steps: [], choices: [], sure: false };
+    this.drive = { route: id, start: { at: from.at, ...(stop ? (from.type === 'node' ? { node: from.id } : {}) : { way: from.id }) }, laid: [], undone: [], choices: [], busy: false };
     this.replan(); this.emit(); this.lookAhead();
   }
   /** A new route that was left before anything was done to it goes away without a trace. */
@@ -614,59 +631,59 @@ export class App {
   }
   /** Go on from the end of the open route. */
   async continueRoute() {
+    const left = this.leftAt;
     const r = this.route;
     if (!r || !(await this.refresh([r.id])) || this.selected !== r.id) return;
     const now = this.ds.relation(r.id)!, legs = traceRoute(this.ds, now), end = legs.at(-1)?.nodes.at(-1), at = end !== undefined ? this.ds.coord(end) : undefined;
     if (!at) return this.say(legs.length ? 'The last road of this route is not available' : 'This route has no roads yet. Pick its first road, or build the path from its stops');
     this.setTool('drive');
-    this.drive = { route: r.id, start: null, steps: [], choices: [], sure: false };
-    this.flyTo(at); this.replan(); this.emit(); this.loadForTool();
+    this.drive = { route: r.id, start: null, laid: left?.route === r.id && seatOf(this.ds, now, left.stand) ? [{ stand: left.stand, len: 0, step: LEFT }] : [], undone: [], choices: [], busy: false };
+    this.flyTo((this.drive!.laid.length && this.ds.coord(left!.stand.node)) || at); this.replan(); this.emit(); this.loadForTool();
   }
-  /** Take a direction: up to the nearest intersection, to where many routes turn, or to a chosen point on the way. */
-  driveOn(key: string | null, to: 'near' | 'busy' | number = 'near') {
+  /** Take a direction: up to the nearest intersection, to where many routes turn, or to a chosen point on the way. The roads go into the route at once. */
+  async driveOn(key: string | null, to: 'near' | 'busy' | number = 'near') {
     const v = this.drive, c = v?.choices.find(x => (key === null ? x.straight : x.key === key));
-    if (!v || !c) return;
-    v.steps.push(c.edges.slice(0, to === 'near' ? c.near : to === 'busy' ? c.busy || c.near : to));
-    v.sure = false;
-    this.replan(); this.emit(); this.lookAhead();
+    if (!v || !c || v.busy) return;
+    const edges = c.edges.slice(0, to === 'near' ? c.near : to === 'busy' ? c.busy || c.near : to), route = () => this.ds.relation(v.route)!;
+    // The stand counts only while the route still ends there.
+    const now = v.laid.at(-1)?.stand, stand = now && seatOf(this.ds, route(), now) ? now : null, open = this.unlaid;
+    v.busy = true;
+    try {
+      if (!(await this.refresh([v.route]))) return;
+      let moved = false, asked = false;
+      const s = await this.confirmSplits<Step>(() => {
+        const p = planStep(this.ds, route(), stand, edges, open);
+        moved = !p; if (!p) return null;
+        const cuts = cutsFor(this.ds, p.path, p.loose); asked = cuts.size > 0;
+        return { plan: p, cuts };
+      });
+      if (this.drive !== v) return;
+      if (!s) { if (moved) this.say('One of these roads has just been changed in OSM. Choose again', 'error'); return; }
+      const shape = this.ds.geoRev;
+      if (!s.same && (await this.edit([v.route], 'Add roads', tx => { applyStep(tx, v.route, s); return true; })) === undefined) return;
+      // As long as no road was split the directions worked out before still hold, which saves most of the work.
+      if (!asked && this.ds.geoRev === shape && this.driver) this.driver.key = this.driverKey();
+      v.laid.push({ stand: s.stand, len: s.path.length, step: s.same ? null : this.ds.past.at(-1) }); v.undone = [];
+    } finally { v.busy = false; if (this.drive === v) { this.replan(); this.emit(); this.lookAhead(); } }
   }
+  /** Take the last key press back. */
   driveBack() {
     const v = this.drive;
-    if (!v?.steps.length) return;
-    v.steps.pop(); v.sure = false;
+    if (!v || v.busy || !this.lastLaid) return;
+    const l = v.laid.pop()!;
+    if (l.step) { this.ds.undo(); this.clampSelection(); this.saveDraft(); }
+    if (this.drive !== v) return this.emit();
+    v.undone.push(l);
     this.replan(); this.emit(); this.lookAhead();
   }
-  /** Leaving with roads laid asks once more. */
-  driveCancel() {
-    const v = this.drive;
-    if (v?.steps.length && !v.sure) { v.sure = true; return this.emit(); }
-    this.setTool('none');
-  }
+  /** Everything laid is in the route already, so this only puts the keys away. */
+  driveEnd() { if (!this.drive?.busy) this.setTool('none'); }
   /** Keep the end of the line well inside the view, so that the roads after it are loaded in time. */
   private lookAhead() {
-    const v = this.drive, at = v && (v.steps.length ? this.ds.coord(v.steps.at(-1)!.at(-1)!.to) : v.start?.at);
+    const v = this.drive, last = v?.laid.at(-1), at = v && (last ? this.ds.coord(last.stand.node) : v.start?.at);
     if (!at) return;
     const { bbox: b, zoom } = this.view(), x = (at[0] - b[0]) / (b[2] - b[0]), y = (at[1] - b[1]) / (b[3] - b[1]);
     if (zoom < 15 || x < 0.3 || x > 0.7 || y < 0.3 || y > 0.7) this.flyTo(at); else this.loadForTool();
-  }
-  async driveFinish() {
-    const v = this.drive;
-    if (!v) return;
-    if (!v.steps.length) return this.setTool('none');
-    if (!(await this.refresh([v.route]))) return;
-    // The first and last road stay whole: a route may end partway along a road without having it split.
-    const loose = v.start ? true : 'end';
-    let moved = false;
-    const path = await this.confirmSplits<Path>(() => {
-      const p = drivenPath(this.ds, v.steps.flat());
-      moved = !p;
-      return p && { plan: p, cuts: cutsFor(this.ds, p, loose) };
-    });
-    if (this.drive !== v) return;
-    if (!path) { this.lookAhead(); if (moved) { this.replan(); this.say('One of these roads has just been changed in OSM. Step back and lay the last part again', 'error'); } return; }
-    this.drive = null; // or the edit below would plan on from roads that may just have been split
-    if (await this.edit([v.route], v.start ? 'Lay the route' : 'Continue route', tx => { appendPath(tx, v.route, path, loose); return true; })) { this.leaveTool(); await this.open(v.route, false, true); }
-    else { this.drive = v; this.replan(); this.emit(); }
   }
 
   addStop(type: OsmElement['type'], ref: number) {

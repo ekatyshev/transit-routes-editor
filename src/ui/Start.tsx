@@ -13,12 +13,12 @@ export function driveKey(app: App, e: KeyboardEvent): boolean {
   // A control reached with Tab keeps its own Enter and Space.
   const button = !!(e.target as HTMLElement).closest?.('button,a') && (e.code === 'Enter' || e.code === 'Space');
   if (e.altKey || button || (mod && e.code !== 'KeyZ')) return false;
-  if (mod) { if (!e.shiftKey) app.driveBack(); }
+  if (mod) { e.shiftKey ? app.redo() : app.undo(); }
   else if (digit) app.driveOn(digit, far);
   else if (e.code === 'Space') app.driveOn(null, far);
   else if (e.code === 'Backspace') app.driveBack();
-  else if (e.code === 'Enter' || e.code === 'NumpadEnter') app.driveFinish();
-  else if (e.code === 'Escape') app.driveCancel();
+  else if (e.code === 'Enter' || e.code === 'NumpadEnter') app.driveEnd();
+  else if (e.code === 'Escape') app.driveEnd();
   else return false;
   e.preventDefault(); e.stopPropagation();
   return true;
@@ -42,7 +42,7 @@ export function PickPanel({ app }: { app: App }) {
 }
 
 export function DrivePanel({ app }: { app: App }) {
-  const v = app.drive!, laid = v.steps.flat(), km = laid.reduce((s, e) => s + e.len, 0) / 1000;
+  const v = app.drive!, laid = v.laid, km = laid.reduce((s, e) => s + e.len, 0) / 1000;
   useEffect(() => { (document.activeElement as HTMLElement | null)?.blur?.(); }, []); // the keys belong to the map now
   const name = (w: number) => label(app.ds.way(w)?.tags) ?? 'Unnamed road';
   const where = (c: Choice, edges: number) => {
@@ -51,21 +51,20 @@ export function DrivePanel({ app }: { app: App }) {
   };
   return (
     <section className="card" aria-label="Lay the route by keyboard">
-      <div className="row"><h2 className="grow">{v.steps.length || !v.start ? 'Where next?' : 'Which way does it go?'}</h2>{laid.length > 0 && <small>{km.toFixed(1)} km laid</small>}<button className="quiet" onClick={() => app.driveCancel()} aria-label="Cancel">✕</button></div>
+      <div className="row"><h2 className="grow">{laid.length || !v.start ? 'Where next?' : 'Which way does it go?'}</h2>{km > 0 && <small>{km.toFixed(1)} km added</small>}<button className="quiet" onClick={() => app.driveEnd()} aria-label="Finish">✕</button></div>
       {v.choices.length ? <ul className="choices">{v.choices.map(c => {
         const busy = c.busy > 0 ? c.points.find(p => p.edges === c.busy) : undefined;
         return (
           <li key={c.key}>
-            <button onClick={() => app.driveOn(c.key)}><kbd>{c.key}</kbd><span>{c.uturn ? 'Turn back' : name(c.first.way)}{c.straight && v.steps.length > 0 && !c.uturn ? ', straight on' : ''}<small>to {where(c, c.near)}{c.routes ? ` · ${count(c.routes, 'route')}` : ''}</small></span></button>
+            <button onClick={() => app.driveOn(c.key)}><kbd>{c.key}</kbd><span>{c.uturn ? 'Turn back' : name(c.first.way)}{c.straight && (laid.length > 0 || !v.start) && !c.uturn ? ', straight on' : ''}<small>to {where(c, c.near)}{c.routes ? ` · ${count(c.routes, 'route')}` : ''}</small></span></button>
             {busy && c.busy > c.near && <button onClick={() => app.driveOn(c.key, 'busy')}><kbd>⇧{c.key}</kbd><span>on to {where(c, c.busy)}<small>{busy.turning ? `${busy.turning} of ${count(busy.total, 'route')} turn there` : 'as far as routes go'}</small></span></button>}
           </li>
         );
-      })}</ul> : <p>{app.busy || app.reading ? 'Loading roads…' : laid.length || !v.start ? 'No road goes on from here. Step back, or finish.' : 'No road for this route type starts here. The type can be changed in the Info tab.'}</p>}
+      })}</ul> : <p>{app.busy || app.reading || v.busy ? 'Loading roads…' : laid.length || !v.start ? 'No road goes on from here. Step back, or finish.' : 'No road for this route type starts here. The type can be changed in the Info tab.'}</p>}
       <p className="keys">{v.choices.some(c => c.straight) && <><kbd>Space</kbd> straight on </>}<kbd>⇧</kbd> with a key: to where many routes turn</p>
-      {v.sure && <p className="warn">{km.toFixed(1)} km would be lost. Do that again to drop it, or press Enter to keep it.</p>}
       <div className="row">
-        <button className="main" disabled={!laid.length} onClick={() => app.driveFinish()}>Finish <kbd>Enter</kbd></button>
-        <button disabled={!laid.length} onClick={() => app.driveBack()}>Back <kbd>⌫</kbd></button>
+        <button className="main" onClick={() => app.driveEnd()}>Finish <kbd>Enter</kbd></button>
+        <button disabled={!app.lastLaid} onClick={() => app.driveBack()}>Back <kbd>⌫</kbd></button>
       </div>
     </section>
   );

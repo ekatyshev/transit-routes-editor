@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildTown } from '../src/demo/town';
 import { buildFlow, drivenPath, Driver, type Choice } from '../src/model/drive';
+import { applyStep, planStep, seatOf, type Stand, type Step } from '../src/model/lay';
 import { MODES } from '../src/model/modes';
 import { appendPath, countGaps, cutsFor } from '../src/model/paths';
 import { Router } from '../src/model/router';
@@ -140,4 +141,35 @@ it('ending partway along a road does not split it, turning off partway does', ()
   };
   expect(lay(3)).toEqual({ cuts: [], ways: 1, edits: 1 }); // stops at the crossing at 3, though Main goes on
   expect(lay(3, 13)).toMatchObject({ cuts: [[1, [3]]], ways: 2 });
+});
+
+/** The same by single steps, as with the keys: every step goes into the route at once. */
+it('random steps give an unbroken route at every step, and can be taken back one by one', () => {
+  let seed = 11; const rnd = (n: number) => { seed = (seed * 48271) % 2147483647; return seed % n; };
+  const town = buildTown(), nodes = (d: Dataset, r: OsmRelation) => { const out: number[] = []; for (const l of traceRoute(d, r)) for (const n of l.nodes) if (out.at(-1) !== n) out.push(n); return out; };
+  const has = (all: number[], part: number[]) => `,${all.join()},`.includes(`,${part.join()},`);
+  let splits = 0, whole = 0;
+  for (let round = 0; round < 150; round++) {
+    const d = new Dataset(); d.load(structuredClone(town), 'api');
+    const before = ([...d.all('relation')] as OsmRelation[]).filter(r => r.tags?.type === 'route').map(r => [r.id, nodes(d, r).join(), countGaps(traceRoute(d, r))] as const);
+    const roads = ([...d.all('way')] as OsmWay[]).filter(w => w.tags?.highway), w = roads[rnd(roads.length)], id = d.change('new', tx => tx.create({ type: 'relation', tags: { type: 'route', route: 'bus' }, members: [] }));
+    let stand: Stand | null = null, want: number[] = [], states = [d.edits];
+    for (let s = 0; s < 2 + rnd(7); s++) {
+      const router = new Router(d, bus), dr = new Driver(d, router, buildFlow(d, bus, id)), seat = seatOf(d, d.relation(id)!, stand);
+      if (stand) expect(seat, `round ${round} step ${s}`).not.toBeNull();
+      const cs = seat ? dr.next([router.arriving(seat.way, seat.dir, seat.to)!]) : dr.begin(router.startAt(d.coord(w.nodes[1])!, { way: w.id }, false));
+      if (!cs.length) break;
+      const c = cs[rnd(cs.length)], edges = c.edges.slice(0, rnd(2) && c.busy ? c.busy : c.near), p: Step = planStep(d, d.relation(id)!, stand, edges, !stand)!;
+      for (const e of edges) { const ns = d.way(e.way)!.nodes, x = e.dir === 1 ? ns.slice(e.i, e.j + 1) : ns.slice(e.j, e.i + 1).reverse(); want = [...want, ...(want.length ? x.slice(1) : x)]; }
+      if (cutsFor(d, p.path, p.loose).size) splits++;
+      if (p.same) whole++; else d.change('step', tx => applyStep(tx, id, p));
+      stand = p.stand; states.push(d.edits);
+      const got = nodes(d, d.relation(id)!), why = `round ${round} step ${s}: ${got} | ${want}`;
+      expect(countGaps(traceRoute(d, d.relation(id)!)), why).toBe(0);
+      expect(has(got, want) || (new Set(ways(d, id)).size === 1 && got.length > 1), why).toBe(true);
+      for (const [i, ns, g] of before) { expect(countGaps(traceRoute(d, d.relation(i)!))).toBeLessThanOrEqual(g); if (!g) expect(nodes(d, d.relation(i)!).join()).toBe(ns); }
+    }
+    for (states.pop(); states.length; ) { const s = states.pop()!; if (s !== d.edits) d.undo(); expect(d.edits).toBe(s); }
+  }
+  expect(splits).toBeGreaterThan(80); expect(whole).toBeGreaterThan(20);
 });

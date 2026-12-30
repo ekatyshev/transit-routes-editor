@@ -163,26 +163,22 @@ try {
     await p.waitForFunction(() => app.drive?.choices.length === 2); assert.equal(await st(() => app.route.members.length), 1);
     { const c = await p.locator('.card').boundingBox(), r = await p.locator('.panel').boundingBox(); assert.ok(c.x + c.width <= r.x && r.x - c.x - c.width < 30); }
     await p.locator('#tag-ref').fill('55'); await p.keyboard.press('Enter'); await p.waitForFunction(() => app.route.tags.ref === '55' && app.drive?.choices.length === 2); await p.evaluate(() => document.activeElement.blur()); await p.waitForTimeout(700); await shot('15-direction');
-    const go = async k => { await p.keyboard.press(k); await p.waitForTimeout(700); };
-    await go(await st(() => app.drive.choices.find(c => c.busy > c.near).key)); assert.equal(await st(() => app.drive.steps.length), 1); await shot('16-options');
-    await go('Shift+Space'); await shot('17-busy'); await go('Backspace'); assert.equal(await st(() => app.drive.steps.length), 1);
-    await go('Space');
-    const side = await st(() => app.drive.choices.find(c => !c.straight && !c.uturn).key); await go('Digit' + side); await go('1');
-    assert.equal(await st(() => app.drive.steps.length), 4); await shot('18-laid');
-    await go('Escape'); assert.ok(await p.locator('.card .warn').isVisible()); const turns = await st(() => { const e = app.drive.steps.flat(); return e.some((x, i) => i && x.way !== e[i - 1].way); }); assert.ok(turns);
-    const want = await st(() => app.drive.steps.flat().reduce((s, e) => s + e.len, 0));
-    await go('Enter'); const ok = p.getByRole('button', { name: 'Split and continue' }); if (await ok.isVisible()) { await p.waitForTimeout(700); assert.ok(await st(() => app.dialog.roads.every(r => r.cuts.length))); assert.ok(await st(() => mapView.map.queryRenderedFeatures({ layers: ['splitpts'] }).length > 0)); await shot('19-split'); await ok.click(); }
-    await p.waitForFunction(() => app.tool === 'none' && app.route?.tags.ref === '55'); assert.ok(!(await gaps()));
-    const got = await st(() => mapView.map.getSource('sel') && app.route.members.filter(m => m.type === 'way').length); assert.ok(got >= 2 && want > 100);
+    const go = async k => { await p.keyboard.press(k); await p.waitForTimeout(700); const ok = p.getByRole('button', { name: 'Split and continue' }); if (await ok.isVisible()) { await p.waitForTimeout(700); asked++; assert.ok(await st(() => app.dialog.roads.every(r => r.cuts.length) && mapView.map.queryRenderedFeatures({ layers: ['splitpts'] }).length > 0)); await shot('19-split'); await p.keyboard.press('Space'); await p.waitForTimeout(200); assert.ok(await ok.isVisible()); await p.keyboard.press('Enter'); await p.waitForFunction(() => app.drive && !app.drive.busy && !app.dialog); await p.waitForTimeout(500); } };
+    let asked = 0; const laid = () => st(() => app.drive.laid.length), members = () => st(() => app.route.members.map(m => m.type[0] + m.ref).join());
+    await go(await st(() => app.drive.choices.find(c => c.busy > c.near).key)); assert.equal(await laid(), 1); assert.ok(await st(() => app.route.members.some(m => m.type === 'way'))); await shot('16-options');
+    const one = await members(); await go('Shift+Space'); await shot('17-busy'); await go('Backspace'); assert.equal(await laid(), 1); assert.equal(await members(), one);
+    await go('Space'); const side = await st(() => app.drive.choices.find(c => !c.straight && !c.uturn).key); await go('Digit' + side); await go('1'); assert.equal(await laid(), 4); assert.ok(asked > 0); assert.ok(!(await gaps())); await shot('18-laid');
+    // Undo and Redo go through the same steps.
+    const four = await members(); await go('Control+z'); assert.equal(await laid(), 3); await go('Control+Shift+z'); assert.equal(await laid(), 4); assert.equal(await members(), four);
+    await go('Escape'); await p.waitForFunction(() => app.tool === 'none' && app.route?.tags.ref === '55' && app.editing); assert.equal(await members(), four);
     assert.equal(await sound(), gapsBefore); await p.waitForTimeout(600); await shot('20-made');
   });
   await step('continues a route by clicking a point on the map', async () => {
     const n = await st(() => app.route.members.length);
     await p.getByRole('button', { name: 'Continue by keyboard' }).click(); await p.waitForFunction(() => app.drive?.choices.length > 0); await p.waitForTimeout(900);
     const at = await st(() => { const c = app.drive.choices.find(c => !c.uturn); return c.points.find(x => x.edges === c.near).at; });
-    await click(at); await p.waitForFunction(() => app.drive.steps.length === 1); await p.keyboard.press('Enter'); await p.waitForTimeout(500);
-    const ok = p.getByRole('button', { name: 'Split and continue' }); if (await ok.isVisible()) await ok.click();
-    await p.waitForFunction(n => app.tool === 'none' && app.route.members.length > n, n); assert.ok(!(await gaps())); assert.equal(await sound(), gapsBefore);
+const had = await st(() => app.drive.laid.length); await click(at); await p.waitForTimeout(700); { const ok = p.getByRole('button', { name: 'Split and continue' }); if (await ok.isVisible()) await ok.click(); }
+    await p.waitForFunction(n => app.drive.laid.length === n + 1, had); await p.keyboard.press('Enter'); await p.waitForFunction(() => app.tool === 'none'); assert.ok(await st(() => app.route.members.length) >= n); assert.ok(!(await gaps())); assert.equal(await sound(), gapsBefore);
     await p.getByRole('button', { name: 'Undo', exact: true }).click(); assert.equal(await st(() => app.route.members.length), n);
   });
   await step('adds and selects roads and stops with no tool on', async () => {

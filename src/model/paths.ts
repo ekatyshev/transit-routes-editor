@@ -27,8 +27,8 @@ export function cutsFor(ds: Dataset, path: Path, loose: Loose): Map<number, numb
 }
 
 /** Split what needs splitting and return the ways of the path in travel order. */
-export function realisePath(tx: Tx, path: Path, loose: Loose): Member[] {
-  const ds = tx.ds, cuts = cutsFor(ds, path, loose), pieces = new Map<number, { id: number; a: number; b: number }[]>();
+export function realisePath(tx: Tx, path: Path, loose: Loose, pieces = new Map<number, { id: number; a: number; b: number }[]>()): Member[] {
+  const ds = tx.ds, cuts = cutsFor(ds, path, loose);
   for (const [way, at] of cuts) {
     const n = ds.way(way)!.nodes.length, ids = splitWay(tx, way, at);
     const b = [0, ...at.slice().sort((x, y) => x - y), n - 1];
@@ -154,7 +154,7 @@ export function wayInsertIndex(ds: Dataset, r: OsmRelation, wayId: number): numb
   }
   return pathEnd(ds, r);
 }
-const pathEnd = (ds: Dataset, r: OsmRelation) => { const p = pathIndexes(ds, r); return p.length ? p[p.length - 1] + 1 : r.members.length; };
+export const pathEnd = (ds: Dataset, r: OsmRelation) => { const p = pathIndexes(ds, r); return p.length ? p[p.length - 1] + 1 : r.members.length; };
 
 /** Position of each stop along the line, picking for repeats and loops the first pass after the previous stop. */
 export function stopPositions(line: LonLat[], stops: { at?: LonLat }[], reach = 80): { along: number | null; d: number; inOrder: boolean }[] {

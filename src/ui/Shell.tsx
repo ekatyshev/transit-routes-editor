@@ -99,7 +99,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
   const picking = app.tool === 'pick' || !!app.picked;
   const b = app.view().bbox, l = app.loadedView;
   const moved = !!l && (b[0] < l[0] - 1e-9 || b[1] < l[1] - 1e-9 || b[2] > l[2] + 1e-9 || b[3] > l[3] + 1e-9);
-  const n = app.ds.edits.size, stepBack = app.ds.past.at(-1)?.label, stepOn = app.ds.future.at(-1)?.label;
+  const n = app.ds.edits.size, stepBack = app.lastLaid ? 'Add roads' : app.ds.past.at(-1)?.label, stepOn = app.ds.future.at(-1)?.label;
   return (
     <div className={'app' + (app.route ? ' has-route' : '')}>
       <header className="top">

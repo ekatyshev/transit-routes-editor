@@ -1,3 +1,4 @@
+import { seatOf } from '../model/lay';
 import * as maplibregl from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { App } from '../app';
@@ -58,7 +59,7 @@ export class MapView {
     // Each leg is drawn beside the road on the side traffic uses; repeats move further out.
     const offset = ['interpolate', ['linear'], ['zoom'], 11, 0, 14, ['*', ['get', 'off'], 3], 18, ['*', ['get', 'off'], 7]];
     L('sel-case', 'sel', 'line', { 'line-color': '#fff', 'line-width': byZoom(5, 9), 'line-offset': offset });
-    L('sel', 'sel', 'line', { 'line-color': ['get', 'color'], 'line-width': byZoom(3, 5.5), 'line-offset': offset });
+    L('sel', 'sel', 'line', { 'line-opacity': ['case', ['has', 'faint'], 0.3, 1], 'line-color': ['get', 'color'], 'line-width': byZoom(3, 5.5), 'line-offset': offset });
     L('sel-arrow', 'sel', 'symbol', { 'icon-color': '#fff' }, { 'icon-image': 'arrow', 'symbol-placement': 'line', 'symbol-spacing': 90, 'icon-size': SIZE, 'icon-offset': ['interpolate', ['linear'], ['zoom'], 11, ['literal', [0, 0]], 14, ['array', 'number', 2, ['get', 's14']], 18, ['array', 'number', 2, ['get', 's18']]], 'icon-allow-overlap': true, 'icon-rotation-alignment': 'map' });
     m.setLayerZoomRange('sel-arrow', 14, 24);
     L('gaps', 'gaps', 'line', { 'line-color': '#d00000', 'line-width': 3, 'line-dasharray': [1, 2] });
@@ -71,8 +72,6 @@ export class MapView {
     L('drive-far', 'drive', 'line', { 'line-color': '#14213d', 'line-width': byZoom(3, 5), 'line-dasharray': [0.1, 2] }, {}, part('far'));
     L('drive-near-case', 'drive', 'line', { 'line-color': '#fff', 'line-width': byZoom(6, 10) }, {}, part('near'));
     L('drive-near', 'drive', 'line', { 'line-color': '#14213d', 'line-width': byZoom(3.5, 6) }, {}, part('near'));
-    L('drive-laid-case', 'drive', 'line', { 'line-color': '#fff', 'line-width': byZoom(8, 13) }, {}, part('laid'));
-    L('drive-laid', 'drive', 'line', { 'line-color': ['get', 'color'], 'line-width': byZoom(5, 9) }, {}, part('laid'));
     L('drive-pts', 'drivepts', 'circle', { 'circle-radius': ['match', ['get', 'kind'], 'minor', 4, 'pass', 5.5, 'near', 7, 'busy', 8, 'far', 14, 9], 'circle-color': ['match', ['get', 'kind'], 'head', ['get', 'color'], 'busy', '#ffc93c', 'far', '#ffc93c', '#fff'], 'circle-stroke-color': ['match', ['get', 'kind'], 'head', '#fff', '#14213d'], 'circle-stroke-width': ['match', ['get', 'kind'], 'minor', 1.5, 2.5] });
     L('drive-turns', 'drivepts', 'symbol', { 'text-color': '#14213d' }, { 'text-field': ['concat', '⇧', ['get', 'key']], 'text-size': 14, 'text-font': ['Overpass Variable', 'sans-serif'], 'text-allow-overlap': true }, ['==', ['get', 'kind'], 'far']);
     L('drive-keys', 'drivekeys', 'circle', { 'circle-radius': 14, 'circle-color': '#14213d', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 });
@@ -171,7 +170,7 @@ export class MapView {
       this.put('stops', !wantStops ? [] : app.stopNodes().map(n => point([n.lon, n.lat], { type: 'node', ref: n.id, platform: n.tags!.public_transport !== 'stop_position' })));
     }
     const ask = app.dialog?.kind === 'split' ? app.dialog.roads : [];
-    const k2 = `${ds.rev}|${app.selected}|${app.member}|${[...app.chosen]}|${app.leftHand}|${app.picked?.type}${app.picked?.id}|${app.splitting}|${ask.map(r => r.way)}`;
+    const k2 = `${ds.rev}|${app.selected}|${app.member}|${[...app.chosen]}|${app.leftHand}|${app.picked?.type}${app.picked?.id}|${app.splitting}|${ask.map(r => r.way)}|${app.drive?.laid.at(-1)?.stand.node}`;
     if (k2 !== this.last.sel) { this.last.sel = k2; this.renderSelected(); }
     this.renderDrive();
     const pk = ask.length ? `ask|${ask.map(r => r.way)}` : app.splitting === null ? '' : `${ds.rev}|${app.splitting}`;
@@ -180,20 +179,19 @@ export class MapView {
   private renderDrive() {
     const { app, map: m } = this, v = app.drive, ds = app.ds;
     // Keys sit at a fixed distance on the screen, so they move with the zoom.
-    const k = v ? `${ds.rev}|${v.steps.length}|${v.choices.map(c => c.edges.at(-1)?.id).join()}|${m.getZoom().toFixed(2)}` : '';
+    const k = v ? `${ds.rev}|${v.laid.length}|${v.choices.map(c => c.edges.at(-1)?.id).join()}|${m.getZoom().toFixed(2)}` : '';
     if (k === this.last.drive) return;
     this.last.drive = k;
     if (!v) { for (const s of ['drive', 'drivepts', 'drivekeys']) this.put(s, []); return; }
-    const join = (es: { coords: LonLat[] }[]) => es.flatMap((e, i) => (i ? e.coords.slice(1) : e.coords)), color = colorOf(ds.relation(v.route)?.tags), laid = v.steps.flat();
+    const join = (es: { coords: LonLat[] }[]) => es.flatMap((e, i) => (i ? e.coords.slice(1) : e.coords)), color = colorOf(ds.relation(v.route)?.tags), last = v.laid.at(-1);
     const lines: any[] = [], pts: any[] = [], keys: any[] = [];
     for (const c of v.choices) {
       if (!c.uturn && c.busy > c.near) lines.push(line(join(c.edges.slice(c.near)), { part: 'far' }));
       if (!c.uturn) lines.push(line(join(c.edges.slice(0, c.near)), { part: 'near' }));
       for (const p of c.points) if (!c.uturn) pts.push(point(p.at, { kind: p.edges === c.busy && c.busy > c.near ? 'far' : p.kind, key: c.key, edges: p.edges }));
-      keys.push(point(this.along(join(c.edges.slice(0, c.near)), v.steps.length || !v.start ? 46 : Infinity), { key: c.key, edges: c.near }));
+      keys.push(point(this.along(join(c.edges.slice(0, c.near)), last || !v.start ? 46 : Infinity), { key: c.key, edges: c.near }));
     }
-    if (laid.length) lines.push(line(join(laid), { part: 'laid', color }));
-    const head = laid.length ? laid.at(-1)!.coords.at(-1)! : v.start?.at ?? v.choices[0]?.edges[0].coords[0];
+    const head = last ? ds.coord(last.stand.node) : v.start?.at ?? v.choices[0]?.edges[0].coords[0];
     if (head) pts.push(point(head, { kind: 'head', color }));
     this.put('drive', lines); this.put('drivepts', pts.sort((a, b) => Number(a.properties.kind === 'far') - Number(b.properties.kind === 'far'))); this.put('drivekeys', keys);
   }
@@ -225,7 +223,13 @@ export class MapView {
       const a = legs[i - 1], p = a && ds.coord(a.nodes[a.nodes.length - 1]), q = ds.coord(l.nodes[0]);
       if (l.gapBefore && p && q) gaps.push(line([p, q], {}));
     });
-    this.put('sel', legs.filter(l => !l.missing).map(l => { const off = side * (0.8 + l.lane * 1.6); return line(legCoords(ds, l), { way: l.way, index: l.index, color, off, s14: [0, (off * 3) / SIZE], s18: [0, (off * 7) / SIZE] }); }));
+    // While roads are being laid, what the last one has beyond the end of the step is drawn faintly.
+    const stand = app.drive?.laid.at(-1)?.stand, end = legs.at(-1), seat = stand && end && !end.missing ? seatOf(ds, r, stand) : null;
+    this.put('sel', legs.filter(l => !l.missing).flatMap(l => { const off = side * (0.8 + l.lane * 1.6); const props = { way: l.way, index: l.index, color, off, s14: [0, (off * 3) / SIZE], s18: [0, (off * 7) / SIZE] }, at = l === end && seat ? l.nodes.lastIndexOf(stand!.node) : -1;
+      if (at < 1 || at > l.nodes.length - 2) return [line(legCoords(ds, l), props)];
+      const c = (n: number[]) => n.map(i => ds.coord(i)).filter(Boolean) as LonLat[];
+      const parts = [l.nodes.slice(at), l.nodes.slice(0, at + 1)], [rest, done] = l.dir === seat!.dir ? parts : parts.reverse(); // a single road is read the same way whichever end it is entered from
+      return [line(c(rest), { ...props, faint: true }), line(c(done), props)]; }));
     this.put('gaps', gaps);
     const cutting = app.splitting !== null ? wayCoords(ds, app.splitting) : [];
     this.put('range', ask.length ? ask : cutting.length > 1 ? [line(cutting, {})] : legs.filter(l => !l.missing && (app.chosen.size ? app.chosen.has(l.index) : l.index === app.member)).map(l => line(legCoords(ds, l), {})));

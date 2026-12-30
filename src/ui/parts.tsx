@@ -23,7 +23,7 @@ export const routeTitle = (r: OsmRelation) => {
 };
 export function Modal({ title, onClose, children, foot, wide, side }: { side?: boolean; title: string; onClose: () => void; children: ReactNode; foot?: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => { const d = ref.current!; d.showModal(); return () => d.close(); }, []);
+  useEffect(() => { const d = ref.current!; d.showModal(); d.querySelector<HTMLElement>('[data-first]')?.focus(); return () => d.close(); }, []);
   return (
     <dialog ref={ref} className={wide ? 'wide' : side ? 'side' : ''} onCancel={e => { e.preventDefault(); onClose(); }}>
       <header><h2>{title}</h2><button className="quiet" onClick={onClose} aria-label="Close">✕</button></header>

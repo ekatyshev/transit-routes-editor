@@ -17,12 +17,11 @@ const lineTitle = (m: OsmRelation) => shown(m.tags, 'name') ?? `Line ${m.tags?.r
 /** A route_master that does not say its type is drawn like the route it belongs to. */
 const badgeOf = (m: OsmRelation, r: OsmRelation) => (modeOf(m.tags).id === 'other' ? { ...m, tags: { ...m.tags, route_master: r.tags?.route ?? '' } } : m);
 
-/** Done: what is typed in the tag form is kept, as if Apply had been pressed first, and so are roads being laid. */
-export async function finish(app: App) {
+/** Done: what is typed in the tag form is kept, as if Apply had been pressed first. */
+export function finish(app: App) {
   const form = document.querySelector<HTMLFormElement>('.panel form.tagedit');
   if (form?.querySelector('.bad')) return app.say('Two tags have the same key. Remove one of them first', 'error');
   if (form?.querySelector('button.main:not(:disabled)')) form.requestSubmit();
-  if (app.drive?.steps.length) { await app.driveFinish(); if (app.drive) return; }
   app.setEditing(false);
 }
 
