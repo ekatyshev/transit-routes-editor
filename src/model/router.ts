@@ -117,19 +117,27 @@ export class Router {
     return angle > 150 ? 300 : angle > 60 ? 15 : 0;
   }
 
-  /** Dijkstra over directed road pieces, so that turns can be priced and banned. */
+  /** Where each piece leads and at what cost, worked out once: a city is searched hundreds of times for one route. */
+  private onward: { to: Edge[]; cost: number[] }[] = [];
+  private nextOf(e: Edge) {
+    return (this.onward[e.id] ??= (() => { const to = (this.out.get(e.to) ?? []).filter(n => this.turnCost(e, n) < Infinity); return { to, cost: to.map(n => this.turnCost(e, n) + n.cost) }; })());
+  }
+  private costs = new Float64Array(0);
+  private came: (Edge | null)[] = [];
+  /** Dijkstra over directed road pieces, so that turns can be priced and banned. The answer holds until the next search. */
   private search(starts: { edge: Edge; cost: number }[], done: (e: Edge, cost: number) => boolean, limit = Infinity) {
-    const best = new Map<number, number>(), prev = new Map<number, Edge | null>(), heap = new Heap<Edge>();
-    for (const s of starts) if (s.cost < (best.get(s.edge.id) ?? Infinity)) { best.set(s.edge.id, s.cost); prev.set(s.edge.id, null); heap.push(s.cost, s.edge); }
-    const closed = new Set<number>();
+    if (this.costs.length !== this.edges.length) this.costs = new Float64Array(this.edges.length);
+    const best = this.costs.fill(Infinity), prev = this.came, closed = new Uint8Array(best.length), heap = new Heap<Edge>();
+    for (const s of starts) if (s.cost < best[s.edge.id]) { best[s.edge.id] = s.cost; prev[s.edge.id] = null; heap.push(s.cost, s.edge); }
     for (let top; (top = heap.pop()); ) {
       const [c, e] = top;
-      if (closed.has(e.id)) continue;
-      closed.add(e.id);
+      if (closed[e.id]) continue;
+      closed[e.id] = 1;
       if (c > limit || done(e, c)) break;
-      for (const n of this.out.get(e.to) ?? []) {
-        const t = this.turnCost(e, n), nc = c + t + n.cost;
-        if (nc < (best.get(n.id) ?? Infinity)) { best.set(n.id, nc); prev.set(n.id, e); heap.push(nc, n); }
+      const { to, cost } = this.nextOf(e);
+      for (let i = 0; i < to.length; i++) {
+        const n = to[i], nc = c + cost[i];
+        if (nc < best[n.id]) { best[n.id] = nc; prev[n.id] = e; heap.push(nc, n); }
       }
     }
     return { best, prev };
@@ -142,7 +150,7 @@ export class Router {
     const { prev } = this.search(starts, e => (e.to === to ? ((end = e), true) : false));
     if (!end) return null;
     const list: Edge[] = [];
-    for (let e: Edge | null | undefined = end; e; e = prev.get((e as Edge).id)) list.unshift(e);
+    for (let e: Edge | null | undefined = end; e; e = prev[(e as Edge).id]) list.unshift(e);
     return toPath(list);
   }
 
@@ -181,23 +189,24 @@ export class Router {
       if (p === 0) { layer = seats.map(seat => ({ seat, cost: seat.penalty, back: null })); continue; }
       const nextLayer = new Map<Seat, State>();
       const straight = dist(points[p - 1].at, points[p].at);
+      // All ways of having come this far go into one search, each with its cost so far: only the cheapest arrival at each place counts.
+      const starts = new Map<number, { edge: Edge; cost: number; state: State }>();
       for (const st of layer) {
-        const rate = st.seat.edge.cost / st.seat.edge.len;
-        const direct = seats.filter(s => s.edge.id === st.seat.edge.id && s.along >= st.seat.along - 1);
-        for (const s of direct) keep(s, st, st.cost + (s.along - st.seat.along) * rate + s.penalty, []);
-        const want = new Set(seats.map(s => s.edge.id)), hits = new Set<number>();
-        const head = (st.seat.edge.len - st.seat.along) * rate;
+        const e = st.seat.edge, rate = e.cost / e.len;
+        for (const s of seats) if (s.edge.id === e.id && s.along >= st.seat.along - 1) keep(s, st, st.cost + (s.along - st.seat.along) * rate + s.penalty, []);
         // Leaving the current piece: seed with its successors so that coming back to it counts as a real loop.
-        const starts = (this.out.get(st.seat.edge.to) ?? []).map(e => ({ edge: e, cost: head + this.turnCost(st.seat.edge, e) + e.cost })).filter(s => s.cost < Infinity);
-        const { best, prev } = this.search(starts, e => { if (want.has(e.id)) hits.add(e.id); return hits.size === want.size; }, straight * 12 + 6000);
-        for (const s of seats) {
-          const b = best.get(s.edge.id);
-          if (b === undefined) continue;
-          const tail = (s.edge.len - s.along) * (s.edge.cost / s.edge.len);
-          const list: Edge[] = [];
-          for (let e: Edge | null | undefined = s.edge; e; e = prev.get(e.id)) list.unshift(e);
-          keep(s, st, st.cost + b - tail + s.penalty, list);
-        }
+        const { to, cost } = this.nextOf(e), head = st.cost + (e.len - st.seat.along) * rate;
+        to.forEach((n, i) => { const c = head + cost[i], o = starts.get(n.id); if (!o || c < o.cost) starts.set(n.id, { edge: n, cost: c, state: st }); });
+      }
+      const want = new Set(seats.map(s => s.edge.id)), dearest = Math.max(...layer.map(s => s.cost));
+      let left = want.size;
+      const { best, prev } = this.search([...starts.values()], e => want.has(e.id) && --left === 0, dearest + straight * 12 + 6000);
+      for (const s of seats) {
+        const b = best[s.edge.id];
+        if (b === Infinity) continue;
+        const list: Edge[] = [];
+        for (let e: Edge | null = s.edge; e; e = prev[e.id]) list.unshift(e);
+        keep(s, starts.get(list[0].id)!.state, b - (s.edge.len - s.along) * (s.edge.cost / s.edge.len) + s.penalty, list);
       }
       if (!nextLayer.size) return { failedAt: p };
       layer = [...nextLayer.values()];

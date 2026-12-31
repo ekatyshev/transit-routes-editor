@@ -241,6 +241,7 @@ export class App {
   private async readView(bbox: BBox, quiet = false) {
     this.area = null; this.finding = bbox; this.auto = quiet; const errors = this.errors, { zoom } = this.view();
     const ok = await this.loadRoutes({ bbox }, 'Fetching routes', quiet);
+    if (this.finding === bbox) this.auto = false; // what is started by hand next has to say why it failed
     if (this.finding === bbox) { this.finding = null; if (!ok && this.errors > errors) this.declined = this.view().bbox.join(); }
     if (this.tooMuch) { this.tooMuch = false; this.closer = Math.min(17, Math.floor(zoom) + 1); }
     this.emit();
@@ -1201,7 +1202,7 @@ export class App {
     if (!same()) return;
     let o: Offer | null = offerPath(ds, r, was, this.leftHand);
     const fresh = o ? null : whereNew(ds, r, was), b = fresh && box(fresh, 0.0006);
-    if (b && b[2] - b[0] < 0.4 && b[3] - b[1] < 0.4 && !within(this.stopsHave, b)) { await read('stops', b, () => this.backend.stops(b, a.signal)); if (!same()) return; }
+    if (b && b[2] - b[0] < 0.4 && b[3] - b[1] < 0.4 && !within(this.stopsHave, b)) { await read('stops', b, () => this.backend.stopsAlong(fresh!, a.signal)); if (!same()) return; }
     o ??= offerStops(ds, r, was, this.leftHand);
     if (!o && isSettled(ds, r, was)) { f.at.set(ds.past.at(-1), this.asItIs()); f.now = f.at.get(ds.past.at(-1))!; }
     const said = JSON.stringify(o);
@@ -1262,8 +1263,7 @@ export class App {
     if (!(await this.refresh([id]))) return;
     const pts = servedStops(this.ds, this.route!).map(s => s.at).filter(Boolean) as LonLat[];
     if (!pts.length) return this.say('This route has no stops to mirror yet');
-    const p = 0.004, x = pts.map(q => q[0]), y = pts.map(q => q[1]), b: BBox = [Math.min(...x) - p, Math.min(...y) - p, Math.max(...x) + p, Math.max(...y) + p];
-    await this.job('Looking for stops across the street', async s => { this.ds.load(await this.backend.stops(b, s), 'overpass'); this.stopsHave.push(b); });
+    await this.job('Looking for stops across the street', async s => { this.ds.load(await this.backend.stopsAlong(pts, s), 'overpass'); });
     this.dialog = { kind: 'opposite', route: id, matches: matchOpposite(this.ds, this.route!) };
     this.emit();
   }

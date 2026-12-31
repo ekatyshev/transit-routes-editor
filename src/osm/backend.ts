@@ -50,6 +50,8 @@ export interface Backend {
   /** Everything on a few streets at once, straight from the OSM database, or null when the box is too large for that. */
   streets?(b: BBox, signal: AbortSignal): Promise<Incoming[]> | null;
   roadsAlong(line: LonLat[], mode: string, signal: AbortSignal): Promise<Incoming[]>;
+  /** Stops near a line, which may cross a whole city. */
+  stopsAlong(line: LonLat[], signal: AbortSignal): Promise<Incoming[]>;
   findAreas(q: string, signal: AbortSignal): Promise<Area[]>;
   areasAt(p: LonLat, signal: AbortSignal): Promise<{ areas: Area[]; leftHand: boolean | null }>;
   outline(id: number, signal: AbortSignal): Promise<Area | null>;
@@ -76,6 +78,22 @@ function roadFilter(mode: string): string {
 
 export const SMALL = 0.0008; // square degrees, about 2 by 3 km in the middle latitudes
 const around = (line: LonLat[], p = 0.006): BBox => { const x = line.map(q => q[0]), y = line.map(q => q[1]); return [Math.min(...x) - p, Math.min(...y) - p, Math.max(...x) + p, Math.max(...y) + p]; };
+const CELL = 0.02; // degrees; a dense city centre has about 10 000 points in such a square, and one answer may hold 50 000
+/** Boxes that together cover the surroundings of a line, without the rest of the city between its ends. */
+export function boxesAlong(line: LonLat[]): BBox[] {
+  const all = around(line);
+  if ((all[2] - all[0]) * (all[3] - all[1]) <= CELL * CELL) return [all];
+  const cells = new Map<string, BBox>(), near = 0.006;
+  line.forEach((q, i) => {
+    const p = line[i - 1] ?? q, n = Math.max(1, Math.ceil(Math.max(Math.abs(q[0] - p[0]), Math.abs(q[1] - p[1])) / (near / 2)));
+    for (let k = 0; k <= n; k++) for (const dx of [-near, near]) for (const dy of [-near, near]) {
+      const x = Math.floor((p[0] + (q[0] - p[0]) * k / n + dx - all[0]) / CELL + 1e-9), y = Math.floor((p[1] + (q[1] - p[1]) * k / n + dy - all[1]) / CELL + 1e-9);
+      const b: BBox = [all[0] + x * CELL, all[1] + y * CELL, Math.min(all[2], all[0] + (x + 1) * CELL), Math.min(all[3], all[1] + (y + 1) * CELL)];
+      if (b[2] - b[0] > 1e-6 && b[3] - b[1] > 1e-6) cells.set(`${x},${y}`, b);
+    }
+  });
+  return [...cells.values()];
+}
 const isWanted = (e: Incoming, modes: string[]) => e.type === 'relation' && (e.tags?.type === 'route_master' || (e.tags?.type === 'route' && modes.some(m => (e.tags!.route ?? '').split(';').some(v => v.trim() === m))));
 
 /** The Overpass server that answered last is asked first next time. */
@@ -126,13 +144,31 @@ export class LiveBackend implements Backend {
     if (!r.ok) throw new HttpError(r.status, r.status === 400 ? 'There is too much data in this view. Zoom in to fetch it' : `OSM answered ${r.status}`);
     return (await r.json()).elements as Incoming[];
   }
+  /** Everything along a line from the OSM database, a few streets at a time. A box that is still too full is read in quarters. */
+  protected async mapAlong(line: LonLat[], signal: AbortSignal): Promise<Incoming[]> {
+    const todo = boxesAlong(line).map(b => ({ b, deep: 0 })), got = new Map<string, Incoming>();
+    let failed = false;
+    const reader = async () => {
+      for (let t = todo.shift(); t && !failed; t = todo.shift()) {
+        const { b: [w, s, e, n], deep } = t;
+        try { for (const x of await this.readMap(t.b, signal)) got.set(`${x.type}${x.id}`, x); }
+        catch (err) {
+          if (!(err instanceof HttpError && err.status === 400 && deep < 4)) { failed = true; throw err instanceof HttpError && err.status === 400 ? new HttpError(400, 'OSM has too much data along this line to read it') : err; }
+          const x = (w + e) / 2, y = (s + n) / 2;
+          todo.unshift(...([[w, s, x, y], [x, s, e, y], [w, y, x, n], [x, y, e, n]] as BBox[]).map(b => ({ b, deep: deep + 1 })));
+        }
+      }
+    };
+    await Promise.all([reader(), reader()]);
+    return [...got.values()];
+  }
   streets(b: BBox, signal: AbortSignal) { return (b[2] - b[0]) * (b[3] - b[1]) > SMALL ? null : this.map(b, signal); }
   /** Overpass first; when it is down and the box is small, the OSM database. */
-  private async orMap(b: BBox, signal: AbortSignal, ask: () => Promise<Incoming[]>, keep: (e: Incoming) => boolean): Promise<Incoming[]> {
+  private async orMap(b: BBox, signal: AbortSignal, ask: () => Promise<Incoming[]>, keep: (e: Incoming) => boolean, view = true): Promise<Incoming[]> {
     try { return await ask(); }
     catch (e) {
       if (signal.aborted) throw e;
-      if ((b[2] - b[0]) * (b[3] - b[1]) > SMALL) throw new Error(`${(e as Error).message}. You can also zoom in to a few streets, which are then read from OSM directly`);
+      if ((b[2] - b[0]) * (b[3] - b[1]) > SMALL) throw !view ? e : new Error(`${(e as Error).message}. You can also zoom in to a few streets, which are then read from OSM directly`);
       return (await this.map(b, signal)).filter(e => keep(e) || e.type !== 'relation');
     }
   }
@@ -172,8 +208,9 @@ export class LiveBackend implements Backend {
   }
   async roadsAlong(line: LonLat[], mode: string, signal: AbortSignal) {
     const pts = line.map(p => `${p[1].toFixed(5)},${p[0].toFixed(5)}`).join();
-    return this.orMap(around(line), signal, () => this.roadQuery(`way${roadFilter(mode)}(around:700,${pts})`, signal), e => e.tags?.type === 'restriction');
+    return this.orMap(around(line), signal, () => this.roadQuery(`way${roadFilter(mode)}(around:700,${pts})`, signal), e => e.tags?.type === 'restriction', false);
   }
+  async stopsAlong(line: LonLat[], signal: AbortSignal) { return this.orMap(around(line), signal, () => this.queryStops(around(line), signal), e => e.tags?.public_transport === 'platform', false); }
   private async roadQuery(q: string, signal: AbortSignal) {
     return (await this.overpass(`[out:json][timeout:90];${q}->.w;.w out meta geom qt;rel(bw.w)["type"="restriction"];out meta qt;`, signal)).elements as Incoming[];
   }
@@ -251,9 +288,8 @@ export class SandboxBackend extends LiveBackend {
   }
   override async stops(b: BBox, signal: AbortSignal) { return this.map(b, signal); }
   override async roads(b: BBox, _m: string, signal: AbortSignal) { return this.map(b, signal); }
-  override async roadsAlong(line: LonLat[], _m: string, signal: AbortSignal) {
-    return this.map(around(line), signal);
-  }
+  override async roadsAlong(line: LonLat[], _m: string, signal: AbortSignal) { return this.mapAlong(line, signal); }
+  override async stopsAlong(line: LonLat[], signal: AbortSignal) { return this.mapAlong(line, signal); }
   override async areasAt() { return { areas: [], leftHand: null }; }
 }
 

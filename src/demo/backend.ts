@@ -42,6 +42,7 @@ export class DemoBackend implements Backend {
     return [...this.withNodes(([...this.ds.all('way')] as OsmWay[]).filter(w => this.inside(w, b))), ...await this.stops(b), ...this.copy(([...this.ds.all('relation')] as OsmRelation[]).filter(r => this.inside(r, b)))];
   }
   async roadsAlong(_l: LonLat[], mode: string) { return this.roads(this.world, mode); }
+  async stopsAlong() { return this.stops(this.world); }
   private area(): Area {
     const n = [...this.ds.all('node')] as OsmNode[], x = n.map(i => i.lon), y = n.map(i => i.lat), p = 0.001;
     const b: BBox = [Math.min(...x) - p, Math.min(...y) - p, Math.max(...x) + p, Math.max(...y) + p];
