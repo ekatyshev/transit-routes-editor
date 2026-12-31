@@ -3,6 +3,32 @@
 A web editor for public transport route relations in OpenStreetMap: browse what exists in the map view or in an
 administrative unit, repair it, change many routes at once, and create new ones. It is a static site with no server of its own.
 
+Open it: **https://ekatyshev.github.io/transit-routes-editor/**, or try the [sample town](https://ekatyshev.github.io/transit-routes-editor/?demo), where nothing leaves the browser.
+
+It is an early version. Routes that do not follow PTv2 open too: problems are shown and do not stop you from working. Changes to the real map can be
+downloaded and uploaded with JOSM; saving from the editor works on the practice server only for now.
+
+## Try it safely
+
+The practice server is a separate copy of OpenStreetMap for testing. Nothing saved there reaches the real map.
+
+1. Create an account on the [practice server](https://master.apis.dev.openstreetmap.org/user/new). Your usual OSM account does not work there.
+2. In the editor open Settings, choose "Practice server" and save. Then sign in.
+3. Go to Tbilisi, where routes have been copied for testing, and open one.
+4. Press Edit, change something, then Done, then review and save.
+
+## How to help
+
+- **Look at a route you know.** Is a problem missing from its list, or is something marked that is fine? [Report it](https://github.com/ekatyshev/transit-routes-editor/issues/new?template=problem.yml) with the address from your browser, which holds the place on the map.
+- **Try what is less tested:** trams, trains, round trips, and routes with both directions in one relation.
+- **Tell how routes are named in your country**, so that its wording can join the [name templates](#names-of-routes).
+- **Change the code.** Run `npm test` before a pull request. For anything large, open an issue first.
+
+## How it is made
+
+The code is written with AI (Claude), directed by [Evgeny](https://github.com/ekatyshev). Automated tests run before every publication: the logic, with
+splitting roads and keeping other relations whole among it, and the whole app in a browser on the sample town. The editor never changes OSM by itself; a person reviews and saves every change.
+
 ## Run it
 
 ```sh
