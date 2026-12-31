@@ -7,6 +7,8 @@ import { label } from './lang';
 import { Alert, count, CROSS, Key, Spinner } from './parts';
 import { RouteItem } from './RouteItem';
 
+/** The key after those of the roads, for ending on the loop that the route has reached. */
+const stayKey = (app: App) => { const n = app.drive!.choices.filter(c => !c.uturn).length + 1; return n < 10 && app.driveLoop() ? String(n) : ''; };
 /** Keys while laying a route. They go by position on the keyboard, so any layout works. Returns true when the key was used. */
 export function driveKey(app: App, e: KeyboardEvent): boolean {
   if (!app.drive || app.dialog || (e.target as HTMLElement).closest?.('input,textarea,[role=combobox],dialog')) return false;
@@ -15,7 +17,7 @@ export function driveKey(app: App, e: KeyboardEvent): boolean {
   const button = !!(e.target as HTMLElement).closest?.('button,a') && (e.code === 'Enter' || e.code === 'Space');
   if (e.altKey || button || (mod && e.code !== 'KeyZ')) return false;
   if (mod) { e.shiftKey ? app.redo() : app.undo(); }
-  else if (digit) app.driveOn(digit, far);
+  else if (digit) { if (digit === stayKey(app)) app.driveStay(); else app.driveOn(digit, far); }
   else if (e.code === 'Space') app.driveOn(null, far);
   else if (e.code === 'Backspace') app.driveBack();
   else if (e.code === 'Enter' || e.code === 'NumpadEnter') { if (!app.drive.reroute) app.driveEnd(); else if (app.join()) app.rejoin(); }
@@ -138,18 +140,18 @@ export function LoopPanel({ app, l }: { app: App; l: Loop }) {
   return (
     <section className="card" aria-label={round ? 'Roundabout' : 'Loop'}>
       <div className="row"><h2 className="grow">{title}</h2><button className="quiet icon" onClick={() => app.loopLeave()} aria-label="Cancel" data-tip="Cancel" data-key="Esc">{CROSS}</button></div>
-      {l.pointing ? <p>Click a point of {name ? <b>{name}</b> : `the ${what}`} on the map. Large yellow points are intersections.{!first && !starts && ' The point where the route comes on to it stands for the whole way round.'}</p>
+      {l.pointing ? <p>Click a point of {name ? <b>{name}</b> : `the ${what}`} on the map. Large yellow points are intersections.{!first && !starts && !l.arcs && ' The point where the route comes on to it stands for the whole way round.'}</p>
         : <ul className="choices">
           {choices.map(c => <li key={c.key}><button disabled={l.busy} onClick={() => app.loopTake(c.key)}>{Number(c.key) < 10 ? <Key>{c.key}</Key> : <Key>·</Key>}<span>{c.arm ? label(app.ds.way(c.arm.way)?.tags) ?? 'Unnamed road' : c.key === '1' ? 'The shorter way' : 'The longer way'}<small>{c.arm ? (c.arm.back && !starts && c.arm.way === came ? 'back the way it came' : starts ? 'on to the roundabout' : `exit ${c.key}`) : metres(c.len)}</small></span></button></li>)}
           {stays(l) && <li><button disabled={l.busy} onClick={() => app.loopStay()}><Key>{choices.length < 9 ? String(choices.length + 1) : '·'}</Key><span>{starts ? 'Starts on the roundabout' : 'Finishes on the roundabout'}<small>choose the point on the map</small></span></button></li>}
         </ul>}
-      {(l.points.length > 0 || (l.pointing && round && side !== 'none')) && <div className="row"><button disabled={l.busy} onClick={() => app.loopBack()}>Back <Key name="Backspace" /></button></div>}
+      {(l.points.length > 0 || l.stay || (l.pointing && round && side !== 'none')) && <div className="row"><button disabled={l.busy} onClick={() => app.loopBack()}>Back <Key name="Backspace" /></button></div>}
     </section>
   );
 }
 
 export function DrivePanel({ app }: { app: App }) {
-  const v = app.drive!, laid = v.laid, km = laid.reduce((s, e) => s + e.len, 0) / 1000;
+  const v = app.drive!, loop = app.driveLoop(), laid = v.laid, km = laid.reduce((s, e) => s + e.len, 0) / 1000;
   useEffect(() => { (document.activeElement as HTMLElement | null)?.blur?.(); }, []); // the keys belong to the map now
   const name = (w: number) => label(app.ds.way(w)?.tags) ?? 'Unnamed road';
   const where = (c: Choice, edges: number) => {
@@ -168,7 +170,7 @@ export function DrivePanel({ app }: { app: App }) {
             {busy && c.busy > c.near && <button onClick={() => app.driveOn(c.key, 'busy')}><Key name="Shift">{c.key}</Key><span>on to {where(c, c.busy)}<small>{busy.turning ? `${busy.turning} of ${count(busy.total, 'route')} turn there` : 'as far as routes go'}</small></span></button>}
           </li>
         );
-      })}</ul> : <p>{app.busy || app.reading || v.busy ? <><Spinner /> Loading roads</> : laid.length || !v.start ? 'No road goes on from here. Step back, or finish.' : 'No road for this route type starts here. The type can be changed in the Info tab.'}</p>}
+      })}{loop && <li><button disabled={v.busy} onClick={() => app.driveStay()}><Key>{stayKey(app) || '·'}</Key><span>Finishes on the {loop.round ? 'roundabout' : 'loop'}<small>choose the point on the map</small></span></button></li>}</ul> : <p>{app.busy || app.reading || v.busy ? <><Spinner /> Loading roads</> : laid.length || !v.start ? 'No road goes on from here. Step back, or finish.' : 'No road for this route type starts here. The type can be changed in the Info tab.'}</p>}
       <p className="keys">{v.choices.some(c => c.straight) && <><Key>Space</Key> straight on </>}<Key name="Shift" /> with a key: to where many routes turn</p>
       {v.reroute ? <RerouteEnd app={app} back /> : <div className="row">
         <button className="main" onClick={() => app.driveEnd()}>Finish <Key>Enter</Key></button>

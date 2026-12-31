@@ -90,7 +90,9 @@ A closed way has no ends that would tell where a route comes on to it and leaves
 - **Roundabout** (`junction=roundabout` or `circular`): all exits at once, in the order they are passed, the road the route came by last if it may be driven back. The exit road goes into the route together with the roundabout, which stays in one piece. The last choice is for a route that finishes on the roundabout, at a point that is then clicked.
 - **Any other loop:** the point where the route comes on to it, unless the route already ends there, and the point where it leaves or finishes. Where both directions are allowed, one of them is chosen. The first point again means once all the way round.
 
-At the start of a route it works the same way backwards. A loop that already is the last road of a route has "Exit or end…" in the Ways tab.
+At the start of a route it works the same way backwards. While a route is laid by keyboard, the exits are among the directions, each with its key on the exit road, and "Finishes on the roundabout" comes last. This also works for a roundabout drawn in several ways: the one with the chosen point is split there.
+
+A loop that already is the last road of a route has "Exit or end…" in the Ways tab.
 
 For a route that uses only a part, the loop is split at both points, and wherever another route comes on to it or leaves it, so that each route keeps exactly the parts it runs over. Areas, boundaries and streets keep all parts.
 

@@ -83,7 +83,24 @@ export class Driver {
       }
     };
     walk(e, []);
-    return out.sort((a, b) => a.angle - b.angle);
+    // Over a roundabout in the order they are passed, otherwise from left to right.
+    return out.some(x => x.edges.length > 1) ? out.sort((a, b) => a.edges.length - b.edges.length || a.angle - b.angle) : out.sort((a, b) => a.angle - b.angle);
+  }
+  /** Every point of a roundabout drawn in several ways that can be reached from here, with the pieces that lead to it. */
+  ringPoints(from: number): Map<number, Edge[]> {
+    const out = new Map<number, Edge[]>(), seen = new Set<number>();
+    const walk = (node: number, path: Edge[]) => {
+      for (const e of this.router.leaving(node)) {
+        if (seen.has(e.id) || !this.ring(e) || (path.length && this.back(path[path.length - 1], e))) continue;
+        seen.add(e.id);
+        const nodes = this.ds.way(e.way)!.nodes;
+        // A piece may end at any of its points, not only at an intersection.
+        for (let j = e.i + e.dir; ; j += e.dir) { if (nodes[j] !== from && !out.has(nodes[j])) out.set(nodes[j], [...path, j === e.j ? e : { ...e, j, to: nodes[j] }]); if (j === e.j) break; }
+        walk(e.to, [...path, e]);
+      }
+    };
+    walk(from, []);
+    return out;
   }
   /** The exit that carries on along the same road. */
   private ahead(e: Edge, ex: Exit[]): Exit | undefined {

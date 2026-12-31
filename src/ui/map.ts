@@ -245,8 +245,10 @@ export class MapView {
       if (!c.uturn) lines.push(line(join(c.edges.slice(0, c.near)), { part: 'near' }));
       for (const p of c.points) if (!c.uturn) pts.push(point(p.at, { kind: p.kind, key: c.key, edges: p.edges }));
       const far = !c.uturn && c.busy > c.near ? c.points.find(p => p.edges === c.busy) : undefined, over = 9 - Number(c.key);
+      // Ways over a roundabout share its first pieces. The key lies on the exit, or where this one parts from all others when its exit is the road that key 0 turns back on.
+      const back = v.choices.find(o => o.uturn)?.first.id, own = Math.min(c.near - 1, Math.max(0, c.uturn || c.first.id === back ? 0 : c.edges.indexOf(c.first), ...v.choices.map(o => (o === c || o.uturn || c.uturn ? 0 : c.edges.findIndex((e, i) => o.edges[i]?.id !== e.id)))));
       if (far) keys.push(point(far.at, { key: c.key, edges: c.busy, mark: this.key('⇧' + c.key), over }));
-      keys.push(point(this.along(join(c.edges.slice(0, c.near)), last || !v.start ? 46 : Infinity), { key: c.key, edges: c.near, mark: this.key(c.key), over: over + 10 }));
+      keys.push(point(this.along(join(c.edges.slice(own, c.near)), last || !v.start ? 46 : Infinity), { key: c.key, edges: c.near, mark: this.key(c.key), over: over + 10 }));
     }
     const head = last ? ds.coord(last.stand.node) : v.start?.at ?? v.choices[0]?.edges[0].coords[0];
     const j = v.reroute ? app.join() : null;
@@ -337,8 +339,8 @@ export class MapView {
     this.put('flow', flow.map(f => line(f.c, { off: f.off, arrow: this.arrow(f.color) })));
     this.put('old', app.oldRoads().filter(l => !l.missing).map(l => { const off = side * (0.8 + l.lane * 1.6); return line(legCoords(ds, l), { way: l.way, color: mix(color), off }); }));
     this.put('gaps', gaps);
-    const cutting = app.splitting !== null ? wayCoords(ds, app.splitting) : [];
-    this.put('range', ask.length ? ask : cutting.length > 1 ? [line(cutting, {})] : pickedRoad.length ? pickedRoad : legs.filter(l => !l.missing && (app.chosen.size ? app.chosen.has(l.index) : l.index === app.member)).map(l => line(legCoords(ds, l), {})));
+    const cutting = app.splitting === null ? [] : (app.loop?.arcs ? [...new Set([...app.loop.arcs.values()].flatMap(es => es.map(e => e.way)))] : [app.splitting]).map(w => wayCoords(ds, w)).filter(c => c.length > 1).map(c => line(c, {}));
+    this.put('range', ask.length ? ask : cutting.length ? cutting : pickedRoad.length ? pickedRoad : legs.filter(l => !l.missing && (app.chosen.size ? app.chosen.has(l.index) : l.index === app.member)).map(l => line(legCoords(ds, l), {})));
     this.put('selstops', [...pickedStop, ...servedStops(ds, r).flatMap((s, i) => {
       if (!s.at) return [];
       const active = s.entries.some(e => e.index === app.member);

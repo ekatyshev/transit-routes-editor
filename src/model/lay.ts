@@ -25,8 +25,8 @@ export function seatOf(ds: Dataset, r: OsmRelation, s: Stand | null | undefined)
 }
 
 export interface Step { path: Path; loose: Loose; replace: boolean; same: boolean; stand: Stand }
-/** Go on along these pieces of road. Null when one of them has changed shape since they were offered. `open`: the route has no roads yet. */
-export function planStep(ds: Dataset, r: OsmRelation, stand: Stand | null, edges: Edge[], open: boolean): Step | null {
+/** Go on along these pieces of road. Null when one of them has changed shape since they were offered. `open`: the route has no roads yet. `exact`: it ends just there, so the last road is split. */
+export function planStep(ds: Dataset, r: OsmRelation, stand: Stand | null, edges: Edge[], open: boolean, exact = false): Step | null {
   const on = drivenPath(ds, edges), seat = seatOf(ds, r, stand);
   if (!on || (stand && !seat)) return null;
   const spans = [...on.spans], n = spans[0];
@@ -36,7 +36,7 @@ export function planStep(ds: Dataset, r: OsmRelation, stand: Stand | null, edges
   }
   const l = spans[spans.length - 1], nodes = ds.way(l.way)!.nodes;
   return {
-    path: { spans, length: on.length }, loose: seat || open ? true : 'end', replace: !!seat, same: !!seat && spans.length === 1,
+    path: { spans, length: on.length }, loose: exact ? (seat || open ? 'start' : false) : seat || open ? true : 'end', replace: !!seat, same: !exact && !!seat && spans.length === 1,
     stand: { from: nodes[l.from], node: nodes[l.to], before: nodes[l.to - Math.sign(l.to - l.from)] },
   };
 }

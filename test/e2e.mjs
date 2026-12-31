@@ -494,6 +494,29 @@ const had = await st(() => app.drive.laid.length); await click(at); await p.wait
     await click('Village Green', 2.5); await click('Village Green', 2); assert.match(await card.innerText(), /Which way round/); if (shots) await q.screenshot({ path: `${shots}/62-loop.png` }); await q.keyboard.press('1'); await q.getByRole('button', { name: 'Split and continue' }).click(); await q.waitForTimeout(700);
     assert.deepEqual(await names(await mine()), ['Airport Road', 'round', 'Airport Road', 'Village Green']); assert.ok(await sound()); if (shots) await q.screenshot({ path: `${shots}/63-end.png` }); await q.close();
   });
+  await step('ends a route on a roundabout while it is laid by keyboard', async () => {
+    const q = await b.newPage({ viewport: { width: 1440, height: 900 } }); q.on('pageerror', e => errors.push(e.message)); await q.goto(url); await q.waitForFunction(() => window.app?.listed.length > 5 && !app.busy);
+    await q.evaluate(() => mapView.map.jumpTo({ center: [0.0186, 0.0012], zoom: 17 })); await q.waitForFunction(() => [...app.ds.all('way')].some(w => w.tags?.junction)); await q.waitForTimeout(500);
+    const start = name => q.evaluate(async name => { const w = [...app.ds.all('way')].filter(w => w.tags?.name === name).sort((a, b) => app.ds.coord(a.nodes[0])[0] - app.ds.coord(b.nodes[0])[0])[0]; app.ds.change('New', tx => { window.made = tx.create({ type: 'relation', tags: { type: 'route', route: 'bus', ref: '98', 'public_transport:version': '2' }, members: [{ type: 'way', ref: w.id, role: '' }] }); }); await app.open(window.made, false, true); await app.continueRoute(); }, name);
+    const card = q.locator('.card'), rows = () => card.locator('.choices li').allInnerTexts(), node = n => q.evaluate(n => { const x = mapView.map.project(app.ds.coord(n)), d = document.querySelector('.map').getBoundingClientRect(); return [d.x + x.x, d.y + x.y]; }, n), points = () => q.evaluate(() => app.splitPoints().map(p => p.node));
+    const shown = () => q.evaluate(async () => (await mapView.map.getSource('drivekeys').getData()).features.map(f => { const x = mapView.map.project(f.geometry.coordinates); return [f.properties.key, x.x, x.y]; }));
+    /** To the roundabout, where the road is open at both ends. */
+    const reach = async () => { await q.waitForFunction(() => app.drive?.choices.length && !app.drive.busy); for (let i = 0; i < 3 && !(await q.evaluate(() => app.driveLoop())); i++) { await q.keyboard.press('Space'); await q.waitForTimeout(900); } await card.getByText('Finishes on the roundabout').waitFor(); await q.waitForTimeout(900); };
+    const ending = async (k, pic) => {
+      const before = await q.evaluate(() => app.route.members.length), n = (await rows()).findIndex(t => t.includes('Finishes on the roundabout')), all = await rows(); assert.equal(n, all.length - 1, all.join('|'));
+      const s = (await shown()).filter(x => x[0] !== '0'); for (const x of s) for (const y of s) if (x[0] < y[0]) assert.ok(Math.hypot(x[1] - y[1], x[2] - y[2]) > 28, JSON.stringify(s)); assert.ok(s.length >= 3);
+      if (shots) await q.screenshot({ path: `${shots}/${pic}-next.png` });
+      const digit = (await card.locator('.choices li').last().innerText()).trim()[0]; await q.keyboard.press(digit); await q.waitForTimeout(500); assert.match(await card.innerText(), /Where does the route finish/);
+      await q.keyboard.press('Backspace'); await q.waitForTimeout(400); assert.equal(await q.evaluate(() => app.tool), 'drive'); assert.equal((await rows()).length, all.length); await q.keyboard.press(digit); await q.waitForTimeout(700);
+      const ps = await points(); if (shots) await q.screenshot({ path: `${shots}/${pic}-point.png` }); const to = await q.evaluate(k => app.loop.arcs ? [...app.loop.arcs.keys()][k] : (w => w[(w.indexOf(app.loop.place.at) + k + 1) % w.length])(app.ds.way(app.loop.place.way).nodes.slice(0, -1)), k);
+      await q.mouse.click(...await node(to)); await q.getByRole('button', { name: 'Split and continue' }).click(); await q.waitForTimeout(900);
+      assert.equal(await q.evaluate(() => app.tool), 'none'); assert.ok(await q.evaluate(() => app.issuesOf(app.selected).every(i => i.code !== 'gaps'))); assert.ok(await q.evaluate(() => app.route.members.length) > before);
+      const w = await q.evaluate(() => app.ds.way(app.route.members.at(-1).ref).nodes); assert.ok(w[0] === to || w.at(-1) === to); assert.notEqual(w[0], w.at(-1)); if (shots) await q.screenshot({ path: `${shots}/${pic}-end.png` }); return ps.length;
+    };
+    await start('Airport Road'); await reach(); assert.equal(await ending(3, 64), 12);
+    // Now it is drawn in several ways, and still one roundabout.
+    await start('Airport Road'); await reach(); assert.ok(await q.evaluate(() => !app.driveLoop().whole)); assert.equal(await ending(4, 65), 11); await q.close();
+  });
   assert.deepEqual(errors, []);
 } catch (e) {
   await shot('fail');
