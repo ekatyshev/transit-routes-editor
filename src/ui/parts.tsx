@@ -22,11 +22,11 @@ export const routeTitle = (r: OsmRelation) => {
   const t = r.tags ?? {};
   return ends(t) ?? (shown(t, 'name') || (r.id > 0 ? `Relation ${r.id}` : 'New route'));
 };
-export function Modal({ title, onClose, children, foot, wide, side }: { side?: boolean; title: string; onClose: () => void; children: ReactNode; foot?: ReactNode; wide?: boolean }) {
+export function Modal({ title, onClose, children, foot, wide }: { title: string; onClose: () => void; children: ReactNode; foot?: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { const d = ref.current!; d.showModal(); d.querySelector<HTMLElement>('[data-first]')?.focus(); return () => d.close(); }, []);
   return (
-    <dialog ref={ref} className={wide ? 'wide' : side ? 'side' : ''} onCancel={e => { e.preventDefault(); onClose(); }}>
+    <dialog ref={ref} className={wide ? 'wide' : ''} onCancel={e => { e.preventDefault(); onClose(); }}>
       <header><h2>{title}</h2><button className="quiet icon" onClick={onClose} aria-label="Close">{CROSS}</button></header>
       <div className="modal-body">{children}</div>
       {foot && <footer>{foot}</footer>}

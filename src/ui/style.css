@@ -79,7 +79,7 @@ button.text{flex:1;min-height:0;border:0;color:inherit;line-height:18px;backgrou
 .stops li::before{content:"";position:absolute;left:21px;width:4px;top:0;bottom:0;background:var(--route-stop-line)}.stops li:first-child::before{top:14px}.stops li:last-child::before{bottom:calc(100% - 14px)}.stops li:only-child::before{display:none}
 .num{position:absolute;left:12px;top:3px;width:22px;height:22px;border-radius:50%;background:var(--route-stop-line);color:var(--uui-neutral-0);display:grid;place-items:center;font-size:12px;font-weight:600;line-height:1;padding:2px 0 0;pointer-events:none}.num.dot{left:18px;top:9px;width:10px;height:10px;padding:0}
 .on>.num{background:var(--app-selected);border:3px solid var(--route-stop-line);color:var(--uui-text-primary);padding-top:1px}.on>.num:not(.dot){left:10px;top:1px;width:26px;height:26px}
-li.on{background:var(--app-selected-row)}.stops li.over{box-shadow:inset 0 2px var(--uui-text-primary)}
+@media(hover:hover){:is(.stops,.ways) li:hover:not(.on,.was){background:var(--uui-surface-higher)}}li.on{background:var(--app-selected-row)}.stops li.over{box-shadow:inset 0 2px var(--uui-text-primary)}
 .acts{display:flex;flex-wrap:wrap;gap:6px;padding:3px 0 6px}.acts button{min-height:24px;font-size:12px;padding:1px 11px 0}.acts .icon{width:24px;padding:0}.acts .picker{padding:0 5px 0 11px}
 .ways{--l:42px}.ways.two{--l:62px}.ways li{position:relative;padding:3px 14px 3px var(--l)}.ways .text{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 6px;width:100%;min-height:22px;padding:2px 0 0;line-height:20px}
 .ways li.was{padding:12px 12px 4px;font-size:12px;color:var(--uui-text-tertiary)}.old>.text:not(:disabled){color:var(--uui-text-disabled)}.old:hover>.text:not(:disabled){color:var(--uui-text-primary)}.old>.rail{opacity:.45}
@@ -164,9 +164,6 @@ dialog .tabs{padding:0;margin:-24px -24px 0;padding-inline:15px;position:sticky;
 .card~.toasts{right:334px;top:12px}
 @media(max-width:640px){.card~.toasts{right:12px}}
 /* Shares its place with the panel of keys, and leaves the map clear to look at. */
-dialog.side{width:330px;margin:62px 382px auto auto;max-height:calc(100vh - 124px)}dialog.side::backdrop{background:transparent}dialog.side li{display:grid;padding:6px 0}dialog.side li b{overflow-wrap:anywhere}
-@media(max-width:1000px){dialog.side{margin:62px 12px auto auto}}
-dialog.side .plain small{margin:0}
 /* On a phone everything in the header has to fit without scrolling, Log in too. The tags get a line of their own. */
 @media(max-width:640px){.top{gap:6px;flex-wrap:wrap;overflow:visible}.top .icon{width:32px}.top>div:nth-child(2) .main{margin-left:4px}.top>div:first-child{order:3;flex-basis:100%}.top .tag{flex:1;padding-block:2px 0;text-align:center}.top>div:last-child>.quiet:not(.icon){max-width:96px;padding-inline:6px;overflow:hidden;text-overflow:ellipsis}}
 
@@ -181,8 +178,11 @@ dialog.side .plain small{margin:0}
 label.check{font-weight:400;cursor:pointer}
 .card h3{font-size:12px;font-weight:600;color:var(--uui-text-tertiary);margin:0}.card li:has(>.check){display:flex;align-items:center;justify-content:space-between;gap:6px}.card .check{white-space:normal;overflow-wrap:anywhere;display:flex;align-items:center;gap:12px}.card .check input{flex:none;margin:0}
 .adds .check input:checked{background-color:var(--uui-success-60);border-color:var(--uui-success-60)}.drops .check input:checked{background-color:var(--uui-critical-60);border-color:var(--uui-critical-60)}
-.card ul{max-height:34vh;overflow:auto}
+
 .more button>kbd{margin-left:auto}.more button:has(>kbd){display:flex;align-items:center;gap:18px}@media(hover:none){.more kbd{display:none}}
 .hotkeys{columns:2;column-gap:36px}.hotkeys section{break-inside:avoid;padding-bottom:12px}.hotkeys dl>div{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:30px}@media(max-width:640px){.hotkeys{columns:1}}
 .hotkeys h3{margin:0;padding:0 0 3px}.hotkeys dl>div{min-height:27px}.hotkeys kbd{white-space:nowrap}
 .hotkeys dd{flex:none}
+.card.fixed{display:flex;flex-direction:column;overflow:hidden}.card.fixed>:not(.body){flex:none}.card .body{min-height:0;overflow:auto;display:grid;gap:12px;align-content:start;margin:0 -12px;padding:0 12px}.card .body p{color:var(--uui-text-tertiary);font-size:14px}
+.roads{margin:0 -12px}.roads button{display:grid;width:100%;min-height:0;padding:6px 12px;border:0;border-radius:0;background:none;color:var(--uui-text-primary);text-align:left;font-weight:400;line-height:18px;white-space:normal;overflow-wrap:anywhere}.roads button:hover{background:var(--uui-surface-higher)}.roads small{color:var(--uui-text-tertiary)}
+.asking>:not(main){opacity:.5}

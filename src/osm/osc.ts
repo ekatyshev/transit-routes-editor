@@ -35,7 +35,7 @@ export function summarise(ds: Dataset): ChangeSummary {
 export function toOsc(ds: Dataset, changeset?: number): string {
   const s = summarise(ds);
   const block = (tag: string, els: OsmElement[], bare = false) => (els.length ? `<${tag}>${els.map(e => xml(e, changeset, bare)).join('')}</${tag}>` : '');
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<osmChange version="0.6" generator="Transit Routes Editor">${block('create', s.created)}${block('modify', s.modified)}${block('delete', s.deleted, true)}</osmChange>`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<osmChange version="0.6" generator="TRED">${block('create', s.created)}${block('modify', s.modified)}${block('delete', s.deleted, true)}</osmChange>`;
 }
 export const changesetXml = (tags: Record<string, string>) =>
   `<osm><changeset>${Object.entries(tags).filter(([, v]) => v).map(([k, v]) => `<tag${attrs({ k, v: [...v].slice(0, 255).join('') })}/>`).join('')}</changeset></osm>`;

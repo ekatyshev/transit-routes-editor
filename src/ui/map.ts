@@ -48,7 +48,7 @@ export class MapView {
     this.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
     this.map.addControl(new maplibregl.ScaleControl(), 'bottom-left');
     app.view = () => { const b = this.map.getBounds(); return { bbox: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], zoom: this.map.getZoom() }; };
-    app.flyTo = t => requestAnimationFrame(() => { this.map.resize(); t.length === 4 ? this.map.fitBounds(t as BBox, { padding: 60, maxZoom: 16, duration: 500 }) : this.map.easeTo({ center: t as LonLat, zoom: Math.max(this.map.getZoom(), 15), duration: 400 }); });
+    app.flyTo = (t, near = 16) => requestAnimationFrame(() => { this.map.resize(); t.length === 4 ? this.map.fitBounds(t as BBox, { padding: app.asking && this.map.getContainer().clientWidth > 700 ? { top: 60, bottom: 60, left: 60, right: 380 } : 60, maxZoom: near, duration: 500 }) : this.map.easeTo({ center: t as LonLat, zoom: Math.max(this.map.getZoom(), 15), duration: 400 }); });
     this.map.on('load', () => this.setup(onPick));
   }
 
@@ -77,7 +77,8 @@ export class MapView {
     // What is suggested: green comes, red goes.
     L('offer-case', 'offer', 'line', { 'line-color': token('--map-edge'), 'line-width': byZoom(6, 11) }, {}, ['!=', ['get', 'part'], 'gone']);
     L('offer-add', 'offer', 'line', { 'line-color': token('--map-suggest-add'), 'line-width': byZoom(3, 6), 'line-dasharray': [1.2, 1.6] }, {}, ['!=', ['get', 'part'], 'gone']);
-    L('offer-gone', 'offer', 'line', { 'line-color': token('--map-suggest-remove'), 'line-width': byZoom(2, 4), 'line-dasharray': [0.1, 2] }, {}, ['==', ['get', 'part'], 'gone']);
+    L('offer-gone-case', 'offer', 'line', { 'line-color': token('--map-edge'), 'line-width': byZoom(5, 10), 'line-offset': offset }, {}, ['==', ['get', 'part'], 'gone']);
+    L('offer-gone', 'offer', 'line', { 'line-color': token('--map-suggest-remove'), 'line-width': byZoom(3, 6.5), 'line-offset': offset }, {}, ['==', ['get', 'part'], 'gone']);
     L('stops', 'stops', 'circle', { 'circle-radius': byZoom(2, 6), 'circle-color': ['case', ['get', 'platform'], token('--map-stop'), token('--map-stop-position')], 'circle-stroke-color': token('--map-stop-border'), 'circle-stroke-width': 1.8 });
     // Circle and number are one picture, so that a stop lying over another one covers its number as well.
     // From afar the same marks as below, without numbers: the picked stop is yellow inside a ring of the route's colour.
@@ -222,7 +223,9 @@ export class MapView {
     if (o !== this.last.offer || app.offerOff !== this.last.offerOff) {
       this.last.offer = o; this.last.offerOff = app.offerOff;
       const dot = (part: string) => (x: { at: LonLat; member: { type: 'node' | 'way' | 'relation'; ref: number } }) => (app.offerOff.has(keyOf(x.member.type, x.member.ref)) ? [] : [point(x.at, { part })]);
-      this.put('offer', o?.kind === 'path' ? [...o.gone.map(c => line(c, { part: 'gone' })), ...o.add.map(c => line(c, { part: 'add' }))] : []);
+      // What goes lies where the line of the route is or was.
+      const off = (app.leftHand ? -1 : 1) * 0.8;
+      this.put('offer', o ? [...o.gone.map(c => line(c, { part: 'gone', off })), ...(o.kind === 'path' ? o.add.map(c => line(c, { part: 'add' })) : [])] : []);
       this.put('offerpts', o?.kind === 'stops' ? [...o.add.flatMap(dot('add')), ...o.drop.flatMap(dot('gone'))] : []);
     }
     const pk = ask.length ? `ask|${ask.map(r => r.way)}` : app.splitting === null ? '' : `${ds.rev}|${app.splitting}`;

@@ -1,4 +1,4 @@
-import { Dataset, type Tx } from '../osm/dataset';
+import { Dataset, sameTags, type Edits, type Tx } from '../osm/dataset';
 import type { LonLat, Member, OsmRelation, OsmWay } from '../osm/types';
 import { bearing, dist, lineLength } from './geo';
 import { isClosed, onewayFor } from './trace';
@@ -208,4 +208,56 @@ export function piecesOf(ds: Dataset, origin: OsmWay): number[] | null {
     at += w.nodes.length - 1;
   }
   return out;
+}
+
+/** A place where a road was split in this session, between two of its present pieces. */
+interface Seam { key: string; origin: OsmWay; left: number; right: number; needed: boolean }
+/** What `r` lists is meant as it stands. A relation found only after the split still means the whole road, see repairLate. */
+const literal = (ds: Dataset, r: OsmRelation, way: number) => ds.edits.has('r' + r.id) || ds.splitSeen.get(way)?.[r.id] === (r.version ?? 0);
+/** The positions of ways that stand for both pieces together, as [first, second], or null when a piece is used without the other. */
+function pairs(ms: Member[], left: number, right: number): [number, number][] | null {
+  const ways = ms.flatMap((m, i) => (m.type === 'way' ? [i] : [])), out: [number, number][] = [];
+  for (let k = 0; k < ways.length; k++) {
+    const m = ms[ways[k]], other = m.ref === left ? right : m.ref === right ? left : undefined, next = ms[ways[k + 1]];
+    if (other === undefined) continue;
+    if (next?.ref !== other || next.role !== m.role) return null;
+    out.push([ways[k], ways[++k]]);
+  }
+  return out;
+}
+function seams(ds: Dataset): Seam[] {
+  return [...ds.origins.values()].flatMap(origin => {
+    const ids = origin.type === 'way' ? piecesOf(ds, origin) : null;
+    if (origin.type !== 'way' || !ids || ids.length < 2) return [];
+    return ids.slice(1).map((right, i) => {
+      const left = ids[i], a = ds.way(left)!, users = [...new Map([left, right].flatMap(w => ds.parents('way', w)).map(r => [r.id, r])).values()];
+      const needed = !sameTags(a.tags, ds.way(right)!.tags) || users.some(r => literal(ds, r, origin.id) && !isTurn(r.members) && !pairs(r.members, left, right));
+      return { key: `${origin.id}|${lastOf(a)}`, origin, left, right, needed };
+    });
+  });
+}
+/**
+ * Undo splits that a route needed before this change, and nothing needs any more. `before` are the edits as they were.
+ * A split made by hand stays until a route has made use of it. Roads that were separate in OSM are never touched.
+ * Returns the roads that were put together.
+ */
+export function undoSplits(tx: Tx, before: Edits): OsmWay[] {
+  const ds = tx.ds, old = new Dataset(), done = new Map<number, OsmWay>();
+  old.base = ds.base; old.edits = before; old.origins = ds.origins; old.splitSeen = ds.splitSeen;
+  const was = new Set(seams(old).filter(s => s.needed).map(s => s.key));
+  // One at a time, because the pieces of the next one may be what this one has just made.
+  for (;;) {
+    const s = was.size ? seams(ds).find(x => !x.needed && was.has(x.key)) : undefined;
+    if (!s) return [...done.values()];
+    const a = ds.way(s.left)!, b = ds.way(s.right)!, keep = s.right === s.origin.id ? b : a, gone = keep === a ? b : a;
+    const users = [...new Map([a.id, b.id].flatMap(w => ds.parents('way', w)).map(r => [r.id, r])).values()].filter(r => literal(ds, r, s.origin.id));
+    tx.put({ ...keep, nodes: [...a.nodes, ...b.nodes.slice(1)] });
+    for (const r of users) tx.members(r.id, ms => {
+      const both = pairs(ms, a.id, b.id), drop = new Set(both?.map(p => p[1]));
+      // A turn rule had been left with the part at its junction.
+      return ms.flatMap((m, i) => (drop.has(i) ? [] : [m.type === 'way' && m.ref === gone.id ? { ...m, ref: keep.id } : m]));
+    });
+    tx.remove('way', gone.id);
+    done.set(s.origin.id, s.origin);
+  }
 }

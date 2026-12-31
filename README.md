@@ -1,6 +1,6 @@
-# Transit Routes Editor
+# TRED
 
-A web editor for public transport route relations in OpenStreetMap: browse what exists in the map view or in an
+TRED (Transit Route Editor) is a web editor for public transport route relations in OpenStreetMap: browse what exists in the map view or in an
 administrative unit, repair it, change many routes at once, and create new ones. It is a static site with no server of its own.
 
 Open it: **https://ekatyshev.github.io/transit-routes-editor/**, or try the [sample town](https://ekatyshev.github.io/transit-routes-editor/?demo), where nothing leaves the browser.
@@ -93,6 +93,11 @@ Where a route turns off partway along a road, the Ways tab offers "Split there",
 "Split…" on any way lets you choose the point yourself. Routes, areas and boundaries keep all parts in order;
 turn restrictions, destination signs and similar relations keep the part at their junction, also when the junction itself is not a member.
 If a rule sits in the middle of the road and nothing tells which part it is for, you are told before splitting.
+While the question is open the map can be moved, and a click on a road in it shows the place.
+
+A split that no route needs any more is undone by itself, as long as it has not been saved: when no route uses only one of the parts, the original road comes
+back, with its history and in every relation. A split made by hand stays until a route has used one of its parts. Roads that were separate in OSM are never joined.
+See `undoSplits` in `src/model/split.ts`.
 
 ## Drawing a route from the keyboard
 

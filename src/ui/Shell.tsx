@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { App } from '../app';
-import { traceRoute } from '../model/trace';
+import { isClosed, traceRoute } from '../model/trace';
 import { keyOf, type LonLat } from '../osm/types';
 import { Dialogs } from './Dialogs';
 import { MapView, type Pick } from './map';
@@ -9,7 +9,7 @@ import { RouteItem } from './RouteItem';
 import { label, languageName } from './lang';
 import { press } from './keys';
 import { RouteList } from './RouteList';
-import { DrivePanel, driveKey, PickPanel, OfferPanel, ReroutePanel } from './Start';
+import { DrivePanel, driveKey, PickPanel, OfferPanel, ReroutePanel, SplitPanel } from './Start';
 import { finish, RoutePanel } from './RoutePanel';
 import { startTips } from './tips';
 
@@ -62,6 +62,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
 
   useEffect(() => {
     const onPick = (p: Pick) => {
+      if (app.asking) return;
       app.stopEdit = null; setMenu(null);
       // The picture may lag a moment behind, and still show a stop that has just been taken out.
       if (p.member !== undefined && p.stop) { const m = app.route?.members[p.member]; if (app.route && (m?.type !== p.stop.type || m.ref !== p.stop.id)) p = { ...p, member: undefined }; }
@@ -86,12 +87,19 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
       if (app.picked) app.unpick();
       if (p.road !== undefined) { if (!app.editing) app.set({ member: null, chosen: new Set() }); app.pick('way', p.road, p.lonlat); } else if (app.member !== null || app.chosen.size) app.set({ member: null, chosen: new Set() });
     };
-    const v = (view.current = (window as any).mapView = new MapView(el.current!, app, onPick, demo ? { center: [0, 0], zoom: 14 } : { center: [44.7995, 41.7151], zoom: 12.5 }, demo, p => { app.stopEdit = null; setMenu(app.tool === 'none' || app.tool === 'pick' ? p : null); }));
+    const v = (view.current = (window as any).mapView = new MapView(el.current!, app, onPick, demo ? { center: [0, 0], zoom: 14 } : { center: [44.7995, 41.7151], zoom: 12.5 }, demo, p => { app.stopEdit = null; setMenu(!app.asking && (app.tool === 'none' || app.tool === 'pick') ? p : null); }));
     v.map.on('movestart', () => setMenu(null));
     const off = app.subscribe(() => v.render()), noTips = startTips();
     const click = (e: MouseEvent) => { keys.current = { alt: e.altKey, shift: e.shiftKey }; };
     el.current!.addEventListener('mousedown', click, true);
     const key = (e: KeyboardEvent) => {
+      if (app.asking) {
+        // Only the question and the map take keys. The focus may be on the map after it was moved.
+        const own = (e.target as HTMLElement).closest?.('button,a');
+        if (e.key === 'Escape' || ((e.key === 'Enter') && !own)) { e.preventDefault(); if (!e.repeat) app.asking.answer(e.key === 'Enter'); }
+        else if ((e.ctrlKey || e.metaKey) && ['KeyS', 'KeyZ', 'KeyY'].includes(e.code)) e.preventDefault();
+        return;
+      }
       if (e.key === 'Escape' && document.querySelector('.menu:popover-open, .more, .options')) return; // closes the menu only
       const mod = e.ctrlKey || e.metaKey;
       // Ctrl + S is Done. The page itself is nothing to save, so the browser's own dialog never opens.
@@ -119,10 +127,10 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
   const picking = app.tool === 'pick' || !!app.picked;
   const n = app.changes, stepBack = app.lastLaid ? 'Add roads' : app.ds.past.at(-1)?.label, stepOn = app.ds.future.at(-1)?.label;
   return (
-    <div className={'app' + (app.route ? ' has-route' : '')}>
-      <header className="top">
+    <div className={'app' + (app.route ? ' has-route' : '') + (app.asking ? ' asking' : '')}>
+      <header className="top" inert={!!app.asking}>
         <div>
-          <h1>Transit Routes Editor</h1>
+          <h1>TRED</h1>
           {demo && <span className="tag">Sample town, not real data</span>}
           {app.backend.name === 'sandbox' && <span className="tag">Practice server</span>}
         </div>
@@ -137,16 +145,16 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
           <LanguageMenu app={app} />
         </div>
       </header>
-      <RouteList app={app} covered={picking} />
-      {picking && <PickPanel app={app} />}
+      <RouteList app={app} covered={picking || !!app.asking} />
+      {picking && !app.asking && <PickPanel app={app} />}
       <main>
         <div className="map" ref={el} />
         <div className="atop">
-          {app.tool !== 'none' && app.tool !== 'drive' && app.tool !== 'pick' && <div className="hint"><span>{HINT[app.tool]}</span><button onClick={() => app.setTool('none')}>Done</button></div>}
-          <Fetch app={app} />
+          {!app.asking && app.tool !== 'none' && app.tool !== 'drive' && app.tool !== 'pick' && <div className="hint"><span>{HINT[app.tool]}</span><button onClick={() => app.setTool('none')}>Done</button></div>}
+          {!app.asking && <Fetch app={app} />}
         </div>
-        {app.drive ? <DrivePanel app={app} /> : app.rest && app.tool === 'none' ? <ReroutePanel app={app} /> : app.offer && !app.dialog && <OfferPanel app={app} />}
-        {app.editing && app.tool === 'none' && !app.busy && !app.reading && <div className="reading">{matchMedia('(hover: none)').matches ? (app.closeUp ? <><b>Tap</b> a stop or road to add it, or tap one of the route to remove it in the panel</> : 'Zoom in to add stops and roads') : app.closeUp ? <><b>Click</b> a stop or road to add it, <b>Shift + click</b> to remove it</> : <><b>Shift + click</b> removes a stop or road. Zoom in to add them</>}</div>}
+        {app.asking ? <SplitPanel app={app} d={app.asking} /> : app.drive ? <DrivePanel app={app} /> : app.rest && app.tool === 'none' ? <ReroutePanel app={app} /> : app.offer && !app.dialog && <OfferPanel app={app} />}
+        {app.editing && !app.asking && app.tool === 'none' && !app.busy && !app.reading && <div className="reading">{matchMedia('(hover: none)').matches ? (app.closeUp ? <><b>Tap</b> a stop or road to add it, or tap one of the route to remove it in the panel</> : 'Zoom in to add stops and roads') : app.closeUp ? <><b>Click</b> a stop or road to add it, <b>Shift + click</b> to remove it</> : <><b>Shift + click</b> removes a stop or road. Zoom in to add them</>}</div>}
         {menu && <ContextMenu app={app} p={menu} close={() => setMenu(null)} onStop={() => {
           // Close enough to put it beside the right road.
           if (app.view().zoom >= 16) return addStop(menu.lonlat);
@@ -185,7 +193,8 @@ function ContextMenu({ app, p, close, onStop }: { app: App; p: Pick; close: () =
   const on = p.stop ?? (p.way !== undefined ? { type: 'way' as const, id: p.way } : null);
   // The pass that was clicked, or the selected one when the route uses this road more than once.
   const own = app.onLine ? [] : p.own.filter(o => o.way === p.way).map(o => o.index), pass = own.find(i => i === app.member) ?? own[0], last = app.route && traceRoute(app.ds, app.route).at(-1)?.index;
-  const item = (text: string, f: () => void, off?: string) => <button role="menuitem" disabled={!!off} data-tip={off} onClick={() => { close(); f(); }}>{text}</button>;
+  const item = (text: string, f: () => void) => <button role="menuitem" onClick={() => { close(); f(); }}>{text}</button>;
+  const road = p.stop || p.way === undefined ? undefined : app.ds.way(p.way), n = road?.nodes.length ?? 0;
   const walk = (e: KeyboardEvent) => {
     const all = [...el.current!.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')], i = all.indexOf(document.activeElement as HTMLButtonElement);
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]?.focus(); }
@@ -195,8 +204,9 @@ function ContextMenu({ app, p, close, onStop }: { app: App; p: Pick; close: () =
       {on && <p className="what">{label(app.ds.get(keyOf(on.type, on.id))?.tags) ?? (p.stop ? 'Unnamed stop' : 'Unnamed road')}</p>}
       {on && item('New route from here', () => { const n = on.type === 'node' ? app.ds.node(on.id) : undefined; app.newRoute({ type: on.type, id: on.id, at: n ? [n.lon, n.lat] : p.lonlat }); })}
       {p.stop && item('Edit stop', () => app.editStop(p.stop!.type, p.stop!.id))}
-      {!p.stop && p.way !== undefined && item('Split', () => app.startSplit(p.way!))}
-      {!p.stop && p.way !== undefined && item('Reroute from here', () => app.startReroute(pass!), pass === undefined ? 'Open a route and choose one of its roads' : app.rest ? 'This route is being rerouted already' : pass === last ? 'This is the last road of the route' : undefined)}
+      {/* Only what can be done here and now. */}
+      {n > 2 && !isClosed(road!) && item('Split', () => app.startSplit(p.way!))}
+      {road && pass !== undefined && !app.rest && pass !== last && item('Reroute from here', () => app.startReroute(pass))}
       {!on && item('Add new stop', onStop)}
       {!on && !app.closeUp && <p>Zoom in to choose a single road or stop</p>}
     </div>

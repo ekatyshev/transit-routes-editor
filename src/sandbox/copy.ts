@@ -101,11 +101,11 @@ export async function run(parts: Part[], env: Env): Promise<void> {
 
   while (next < parts.length) {
     await env.wait(0, 'server');
-    const made = ok(await patient('/changeset/create', 'PUT', changesetXml({ comment: `${env.comment} (${next + 1}/${parts.length})`, created_by: 'Transit Routes Editor', source: 'openstreetmap.org' })), 'Opening a changeset');
+    const made = ok(await patient('/changeset/create', 'PUT', changesetXml({ comment: `${env.comment} (${next + 1}/${parts.length})`, created_by: 'TRED', source: 'openstreetmap.org' })), 'Opening a changeset');
     const p: Pending = { part: next, changeset: Number(made), at: env.now() };
     if (!p.changeset) throw new Error('The practice server did not give a changeset number');
     await env.store.setPending(p);
-    const body = `<osmChange version="0.6" generator="Transit Routes Editor"><create>${parts[next].items.map(i => i.xml(resolve, p.changeset)).join('')}</create></osmChange>`;
+    const body = `<osmChange version="0.6" generator="TRED"><create>${parts[next].items.map(i => i.xml(resolve, p.changeset)).join('')}</create></osmChange>`;
     // A changeset closes by itself after an hour without uploads.
     while (env.now() - p.at < 50 * MIN) {
       const r = await env.send(`/changeset/${p.changeset}/upload`, 'POST', body).catch(() => null);

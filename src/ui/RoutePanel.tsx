@@ -74,7 +74,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
   const top = <div className="row"><Badge r={whole ?? r} /><h2>{master ? lineTitle(master) : routeTitle(r)}</h2><button className="quiet icon" onClick={() => app.open(null)} aria-label="Close route" data-tip="Close route">{CROSS}</button></div>;
   const look = { '--c': colorOf((whole ?? r).tags) } as any;
   if (app.onLine && master) return (
-    <aside className="panel" style={look}>
+    <aside className="panel" style={look} inert={!!app.asking}>
       <header>
         {top}
         {nav}
@@ -88,7 +88,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
     </aside>
   );
   return (
-    <aside className="panel" style={look}>
+    <aside className="panel" style={look} inert={!!app.asking}>
       <header>
         {top}
         {nav}

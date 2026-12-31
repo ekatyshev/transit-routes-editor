@@ -28,7 +28,7 @@ export function shapeOf(ds: Dataset, r: OsmRelation): Shape {
 const away = (p: LonLat, pieces: LonLat[][]) => pieces.reduce((d, c) => Math.min(d, project(p, c).d), Infinity);
 
 export interface StopChange { member: Member; name: string; at: LonLat; along: number }
-export interface StopOffer { kind: 'stops'; add: StopChange[]; drop: StopChange[] }
+export interface StopOffer { kind: 'stops'; add: StopChange[]; drop: StopChange[]; /** The ways that the route has left. */ gone: LonLat[][] }
 export interface PathOffer {
   kind: 'path'; plan: GapPlan & { loose: Loose };
   /** The stops the path is about. They are `off` when they are not on the way yet, otherwise they have been taken out. */
@@ -129,7 +129,20 @@ export function offerStops(ds: Dataset, r: OsmRelation, was: Shape, leftHand: bo
       return out;
     }, []).map(({ member, name, at, along }) => ({ member, name, at, along }));
   const drop = !left ? [] : entries.flatMap(e => (e.at && was.stops.has(key(e.member)) && away(e.at, was.pieces) <= AWAY && away(e.at, now.pieces) > AWAY ? [{ member: e.member, name: e.name, at: e.at, along: 0 }] : []));
-  return add.length || drop.length ? { kind: 'stops', add, drop } : null;
+  return add.length || drop.length ? { kind: 'stops', add, drop, gone: leftBehind(ds, was, now) } : null;
+}
+/** The stretches of the old path where the route does not go any more, in neither direction. */
+function leftBehind(ds: Dataset, was: Shape, now: Shape): LonLat[][] {
+  const out: LonLat[][] = [], drawn = new Set<string>();
+  let end = '';
+  for (const p of was.pairs) {
+    const [a, b] = p.split('>'), back = `${b}>${a}`, x = ds.coord(Number(a)), y = ds.coord(Number(b));
+    if (!x || !y || now.pairs.has(p) || now.pairs.has(back) || drawn.has(back)) { end = ''; continue; }
+    drawn.add(p);
+    if (end === a) out.at(-1)!.push(y); else out.push([x, y]);
+    end = b;
+  }
+  return out;
 }
 function near(p: LonLat, c: LonLat[], d: number) {
   const y = d / 111320, x = y / Math.cos((p[1] * Math.PI) / 180);

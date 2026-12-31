@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { repairLate, splitWay } from '../src/model/split';
+import { piecesOf, repairLate, splitWay, undoSplits } from '../src/model/split';
 import { traceRoute } from '../src/model/trace';
 import { loadParents, prepareSplit } from '../src/osm/backend';
 import { DemoBackend } from '../src/demo/backend';
 import { buildTown } from '../src/demo/town';
-import { Dataset } from '../src/osm/dataset';
+import { Dataset, type Tx } from '../src/osm/dataset';
 import { commitUpload, toOsc } from '../src/osm/osc';
 import type { Member, OsmElement, OsmRelation, OsmWay } from '../src/osm/types';
 import { m, N, Rel, W, ways, world } from './helpers';
@@ -201,5 +201,75 @@ describe('splitting against the server', () => {
     for (const id of fresh) expect(osc.indexOf(`<way id="${id}"`)).toBeGreaterThan(0);
     commitUpload(d, [...d.edits].map(([, e]) => ({ type: e!.type, old: e!.id, id: e!.id < 0 ? 500000 - e!.id : e!.id, version: 9 })));
     for (const [id, c] of before) { const r = d.relation(id)!; expect(r.members.every(x => d.get(x.type[0] + x.ref))).toBe(true); expect(coverage(d, r)).toEqual(c); }
+  });
+});
+
+describe('undoes splits that no route needs any more', () => {
+  // Road 1 runs west to east; a side road leaves it at 3 and another at 4.
+  const town = (...rels: OsmElement[]) => world(...[1, 2, 3, 4, 5, 6].map(i => N(i, i, 0)), N(7, 3, 1), N(8, 4, 1), W(1, [2, 3, 4, 5], { highway: 'primary', name: 'Main' }), W(2, [3, 7]), W(3, [4, 8]), W(4, [1, 2]), W(5, [5, 6]), ...rels);
+  const edit = (d: Dataset, fn: (tx: Tx) => void) => { const before = d.edits; let out: number[] = []; d.change('x', tx => { fn(tx); out = undoSplits(tx, before).map(w => w.id); }); return out; };
+  const set = (tx: Tx, id: number, ms: string) => tx.members(id, () => ms.split(' ').map(m));
+  const other = () => [Rel(2, 'w4 w1 w5'), Rel(3, 'w5 w1 w4'), Rel(4, 'w1 w1'), Rel(5, 'w1@outer w2@outer', { type: 'multipolygon' }), Rel(6, 'w2@from n3@via w1@to', { type: 'restriction', restriction: 'no_left_turn' })];
+
+  it('gives back the original road and every relation on it', () => {
+    const d = town(Rel(1, 'w4 w2'), ...other());
+    let ids: number[] = [];
+    expect(edit(d, tx => { ids = splitWay(tx, 1, [1]); set(tx, 1, `w4 w${ids[0]} w2`); })).toEqual([]);
+    expect(d.edits.size).toBeGreaterThan(5);
+    expect(edit(d, tx => set(tx, 1, 'w4 w2'))).toEqual([1]);
+    expect([...d.edits.keys()]).toEqual([]);
+    d.undo(); expect(d.way(ids[0])!.nodes).toEqual([2, 3]); expect(ways(d, 1)).toEqual([4, ids[0], 2]);
+    d.redo(); expect(d.way(1)!.nodes).toEqual([2, 3, 4, 5]);
+  });
+  it('also when the route comes to use the whole road', () => {
+    const d = town(Rel(1, 'w4 w2'), ...other());
+    let ids: number[] = [];
+    edit(d, tx => { ids = splitWay(tx, 1, [1]); set(tx, 1, `w4 w${ids[0]} w2`); });
+    expect(edit(d, tx => set(tx, 1, `w5 w${ids[1]} w${ids[0]} w4`))).toEqual([1]);
+    expect(ways(d, 1)).toEqual([5, 1, 4]); expect([...d.edits.keys()]).toEqual(['r1']);
+  });
+  it('puts only those parts together that are always used together', () => {
+    const d = town(Rel(1, 'w4 w2'), Rel(2, 'w4 w3'), ...other().slice(1));
+    let ids: number[] = [];
+    edit(d, tx => { ids = splitWay(tx, 1, [1, 2]); set(tx, 1, `w4 w${ids[0]} w2`); set(tx, 2, `w4 w${ids[0]} w${ids[1]} w3`); });
+    edit(d, tx => set(tx, 1, 'w4'));
+    expect(ways(d, 2).length).toBe(3); expect(d.way(ways(d, 2)[1])!.nodes).toEqual([2, 3, 4]);
+    expect(piecesOf(d, d.origins.get('w1') as OsmWay)!.length).toBe(2);
+    edit(d, tx => set(tx, 2, 'w4')); expect([...d.edits.keys()].sort()).toEqual(['r1', 'r2']);
+  });
+  it('keeps a split while another route uses one part, or when the parts have different tags', () => {
+    for (const how of ['route', 'tags']) {
+      const d = town(Rel(1, 'w4 w2'), Rel(2, 'w4 w1 w5'));
+      let ids: number[] = [];
+      edit(d, tx => { ids = splitWay(tx, 1, [1]); set(tx, 1, `w4 w${ids[0]} w2`); if (how === 'route') set(tx, 2, `w4 w${ids[0]}`); else tx.tags('way', ids[0], t => ({ ...t, surface: 'asphalt' })); });
+      expect(edit(d, tx => set(tx, 1, 'w4'))).toEqual([]); expect(d.way(ids[0])!.nodes).toEqual([2, 3]);
+    }
+  });
+  it('sees a route that uses only the part with the old number, though it reads the same as in OSM', () => {
+    const d = town(Rel(1, 'w4 w2'), Rel(2, 'w1 w5'));
+    let ids: number[] = [];
+    edit(d, tx => { ids = splitWay(tx, 1, [1]); set(tx, 1, `w4 w${ids[0]} w2`); set(tx, 2, 'w1 w5'); });
+    expect(ids[1]).toBe(1); expect(d.edits.has('r2')).toBe(false);
+    expect(edit(d, tx => set(tx, 1, 'w4 w2'))).toEqual([]); expect(d.way(1)!.nodes).toEqual([3, 4, 5]);
+  });
+  it('leaves a split made by hand until a route has used it', () => {
+    const d = town(Rel(1, 'w4 w1 w5'));
+    let ids: number[] = [];
+    edit(d, tx => { ids = splitWay(tx, 1, [1]); });
+    expect(edit(d, tx => tx.tags('relation', 1, t => ({ ...t, ref: '9' })))).toEqual([]);
+    edit(d, tx => set(tx, 1, `w4 w${ids[0]}`)); expect(edit(d, tx => set(tx, 1, 'w4'))).toEqual([1]);
+  });
+  it('on random roads and routes ends where it began', () => {
+    for (let seed = 1; seed <= 200; seed++) {
+      const rand = rng(seed), d = town(Rel(1, 'w4'), ...other()), at = [1, 2].filter(() => rand() < 0.7);
+      if (!at.length) continue;
+      let ids: number[] = [];
+      edit(d, tx => { ids = splitWay(tx, 1, at); const from = Math.floor(rand() * ids.length); set(tx, 1, `w4 w${ids[from]}`); });
+      edit(d, tx => set(tx, 1, 'w4'));
+      const left = piecesOf(d, d.origins.get('w1') as OsmWay)!.length;
+      // The only route that used a part is gone, so what is left was never needed.
+      if (left === 1) expect([...d.edits.keys()], `seed ${seed}`).toEqual([]); else expect(at.length).toBe(2);
+      for (const i of [2, 3, 4, 5]) expect(coverage(d, d.relation(i)!)).toEqual(coverage(town(...other()), town(...other()).relation(i)!));
+    }
   });
 });

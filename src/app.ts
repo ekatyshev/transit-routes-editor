@@ -12,7 +12,7 @@ import { syncTags, variantsOf } from './model/sync';
 import { learnRules, nameParts, PLAIN, setNameRules, type NameRule } from './model/names';
 import { applyGap, applySegment, countGaps, cutsFor, moveMember, planGap, planSegment, planTurn, realisePath, removeMembers, setPath, stopInsertIndex, wayInsertIndex, type SegmentPlan } from './model/paths';
 import { Router, type Edge, type Path } from './model/router';
-import { piecesOf, repairLate, splitWay, unsureTurns } from './model/split';
+import { piecesOf, repairLate, splitWay, undoSplits, unsureTurns } from './model/split';
 import { isClosed, traceRoute, type Leg } from './model/trace';
 import { apiBlockers, fixSafe, validateRoute, worst, type Issue } from './model/validate';
 import { finishSignIn, inOwnTab, leaveToSignIn, signedFetch, signIn, signOut, whoAmI, type User } from './osm/auth';
@@ -50,6 +50,7 @@ const defaults = (): Settings => ({
   clientId: { live: env.VITE_OSM_CLIENT_ID ?? '', sandbox: env.VITE_OSM_SANDBOX_CLIENT_ID ?? '' },
 });
 const store = {
+  // The prefix is from the first name of the editor. Changing it would lose what people have saved in their browsers.
   get<T>(k: string): T | null { try { return JSON.parse(localStorage.getItem('tre:' + k) ?? 'null'); } catch { return null; } },
   set(k: string, v: unknown) { try { v === null ? localStorage.removeItem('tre:' + k) : localStorage.setItem('tre:' + k, JSON.stringify(v)); } catch { /* storage is a convenience */ } },
 };
@@ -102,6 +103,8 @@ export class App {
   busy: string | null = null;
   toasts: Toast[] = [];
   dialog: Dialog | null = null;
+  /** Whether to split roads is being asked. The map can be moved meanwhile, and nothing else is changed or fetched. */
+  get asking() { return this.dialog?.kind === 'split' ? this.dialog : null; }
   loadedView: BBox | null = null;
   /** Listed routes are being drawn. */
   drawing = false;
@@ -113,7 +116,7 @@ export class App {
   judged = 0;
   /** Set by the map: current bounds, and a way to move the view. */
   view: () => { bbox: BBox; zoom: number } = () => ({ bbox: [0, 0, 0, 0], zoom: 0 });
-  flyTo: (b: BBox | LonLat) => void = () => {};
+  flyTo: (to: BBox | LonLat, near?: number) => void = () => {};
   version = 0;
 
   private subs = new Set<() => void>();
@@ -257,6 +260,7 @@ export class App {
   /** After each move of the map: fetch the routes here if that goes by itself, a moment after the map has stopped. */
   fetchHere() {
     clearTimeout(this.still);
+    if (this.asking) return;
     const was = this.waiting, { bbox: v } = this.view(), known = this.fetching === 'soon' || this.fetching === 'ask' ? !this.area && this.views.find(x => within(x.bbox, v)) : undefined;
     this.waiting = false;
     if (known) { this.loadedView = known.bbox; this.show(known.ids); this.halfDrawn = this.undrawn().length > 0; this.emit(); }
@@ -515,7 +519,13 @@ export class App {
   private async edit<T>(ids: number[], label: string, fn: (tx: Tx) => T, join = false): Promise<T | undefined> {
     this.retry('edit');
     if (!(await this.refresh(ids))) return undefined;
-    try { const out = this.ds.change(label, fn, join); this.clampSelection(); this.replan(); this.saveDraft(); this.emit(); return out; }
+    const before = this.ds.edits;
+    let whole: OsmWay[] = [];
+    try {
+      // While a route is being rerouted, its old shape is still to be decided about.
+      const out = this.ds.change(label, tx => { const x = fn(tx); if (!rerouted(tx.ds).length) whole = undoSplits(tx, before); return x; }, join);
+      if (whole.length) { this.member = null; this.say(`${whole.length === 1 ? wholeRoad(whole[0].tags) : `${whole.length} roads are`} whole again, because no route uses only a part`); }
+      this.clampSelection(); this.replan(); this.saveDraft(); this.emit(); return out; }
     catch (e) { this.say((e as Error).message, 'error', 'edit'); return undefined; }
   }
   private clampSelection() {
@@ -566,6 +576,7 @@ export class App {
   get toolMode() { const m = this.tool === 'pick' || !this.route ? this.startMode : modeOf(this.route.tags).id; return m === 'other' ? 'bus' : m; }
   /** Stops and roads are fetched only while a tool needs them and the view is close enough. */
   async loadForTool() {
+    if (this.asking) return;
     if (this.tool === 'none' || this.tool === 'split') return this.readStreets();
     const { bbox, zoom } = this.view(), inside = (h: BBox) => h[0] <= bbox[0] && h[1] <= bbox[1] && h[2] >= bbox[2] && h[3] >= bbox[3];
     if (zoom < 13 || this.busy) return;
@@ -1085,9 +1096,11 @@ export class App {
       });
       const x = roads.flatMap(r => r.cuts.map(c => c.at[0])), y = roads.flatMap(r => r.cuts.map(c => c.at[1])), m = 0.0008;
       if (x.length) this.flyTo([Math.min(...x) - m, Math.min(...y) - m, Math.max(...x) + m, Math.max(...y) + m]);
+      const were = [...p.cuts.keys()].map(w => this.ds.way(w)); this.stopEdit = null;
       const ok = await new Promise<boolean>(answer => { this.dialog = { kind: 'split', roads, turns, answer }; this.emit(); });
-      this.dialog = null; this.emit();
-      return ok ? p.plan : null;
+      this.dialog = null; this.emit(); this.loadForTool(); this.fetchHere();
+      if (!ok) return null;
+      if ([...p.cuts.keys()].every((w, i) => this.ds.way(w) === were[i])) return p.plan;
     }
     this.say('These roads are being changed right now by someone else. Try again in a moment', 'error', 'path');
     return null;
@@ -1468,7 +1481,7 @@ export class App {
       if (!this.changes) { this.dialog = null; this.clampSelection(); this.say('Nothing is left to save: someone else has already made the same changes'); return null; }
       this.busy = 'Saving to OSM'; this.emit();
       if (this.backend instanceof DemoBackend) return this.backend.accept(this.ds.edits);
-      return this.backend.upload(c => toOsc(this.ds, c), { created_by: 'Transit Routes Editor 0.1', comment, source, imagery_used: '', locale: navigator.language }, signedFetch(this.settings))
+      return this.backend.upload(c => toOsc(this.ds, c), { created_by: 'TRED 0.1', comment, source, imagery_used: '', locale: navigator.language }, signedFetch(this.settings))
         .catch(e => { if (e instanceof LostAnswer) this.unsure = { changeset: e.changeset, mark: this.mark() }; throw e instanceof HttpError && e.status === 401 ? new Error('Your sign-in has expired. Sign in again; your changes are kept') : e instanceof HttpError && e.status === 409 ? new Error('Someone changed the same data just now. Press Save again to merge') : e; });
     });
     if (!result) return;
@@ -1494,6 +1507,7 @@ const nameOf = (type: OsmElement['type'], t?: Tags) => label(t) ?? (type === 'wa
 /** "no u turn", or the kind of relation when it says no more. */
 const ruleOf = (t: Tags = {}) => (Object.entries(t).find(([k]) => /^restriction(:|$)/.test(k))?.[1] ?? t.type ?? 'turn rule').replace(/_/g, ' ');
 /** "3 routes, 1 turn restriction, 1 boundary": what else a road belongs to. */
+const wholeRoad = (t?: Tags) => `${label(t) ?? 'A split road'} is`;
 function usesOf(rs: OsmRelation[]): string {
   const names: Record<string, string> = { public_transport: 'stop area', route_master: 'route_master', restriction: 'turn restriction', multipolygon: 'area', route: 'route', boundary: 'boundary' }, n = new Map<string, number>();
   for (const r of rs) { if (isRest(r)) continue; const t = r.tags?.type ?? 'other', k = names[t] ?? (t === 'other' ? 'other relation' : `“${t}” relation`); n.set(k, (n.get(k) ?? 0) + 1); }

@@ -1,9 +1,9 @@
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { App } from '../app';
 import type { Choice } from '../model/drive';
 import { keyOf } from '../osm/types';
 import { label } from './lang';
-import { count, CROSS, Key, Spinner } from './parts';
+import { Alert, count, CROSS, Key, Spinner } from './parts';
 import { RouteItem } from './RouteItem';
 
 /** Keys while laying a route. They go by position on the keyboard, so any layout works. Returns true when the key was used. */
@@ -39,6 +39,29 @@ export function PickPanel({ app }: { app: App }) {
         <ul>{p.routes.map(id => { const r = app.ds.relation(id); return r && <li key={id}><RouteItem app={app} r={r} onOpen={() => app.open(id)} /></li>; })}</ul>
       </>}
     </aside>
+  );
+}
+
+/** Asked before roads are split. It leaves the map free, so that the places can be looked at; the rest of the editor waits. */
+export function SplitPanel({ app, d }: { app: App; d: NonNullable<App['asking']> }) {
+  const main = useRef<HTMLButtonElement>(null), points = d.roads.flatMap(r => r.cuts), title = `Split ${count(d.roads.length, 'road')}?`;
+  useLayoutEffect(() => {
+    const was = document.activeElement as HTMLElement | null;
+    main.current?.focus();
+    return () => { setTimeout(() => { if (!app.drive && was?.isConnected && (!document.activeElement || document.activeElement === document.body)) was.focus(); }); };
+  }, []);
+  const show = (r: typeof d.roads[number]) => { const x = r.cuts.map(c => c.at[0]), y = r.cuts.map(c => c.at[1]), m = 0.0004; if (x.length) app.flyTo([Math.min(...x) - m, Math.min(...y) - m, Math.max(...x) + m, Math.max(...y) + m], 17); };
+  return (
+    <section className="card fixed" role="dialog" aria-label={title}>
+      <h2>{title}</h2>
+      <div className="body">
+        <ul className="roads">{d.roads.map(r => <li key={r.way}><button data-tip="Show on the map" onClick={() => show(r)}><b>{r.name}</b>{r.cuts.some(c => c.cross) && <span>at {[...new Set(r.cuts.map(c => c.cross).filter(Boolean))].join(' and ')}</span>}<small>{r.uses ? `used by ${r.uses}` : 'not used by any relation'}</small></button></li>)}</ul>
+        {d.roads.some(r => r.unsure.length) && <Alert of="error"><b>Check afterwards</b><span>The split goes through a junction where nothing tells which part of the road a turn rule is for. It stays on one of them: {[...new Map(d.roads.flatMap(r => r.unsure).map(u => [u.id, u])).values()].map((u, i) => <span key={u.id}>{i > 0 && ', '}{u.rule} (relation {u.id})</span>)}.</span></Alert>}
+        <p>{d.turns ? `The route turns on to or off ${d.roads.length === 1 ? 'this road' : 'these roads'} partway, at the yellow ${points.length === 1 ? 'point' : 'points'} on the map. Splitting there lets it use only the part it needs. ` : 'It is split at the yellow point on the map. '}Routes, areas and boundaries on the road keep both parts, and a turn restriction keeps the part at its junction.</p>
+      </div>
+      {/* Enter goes on; Space does not, as it is pressed over and over while drawing. */}
+      <div className="row"><button ref={main} className="main" onKeyUp={e => { if (e.key === ' ') e.preventDefault(); }} onClick={() => d.answer(true)}>Split and continue</button><button className="ghost" onClick={() => d.answer(false)}>Cancel</button></div>
+    </section>
   );
 }
 
@@ -82,10 +105,12 @@ export function OfferPanel({ app }: { app: App }) {
     <label className="check"><input type="checkbox" checked={!app.offerOff.has(k)} onChange={() => app.skipOffer(k)} />{label(app.ds.get(k)?.tags) ?? 'Unnamed stop'}{x.member.role.startsWith('stop') && <small>stop position</small>}</label>
     <button className="quiet icon" aria-label="Show on the map" data-tip="Show on the map" onClick={() => app.flyTo(x.at)}>{TARGET}</button>
   </li>; })}</ul></>;
-  return <section className="card" aria-label="Suggested stops">
+  return <section className="card fixed" aria-label="Suggested stops">
     <h2>Suggested stops</h2>
-    {list(o.add, '+', 'Add along the new path')}
-    {list(o.drop, '-', 'Take out, no longer on the path')}
+    <div className="body">
+      {list(o.add, '+', 'Add along the new path')}
+      {list(o.drop, '-', 'Take out, no longer on the path')}
+    </div>
     {end}
   </section>;
 }
