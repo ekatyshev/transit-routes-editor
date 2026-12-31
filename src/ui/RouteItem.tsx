@@ -15,7 +15,7 @@ export const RouteLabel = ({ r, plain }: { r: OsmRelation; plain?: boolean }) =>
 export const PEN = icon('M4 16l.8-3.400L13.200 4.200a1.700 1.700 0 0 1 2.600 2.600L7.400 15.200zM11.800 5.600l2.600 2.600');
 /** Buttons that show while a row is pointed at. */
 export const Actions = ({ app, id, name }: { app: App; id: number; name: string }) => (
-  <span className="hover-acts">
+  app.mayEdit && <span className="hover-acts">
     <button data-tip="Edit" aria-label={`Edit ${name}`} onClick={() => app.open(id, true, true)}>{PEN}</button>
   </span>
 );
@@ -44,6 +44,7 @@ function Flag({ app, r, inPanel }: { app: App; r: OsmRelation; inPanel?: boolean
 /** A route to open: one line, highlighted on the map while pointed at. With `check` it can be ticked, with `actions` it has buttons, and `plain` leaves out the badge where the panel already shows it. */
 export function RouteItem({ app, r, onOpen, check, actions, plain }: { plain?: boolean; app: App; r: OsmRelation; onOpen: () => void; check?: string; actions?: boolean }) {
   const hold = useRef(onHold(() => app.toggleCheck(r.id)));
+  if (!app.mayEdit) check = undefined; // routes are ticked to be edited
   return (
     <div className={'item' + (app.selected === r.id && !app.onLine ? ' on' : '')} onMouseEnter={() => app.set({ hover: r.id })} onMouseLeave={() => app.set({ hover: null })} {...(check && hold.current)}>
       {check && <input type="checkbox" aria-label={check} checked={app.checked.has(r.id)} onChange={() => app.toggleCheck(r.id)} />}

@@ -25,21 +25,25 @@ const mix = (hex: string) => '#' + [1, 3, 5].map(i => Math.round(255 - (255 - pa
 /** Zoom from which the stops of the open route carry their numbers. Further out they are small dots. */
 const NUMBERS = 13;
 const ANY_RAIL = new Set(Object.values(RAIL_FOR).flat());
+/** Esri allows OSM mappers to draw from its imagery; its licence asks for the credit on the map. */
+const IMAGERY = { type: 'raster', tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'], tileSize: 256, maxzoom: 19, attribution: 'Imagery © <a href="https://wiki.openstreetmap.org/wiki/Esri">Esri</a>' };
 const byZoom = (a: number, b: number): any => ['interpolate', ['linear'], ['zoom'], 10, a, 17, b];
 
 export class MapView {
   map: maplibregl.Map;
   private ready = false;
+  private sat = document.createElement('button');
   private drawn: OsmWay[] = [];
-  private last = { hover: '', use: '', roads: '', stops: '', sel: '', drive: '', split: '', area: null as unknown, visible: null as unknown, offer: null as unknown, offerOff: null as unknown, base: false };
+  private edges: string[] = [];
+  private last = { imagery: false, hover: '', use: '', roads: '', stops: '', sel: '', drive: '', split: '', area: null as unknown, visible: null as unknown, offer: null as unknown, offerOff: null as unknown, base: false };
   constructor(el: HTMLElement, private app: App, onPick: (p: Pick) => void, start: { center: LonLat; zoom: number }, private demo: boolean, private onMenu: (p: Pick) => void) {
     maplibregl.setWorkerUrl(workerUrl);
     this.map = new maplibregl.Map({
       container: el, ...start, attributionControl: false, hash: !demo, dragRotate: false, pitchWithRotate: false, maxPitch: 0,
       style: {
         version: 8,
-        sources: demo ? {} : { osm: { type: 'raster', tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>' } },
-        layers: [{ id: 'bg', type: 'background', paint: { 'background-color': token('--map-ground') } }, ...(demo ? [] : [{ id: 'osm', type: 'raster', source: 'osm', paint: { 'raster-saturation': -0.75, 'raster-opacity': 0.75 } } as any])],
+        sources: demo ? {} : { osm: { type: 'raster', tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>' }, imagery: IMAGERY as any },
+        layers: [{ id: 'bg', type: 'background', paint: { 'background-color': token('--map-ground') } }, ...(demo ? [] : [{ id: 'osm', type: 'raster', source: 'osm', paint: { 'raster-saturation': -0.75, 'raster-opacity': 0.75 } } as any, { id: 'imagery', type: 'raster', source: 'imagery', layout: { visibility: 'none' } } as any])],
       },
     });
     this.map.touchZoomRotate.disableRotation();
@@ -47,6 +51,12 @@ export class MapView {
     this.map.addControl(new maplibregl.AttributionControl({ compact: false }), 'bottom-right');
     this.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
     this.map.addControl(new maplibregl.ScaleControl(), 'bottom-left');
+    if (!demo) this.map.addControl({ onAdd: () => {
+      const g = document.createElement('div'), b = this.sat; g.className = 'maplibregl-ctrl maplibregl-ctrl-group sat';
+      b.type = 'button'; b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.500 21 8.500 12 13.500 3 8.500zM3.500 12.500 12 17l8.500-4.500M3.500 16.500 12 21l8.500-4.500"/></svg>';
+      b.setAttribute('aria-label', 'Satellite imagery'); b.dataset.key = 'I'; b.onclick = () => app.setImagery(!app.imagery);
+      g.append(b); return g;
+    }, onRemove: () => {} }, 'bottom-right');
     app.view = () => { const b = this.map.getBounds(); return { bbox: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], zoom: this.map.getZoom() }; };
     app.flyTo = (t, near = 16) => requestAnimationFrame(() => { this.map.resize(); t.length === 4 ? this.map.fitBounds(t as BBox, { padding: app.asking && this.map.getContainer().clientWidth > 700 ? { top: 60, bottom: 60, left: 60, right: 380 } : 60, maxZoom: near, duration: 500 }) : this.map.easeTo({ center: t as LonLat, zoom: Math.max(this.map.getZoom(), 15), duration: 400 }); });
     this.map.on('load', () => this.setup(onPick));
@@ -59,6 +69,9 @@ export class MapView {
     L('base-case', 'base', 'line', { 'line-color': token('--map-street-edge'), 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 2, 18, ['*', 22, ['get', 'w']]] });
     L('base-line', 'base', 'line', { 'line-color': token('--map-street'), 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 1, 18, ['*', 18, ['get', 'w']]] });
     L('area', 'area', 'line', { 'line-color': token('--map-area'), 'line-width': 2, 'line-dasharray': [3, 2] });
+    // On imagery thin lines get a light edge. On the map, which is light itself, they need none.
+    const edge = (id: string, source: string, a: number, b: number, filter?: any) => { L(id + '-edge', source, 'line', { 'line-color': token('--map-edge'), 'line-width': byZoom(a, b) }, { visibility: 'none' }, filter); this.edges.push(id + '-edge'); };
+    edge('area', 'area', 4, 4); edge('roads', 'roads', 2, 5); edge('routes', 'routes', 3.5, 7); edge('use', 'use', 4.5, 8);
     // Everything is drawn in solid colours: see-through lines blend where they cross or lie over each other.
     L('roads', 'roads', 'line', { 'line-color': roads(), 'line-width': byZoom(1, 3) });
     L('routes', 'routes', 'line', { 'line-color': others(), 'line-width': byZoom(1.5, 4) });
@@ -66,13 +79,14 @@ export class MapView {
     L('hover', 'hover', 'line', { 'line-color': ['get', 'color'], 'line-width': byZoom(4, 8) });
     L('range', 'range', 'line', { 'line-color': token('--app-selected'), 'line-width': byZoom(9, 18) });
     // Each leg is drawn beside the road on the side traffic uses; repeats move further out.
-    const offset = ['interpolate', ['linear'], ['zoom'], 11, 0, 14, ['*', ['get', 'off'], 3], 18, ['*', ['get', 'off'], 7]];
+    const offset = ['interpolate', ['linear'], ['zoom'], 11, 0, 12, ['*', ['get', 'off'], 3.3], 14, ['*', ['get', 'off'], 4.1], 18, ['*', ['get', 'off'], 7]];
     L('old', 'old', 'line', { 'line-color': ['get', 'color'], 'line-width': byZoom(3, 5.5), 'line-offset': offset });
     L('sel-case', 'sel', 'line', { 'line-color': token('--map-edge'), 'line-width': byZoom(5, 10), 'line-offset': offset });
     L('sel', 'sel', 'line', { 'line-color': ['get', 'color'], 'line-width': byZoom(3, 6.5), 'line-offset': offset });
-    // Paler chevrons along the whole line, pointing the way the route goes. They take their width and place from the line itself.
-    L('flow', 'flow', 'line', { 'line-pattern': ['get', 'arrow'], 'line-width': byZoom(3, 6.5), 'line-offset': offset }, { 'line-cap': 'butt' });
-    m.setLayerZoomRange('flow', 12, 24);
+    // The same line once more as one picture with its white edges and paler chevrons that point the way the route goes. So where two
+    // lines cross, the upper one covers the lower one with its edges, arrows and all. The two layers above round off the ends.
+    L('flow', 'flow', 'line', { 'line-pattern': ['step', ['zoom'], ['get', 'plain'], 12, ['get', 'arrow']], 'line-width': byZoom(5, 10), 'line-offset': offset }, { 'line-cap': 'butt' });
+    edge('gaps', 'gaps', 5, 6);
     L('gaps', 'gaps', 'line', { 'line-color': token('--map-gap'), 'line-width': 3, 'line-dasharray': [1, 2] });
     // What is suggested: green comes, red goes.
     L('offer-case', 'offer', 'line', { 'line-color': token('--map-edge'), 'line-width': byZoom(6, 11) }, {}, ['!=', ['get', 'part'], 'gone']);
@@ -93,6 +107,7 @@ export class MapView {
     L('offer-signs', 'offerpts', 'symbol', { 'text-color': token('--map-edge') }, { 'text-field': ['case', goes, '−', '+'], 'text-size': 17, 'text-font': ['Overpass Variable', 'sans-serif'], 'text-allow-overlap': true, 'text-ignore-placement': true });
     // Laying a route: what is laid, each direction up to the nearest intersection, dotted on to where routes turn.
     const part = (k: string) => ['==', ['get', 'part'], k];
+    edge('drive-far', 'drive', 5, 8, part('far'));
     L('drive-far', 'drive', 'line', { 'line-color': token('--map-direction'), 'line-width': byZoom(3, 5), 'line-dasharray': [0.1, 2] }, {}, part('far'));
     L('drive-near-case', 'drive', 'line', { 'line-color': token('--map-edge'), 'line-width': byZoom(6, 10) }, {}, part('near'));
     L('drive-near', 'drive', 'line', { 'line-color': token('--map-direction'), 'line-width': byZoom(3.5, 6) }, {}, part('near'));
@@ -187,6 +202,12 @@ export class MapView {
       this.last.base = true;
       app.backend.roads([-1, -1, 1, 1], 'bus', new AbortController().signal).then(els => this.put('base', els.filter(e => e.type === 'way').map(e => line((e as any).geometry.map((g: any) => [g.lon, g.lat]), { w: e.tags?.highway === 'secondary' ? 1.3 : 0.8 }))));
     }
+    if (app.imagery !== this.last.imagery && !this.demo) {
+      this.last.imagery = app.imagery;
+      const show = (id: string, on: boolean) => m.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+      show('osm', !app.imagery); show('imagery', app.imagery); for (const id of this.edges) show(id, app.imagery);
+    }
+    this.sat.setAttribute('aria-pressed', String(app.imagery)); this.sat.dataset.tip = app.imagery ? 'Satellite imagery\nBack to the map' : 'Satellite imagery\nShow it instead of the map';
     // A road is drawn once however many routes use it, and only sent to the map again when one of them has changed.
     const visible = app.routes();
     if (visible !== this.last.visible) {
@@ -254,8 +275,11 @@ export class MapView {
     const j = v.reroute ? app.join() : null;
     if (head) pts.push(point(head, { kind: 'head', color }));
     if (j?.at) pts.push(point(j.at, { kind: 'join', key: 'join', edges: 0 }));
+    const stay = app.stayTip(); if (stay) keys.push(this.stayKey(stay));
     this.put('drive', lines); this.put('drivepts', pts.sort((a, b) => Number(a.properties.kind === 'join') - Number(b.properties.kind === 'join'))); this.put('drivekeys', keys);
   }
+  /** In the middle of the loop, under the keys of the exits where it is small. */
+  private stayKey(s: { key: string; at: LonLat }) { return point(s.at, { key: 'stay', edges: 0, mark: this.key(s.key), over: -99 }); }
   /** The exits of a roundabout, or both ways round a loop, and the points that are settled. */
   private renderLoop() {
     const { app, map: m } = this, l = app.loop!, choices = app.loopChoices(), k = `loop|${app.ds.rev}|${l.place.way}|${l.points}|${l.pointing}|${l.busy}|${choices.length}|${m.getZoom().toFixed(2)}`;
@@ -264,7 +288,8 @@ export class MapView {
     const px = (c: LonLat[]) => { const q = c.map(p => m.project(p)); return q.slice(1).reduce((s, b, i) => s + Math.hypot(b.x - q[i].x, b.y - q[i].y), 0); };
     const color = colorOf(app.ds.relation(l.route)?.tags), at = [l.place.at, ...l.points].map(n => (n === null ? undefined : app.ds.coord(n))).filter(Boolean) as LonLat[];
     this.put('drive', choices.map(c => line(c.coords, { part: 'near', key: c.key, edges: 0 })));
-    this.put('drivekeys', l.busy ? [] : choices.map(c => point(this.along(c.coords, c.arm ? 46 : px(c.coords) / 2), { key: c.key, edges: 0, mark: this.key(c.key), over: -Number(c.key) })));
+    const stay = app.stayTip();
+    this.put('drivekeys', l.busy ? [] : [...(stay ? [this.stayKey(stay)] : []), ...choices.map(c => point(this.along(c.coords, c.arm ? 46 : px(c.coords) / 2), { key: c.key, edges: 0, mark: this.key(c.key), over: -Number(c.key) }))]);
     this.put('drivepts', at.map(p => point(p, { kind: 'head', color })));
   }
   /** The point that many pixels along a line; on a short line, just before its end. */
@@ -290,9 +315,9 @@ export class MapView {
     if (!this.marks.has(id)) { this.marks.add(id); if (this.map.hasImage(id)) this.map.removeImage(id); this.map.addImage(id, keyMark(n), { pixelRatio: MARK }); }
     return id;
   }
-  private arrow(color: string): string {
-    const id = 'arrow ' + color;
-    if (!this.map.hasImage(id)) this.map.addImage(id, arrowMark(color), { pixelRatio: MARK });
+  private arrow(color: string, plain = false): string {
+    const id = (plain ? 'plain ' : 'arrow ') + color;
+    if (!this.map.hasImage(id)) this.map.addImage(id, arrowMark(color, plain), { pixelRatio: MARK });
     return id;
   }
   private renderSelected() {
@@ -336,7 +361,7 @@ export class MapView {
       const a = flow.at(-1), z = a?.c.at(-1);
       if (a && a.off === off && a.color === own && z![0] === c[0][0] && z![1] === c[0][1]) a.c.push(...c.slice(1)); else flow.push({ c: [...c], off, color: own });
     }
-    this.put('flow', flow.map(f => line(f.c, { off: f.off, arrow: this.arrow(f.color) })));
+    this.put('flow', flow.map(f => line(f.c, { off: f.off, arrow: this.arrow(f.color), plain: this.arrow(f.color, true) })));
     this.put('old', app.oldRoads().filter(l => !l.missing).map(l => { const off = side * (0.8 + l.lane * 1.6); return line(legCoords(ds, l), { way: l.way, color: mix(color), off }); }));
     this.put('gaps', gaps);
     const cutting = app.splitting === null ? [] : (app.loop?.arcs ? [...new Set([...app.loop.arcs.values()].flatMap(es => es.map(e => e.way)))] : [app.splitting]).map(w => wayCoords(ds, w)).filter(c => c.length > 1).map(c => line(c, {}));
@@ -372,10 +397,12 @@ function keyMark(n: string) {
   const box = x.measureText('0'); x.fillText(n, r, r + (box.actualBoundingBoxAscent - box.actualBoundingBoxDescent) / 2);
   return x.getImageData(0, 0, s, s);
 }
-/** One step of the chevrons, pointing right: paler than the line, or darker where the line itself is light. */
-function arrowMark(color: string) {
-  const w = 12, step = STEP, thick = 8 * step / 24, rise = 4, c = document.createElement('canvas'); c.width = step * MARK; c.height = w * MARK;
-  const x = c.getContext('2d')!; x.scale(MARK, MARK); x.fillStyle = blend(color, inkOn(color), 0.4);
+/** One step of a line with its white edges and a chevron pointing right: paler than the line, or darker where the line itself is light. */
+function arrowMark(color: string, plain: boolean) {
+  const w = 12, edge = 3.25, step = STEP, thick = 8 * step / 24, rise = 4, c = document.createElement('canvas'); c.width = step * MARK; c.height = (w + 2 * edge) * MARK;
+  const x = c.getContext('2d')!; x.scale(MARK, MARK); x.fillStyle = token('--map-edge'); x.fillRect(0, 0, step, w + 2 * edge);
+  x.fillStyle = color; x.fillRect(0, edge, step, w); x.translate(0, edge); x.fillStyle = blend(color, inkOn(color), 0.4);
+  if (plain) return x.getImageData(0, 0, c.width, c.height);
   // Twice, because the tip goes on in the next step.
   for (const at of [0, -step]) { x.beginPath(); x.moveTo(at + step - thick, 0); x.lineTo(at + step, 0); x.lineTo(at + step + rise, w / 2); x.lineTo(at + step, w); x.lineTo(at + step - thick, w); x.lineTo(at + step - thick + rise, w / 2); x.closePath(); x.fill(); }
   return x.getImageData(0, 0, c.width, c.height);

@@ -68,6 +68,12 @@ A new stop is put on the map at once and asks for its name afterwards. Point at 
 
 Chevrons along the line of the open route show its direction.
 
+The button with the layers, or `I`, puts satellite imagery (Esri World Imagery, which may be used for mapping in OSM) under the routes in place of the map. If it was on while something was changed, the changeset names it.
+
+Tags have no button to apply them: a field counts when it is left or Enter is pressed. A key that is there twice is marked, and counts once it is put right.
+
+On the practice server editing takes a login. Without one the editor only shows what is there; changes made before stay in the browser and can be worked on after the next login. The main OSM data has no login while saving there is switched off, so there everyone can edit and download the change file.
+
 ## Hotkeys
 
 `?` lists all hotkeys, and so does "Hotkeys" in Settings. A tooltip shows the key of its button. Letters go by their place on the keyboard, so they work with any layout.

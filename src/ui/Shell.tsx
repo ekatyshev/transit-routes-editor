@@ -67,11 +67,12 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
       // The picture may lag a moment behind, and still show a stop that has just been taken out.
       if (p.member !== undefined && p.stop) { const m = app.route?.members[p.member]; if (app.route && (m?.type !== p.stop.type || m.ref !== p.stop.id)) p = { ...p, member: undefined }; }
       if (app.tool === 'newstop') return void addStop(p.lonlat);
-      if (app.tool === 'drive') { if (p.drive) { p.drive.key === 'join' ? app.rejoin() : app.driveOn(p.drive.key, p.drive.edges); return; } if (!app.drive?.reroute) return; }
+      if (app.tool === 'drive') { if (p.drive) { p.drive.key === 'join' ? app.rejoin() : p.drive.key === 'stay' ? app.driveStay() : app.driveOn(p.drive.key, p.drive.edges); return; } if (!app.drive?.reroute) return; }
       if (app.tool === 'pick') { if (p.stop && p.member === undefined) { const n = app.ds.node(p.stop.id); app.pick(p.stop.type, p.stop.id, n ? [n.lon, n.lat] : p.lonlat); } else if (p.way) app.pick('way', p.way, p.lonlat); return; }
       if (app.tool === 'split') { if (p.split !== undefined) app.splitAt(p.split); return; }
-      if (app.tool === 'loop') { if (p.split !== undefined) app.loopPoint(p.split); else if (p.drive) app.loopTake(p.drive.key); return; }
+      if (app.tool === 'loop') { if (p.split !== undefined) app.loopPoint(p.split); else if (p.drive) p.drive.key === 'stay' ? app.loopStay() : app.loopTake(p.drive.key); return; }
       if (keys.current.shift && app.route) {
+        if (!app.mayEdit) return;
         if (!app.editing) return app.say(app.editMode ? 'Choose a variant to change its stops and roads' : 'Press Edit to change this route');
         // Only what is in the route counts here, so a stop beside its road does not get in the way.
         // The route itself is asked as well as the picture, which may lag a moment behind the last click.
@@ -88,7 +89,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
       if (app.picked) app.unpick();
       if (p.road !== undefined) { if (!app.editing) app.set({ member: null, chosen: new Set() }); app.pick('way', p.road, p.lonlat); } else if (app.member !== null || app.chosen.size) app.set({ member: null, chosen: new Set() });
     };
-    const v = (view.current = (window as any).mapView = new MapView(el.current!, app, onPick, demo ? { center: [0, 0], zoom: 14 } : { center: [44.7995, 41.7151], zoom: 12.5 }, demo, p => { app.stopEdit = null; setMenu(!app.asking && (app.tool === 'none' || app.tool === 'pick') ? p : null); }));
+    const v = (view.current = (window as any).mapView = new MapView(el.current!, app, onPick, demo ? { center: [0, 0], zoom: 14 } : { center: [44.7995, 41.7151], zoom: 12.5 }, demo, p => { app.stopEdit = null; setMenu(!app.asking && app.mayEdit && (app.tool === 'none' || app.tool === 'pick') ? p : null); }));
     v.map.on('movestart', () => setMenu(null));
     const off = app.subscribe(() => v.render()), noTips = startTips();
     const click = (e: MouseEvent) => { keys.current = { alt: e.altKey, shift: e.shiftKey }; };
@@ -108,10 +109,11 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
       if (driveKey(app, e) || loopKey(app, e)) return;
       // By the place of the key, so that it works with any keyboard layout. In a text field on a Mac, Ctrl + E goes to the end of the line.
       const typing = (e.target as HTMLElement).closest?.('input:not([type=checkbox]),textarea');
-      if (e.code === 'KeyE' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && app.route && !app.dialog && !(typing && /Mac|iP/.test(navigator.platform) && e.ctrlKey)) { e.preventDefault(); if (!app.editMode) app.setEditing(true); return; }
+      if (e.code === 'KeyE' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && app.route && !app.dialog && !(typing && /Mac|iP/.test(navigator.platform) && e.ctrlKey)) { e.preventDefault(); if (!app.editMode && app.mayEdit) app.setEditing(true); return; }
       if (press(app, e)) return;
       if ((e.target as HTMLElement).closest?.('input,textarea,[role=combobox],dialog')) return;
       const k = e.key.toLowerCase();
+      if (mod && !app.mayEdit && 'zy'.includes(k)) return;
       if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? app.redo() : app.undo(); }
       else if (mod && k === 'y') { e.preventDefault(); app.redo(); }
       else if (e.code === 'KeyN' && !mod && !e.shiftKey && !e.altKey && app.tool === 'none') { e.preventDefault(); app.setTool('pick'); }
@@ -125,6 +127,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
     return () => { off(); noTips(); window.removeEventListener('pageshow', shown); window.removeEventListener('keydown', key, true); window.removeEventListener('beforeunload', leave); v.map.remove(); };
   }, []);
 
+  const login = () => (app.canSignIn ? app.login() : app.set({ dialog: { kind: 'settings' } }));
   const picking = app.tool === 'pick' || !!app.picked;
   const n = app.changes, stepBack = app.lastLaid ? 'Add roads' : app.ds.past.at(-1)?.label, stepOn = app.ds.future.at(-1)?.label;
   return (
@@ -135,15 +138,15 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
           {demo && <span className="tag">Sample town, not real data</span>}
           {app.backend.name === 'sandbox' && <span className="tag">Practice server</span>}
         </div>
-        <div>
+        {app.mayEdit ? <div>
           <button className="quiet icon" disabled={!stepBack} onClick={() => app.undo()} aria-label="Undo" data-tip={stepBack ? `Undo\n${stepBack}` : 'Undo'} data-key="Ctrl + Z">{UNDO}</button>
           <button className="quiet icon" disabled={!stepOn} onClick={() => app.redo()} aria-label="Redo" data-tip={stepOn ? `Redo\n${stepOn}` : 'Redo'} data-key="Ctrl + Shift + Z">{REDO}</button>
           <button className="main go" disabled={!n} onClick={() => app.review()} data-tip="Review changes" data-key="Ctrl + Enter">{n ? `Review ${count(n, 'change')}` : 'No changes'}</button>
-        </div>
+        </div> : <div>{n > 0 && <button className="main" data-tip="Your changes are kept in this browser. Log in to go on with them" onClick={login}>{count(n, 'unsaved change')}</button>}</div>}
         <div>
           <button className="quiet icon" onClick={() => app.set({ dialog: { kind: 'settings' } })} aria-label="Settings" data-tip="Settings" data-key="Ctrl + ,">{GEAR}</button>
           <LanguageMenu app={app} />
-          {!demo && app.canSave && (app.user ? <Account app={app} /> : <button className="quiet" onClick={() => (app.canSignIn ? app.login() : app.set({ dialog: { kind: 'settings' } }))}>Log in</button>)}
+          {!demo && app.canSave && (app.user ? <Account app={app} /> : <button className="quiet" onClick={login}>Log in</button>)}
         </div>
       </header>
       <RouteList app={app} covered={picking || !!app.asking} />

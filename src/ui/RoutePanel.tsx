@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
 import type { App } from '../app';
 import { masterOf } from '../model/create';
 import { guessSchema, memberPoint, servedStops, stopEntries, type StopEntry } from '../model/members';
@@ -12,7 +13,7 @@ import { editorLinks } from '../osm/backend';
 import { keyOf, type OsmRelation, type Tags } from '../osm/types';
 import { label, languageName, shown } from './lang';
 import { Badge, count, CROSS, DOWN, icon, routeTitle, Sign, Spinner, UP, useMenu } from './parts';
-import { keyText } from './keys';
+import { keyText, leaveField } from './keys';
 import { Picker, Suggest } from './Picker';
 import { Edited, onHold, PEN, RouteItem } from './RouteItem';
 
@@ -20,12 +21,10 @@ const lineTitle = (m: OsmRelation) => shown(m.tags, 'name') ?? `Line ${m.tags?.r
 /** A route_master that does not say its type is drawn like the route it belongs to. */
 const badgeOf = (m: OsmRelation, r: OsmRelation) => (modeOf(m.tags).id === 'other' ? { ...m, tags: { ...m.tags, route_master: r.tags?.route ?? '' } } : m);
 
-/** Done: what is typed in the tag form is kept, as if Apply had been pressed first. */
+/** Done: the field that is still being edited is left first, so that it counts. */
 export function finish(app: App) {
-  const form = document.querySelector<HTMLFormElement>('.panel form.tagedit');
-  app.retry('form');
-  if (form?.querySelector('.bad')) return app.say('Two tags have the same key. Remove one of them first', 'error', 'form');
-  if (form?.querySelector('button.main:not(:disabled)')) form.requestSubmit();
+  leaveField(); app.retry('form');
+  if (document.querySelector('.panel form.tagedit .bad')) return app.say('Two tags have the same key. Remove one of them first', 'error', 'form');
   app.setEditing(false);
 }
 
@@ -53,7 +52,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
   const menuOf = useRef(closeMore); menuOf.current = closeMore;
   const rerouting = !!app.rest;
   const act = (f: () => unknown) => () => { closeMore(); f(); };
-  const others = (id: number, text = 'in') => editorLinks(id, app.backend.name).map(l => <a key={l.name} className={text === 'in' ? 'link' : undefined} onClick={() => closeMore()} href={l.url} target="_blank" rel="noreferrer" data-tip={`Open the version saved in OSM${l.name === 'JOSM' ? '. JOSM has to be running with Remote Control on' : ''}`}>{text} {l.name}</a>);
+  const others = (id: number, text = app.mayEdit ? 'in' : 'Open in', link = true) => editorLinks(id, app.backend.name).map(l => <a key={l.name} className={link ? 'link' : undefined} onClick={() => closeMore()} href={l.url} target="_blank" rel="noreferrer" data-tip={`Open the version saved in OSM${l.name === 'JOSM' ? '. JOSM has to be running with Remote Control on' : ''}`}>{text} {l.name}</a>);
   const nav = master && (
     <nav aria-label="This line">
       <div className={'item whole' + (app.onLine ? ' on' : '')} onMouseEnter={() => app.set({ hover: siblings.map(s => s.id) })} onMouseLeave={() => app.set({ hover: null })}>
@@ -68,7 +67,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
   const uneven = master ? unevenTags(app.ds, master) : [], notable = uneven.filter(t => t.notable).map(t => t.key === 'route' ? 'type' : t.key);
   const differ = notable.length > 0 && <div className="lack"><Sign of="info" /><span data-tip={notable.join(', ')}>{notable.length > 2 ? `${notable.length} tags differ` : `${notable.join(' and ')} ${notable.length > 1 ? 'differ' : 'differs'}`} within this line</span>{app.editMode && <button onClick={() => app.set({ dialog: { kind: 'sync', master: master!.id } })}>Sync…</button>}</div>;
   const mode = app.editMode ? <div className="editing"><b>Editing</b><span className="grow" /><button className="main" data-tip="Done" data-key="Ctrl + S" aria-keyshortcuts="Control+S Meta+S" onClick={() => finish(app)}>Done</button></div> : null;
-  const start = <button className="main" data-tip="Edit" data-key="Ctrl + E" aria-keyshortcuts="Control+E Meta+E" onClick={() => app.setEditing(true)}>{PEN}Edit</button>;
+  const start = app.mayEdit && <button className="main" data-tip="Edit" data-key="Ctrl + E" aria-keyshortcuts="Control+E Meta+E" onClick={() => app.setEditing(true)}>{PEN}Edit</button>;
   // The title stands for the whole line, so it stays the same whichever variant is open.
   const first = siblings[0] ?? r, whole = master && { ...badgeOf(master, first), tags: { ...(first.tags?.ref && { ref: first.tags.ref }), ...(first.tags?.colour && { colour: first.tags.colour }), ...badgeOf(master, first).tags } };
   const top = <div className="row"><Badge r={whole ?? r} /><h2>{master ? lineTitle(master) : routeTitle(r)}</h2><button className="quiet icon" onClick={() => app.open(null)} aria-label="Close route" data-tip="Close route">{CROSS}</button></div>;
@@ -83,7 +82,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
       {app.editMode && !differ && <div className="tools"><button disabled={!uneven.length} data-tip={uneven.length ? 'Compare the tags of the line with those of its variants' : 'The shared tags are the same on the whole line'} onClick={() => app.set({ dialog: { kind: 'sync', master: master.id } })}>Sync tags with variants</button></div>}
       {differ}
       <div className="scroll line-tags">
-        {app.editMode ? <TagEditor key={master.id + JSON.stringify(master.tags)} whole lang={app.lang} tags={master.tags ?? {}} onSave={t => app.setLineTags(t)} suggest={t => app.suggestLineName(t)} /> : <TagView whole tags={master.tags ?? {}} />}
+        {app.editMode ? <TagEditor key={master.id + app.lang} whole lang={app.lang} tags={master.tags ?? {}} onSave={t => app.changeTags(master.id, t)} suggest={t => app.suggestLineName(t)} /> : <TagView whole tags={master.tags ?? {}} />}
       </div>
     </aside>
   );
@@ -109,7 +108,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
           <button data-key="O" onClick={act(() => app.planOpposite())}>Create the opposite direction<Hint k="O" /></button>
           <button data-key="D" onClick={act(() => app.duplicate())}>Duplicate as a new variant<Hint k="D" /></button>
           <button data-key="Z" onClick={act(() => app.zoomTo(r.id))}>Zoom to the route<Hint k="Z" /></button>
-          {others(r.id, 'Open in')}
+          {others(r.id, 'Open in', false)}
           <hr />
           <button className="danger" onClick={act(() => app.deleteRoute())}>Delete this route</button>
         </div>}
@@ -124,7 +123,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
         {tab === 'stops' && <Stops app={app} r={r} stops={stops} />}
         {tab === 'ways' && <Ways app={app} r={r} />}
         {tab === 'info' && !edit && <TagView tags={r.tags ?? {}} />}
-        {tab === 'info' && edit && <TagEditor key={r.id + JSON.stringify(r.tags)} lang={app.lang} tags={r.tags ?? {}} onSave={t => app.setTags(t)} suggest={t => app.suggestName(t, r.id)} />}
+        {tab === 'info' && edit && <TagEditor key={r.id + app.lang} lang={app.lang} tags={r.tags ?? {}} onSave={t => app.changeTags(r.id, t)} suggest={t => app.suggestName(t, r.id)} />}
       </div>
     </aside>
   );
@@ -152,7 +151,7 @@ function Issues({ app, list }: { app: App; list: Issue[] }) {
 function Stops({ app, r, stops }: { app: App; r: OsmRelation; stops: StopEntry[] }) {
   const drag = useRef<number | null>(null), [over, setOver] = useState<number | null>(null), on = useRef<HTMLLIElement>(null);
   useEffect(() => { on.current?.scrollIntoView({ block: 'nearest' }); }, [app.member]);
-  if (!stops.length) return <p className="empty">{!app.editing ? 'This route has no stops yet. Press Edit to add them.' : 'Zoom in and click the platforms on the map in travel order. The path can then be built for you.'}</p>;
+  if (!stops.length) return <p className="empty">{!app.editing ? 'This route has no stops yet.' + (app.mayEdit ? ' Press Edit to add them.' : '') : 'Zoom in and click the platforms on the map in travel order. The path can then be built for you.'}</p>;
   // Numbered as on the map: a stop position and its platform are one stop, so the second of them gets a plain dot.
   const number = new Map(servedStops(app.ds, r).map((s, i) => [s.entries[0].index, i + 1]));
   return (
@@ -267,35 +266,93 @@ function TagView({ tags, whole }: { tags: Tags; whole?: boolean }) {
     </div>
   );
 }
-export function TagEditor({ tags, lang, onSave, suggest, whole }: { whole?: boolean; tags: Tags; lang: string; onSave: (t: Tags) => void; suggest: (t: Tags) => string }) {
+/** What the browser's colour window gives. It reports every move, so the choice counts when the window is closed. */
+function ColourField({ value, onMove, onChoose }: { value: string; onMove: (v: string) => void; onChoose: () => void }) {
+  const el = useRef<HTMLInputElement>(null), done = useRef(onChoose); done.current = onChoose;
+  useEffect(() => { const e = el.current!, f = () => done.current(); e.addEventListener('change', f); return () => e.removeEventListener('change', f); }, []);
+  return <input ref={el} type="color" aria-label="Choose the colour" value={value} onChange={e => onMove(e.target.value)} />;
+}
+/** Another tag. `was` is the key it has in the data now, empty for a tag that is not there yet. */
+interface Row { id: number; k: string; v: string; was: string }
+let rowId = 0;
+/**
+ * There is no button to apply: a field counts when it is left or Enter is pressed, so that Undo takes back a whole field.
+ * `onSave` gets only what has changed, null for a tag that goes. Changes from elsewhere, such as Undo, come into the fields
+ * that are not being edited, and the form itself stays, so nothing half done gets lost.
+ */
+export function TagEditor({ tags, lang, onSave, suggest, whole }: { whole?: boolean; tags: Tags; lang: string; onSave: (t: Record<string, string | null>) => Promise<void>; suggest: (t: Tags) => string }) {
   // With another language chosen, its own version of each name can be edited next to the local one.
   const type = whole ? 'route_master' : 'route', shownFirst = mainOf(whole);
-  const fixed = [type, ...shownFirst.flatMap(([k]) => (lang && TRANSLATED.includes(k) ? [k, `${k}:${lang}`] : [k]))];
-  const [main, setMain] = useState<Tags>(tags);
-  const [rows, setRows] = useState(() => Object.entries(tags).filter(([k]) => ![type, ...shownFirst.map(m => m[0])].includes(k)).sort(([a], [b]) => a.localeCompare(b)).map(([k, v], id) => ({ id, k, v, was: k })));
-  const isFixed = (k: string) => fixed.includes(k.trim()), others = rows.filter(x => !isFixed(x.was));
-  const keys = others.map(x => x.k.trim()).filter(Boolean), dup = keys.find((k, i) => keys.indexOf(k) !== i || isFixed(k));
-  const all = [...fixed.map(k => [k, main[k] ?? '']), ...others.map(x => [x.k, x.v])];
-  const next = Object.fromEntries(all.map(([k, v]) => [k.trim(), v.trim()]).filter(([k, v]) => k && v));
-  const same = JSON.stringify(Object.entries(next).sort()) === JSON.stringify(Object.entries(tags).sort());
-  const made = suggest(next);
-  const set = (id: number, p: { k?: string; v?: string }) => setRows(rows.map(x => (x.id === id ? { ...x, ...p } : x)));
+  const fixed = [type, ...shownFirst.flatMap(([k]) => (lang && TRANSLATED.includes(k) ? [k, `${k}:${lang}`] : [k]))], isFixed = (k: string) => fixed.includes(k.trim());
+  const [main, putMain] = useState<Tags>(() => Object.fromEntries(fixed.map(k => [k, tags[k] ?? ''])));
+  const [rows, putRows] = useState<Row[]>(() => Object.entries(tags).filter(([k]) => !isFixed(k)).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => ({ id: ++rowId, k, v, was: k })));
+  // What is in the fields at this moment, also between two drawings.
+  const now = useRef({ main, rows, tags, onSave, sent: null as Tags | null }); now.current.onSave = onSave;
+  const setMain = (p: Tags) => putMain(now.current.main = { ...now.current.main, ...p }), setRows = (r: Row[]) => putRows(now.current.rows = r);
+  const set = (id: number, p: Partial<Row>) => setRows(now.current.rows.map(x => (x.id === id ? { ...x, ...p } : x)));
+  /** A key that is there already. Only the row where it was typed is wrong. */
+  const twice = (x: Row, all: Row[]) => { const k = x.k.trim(); return !!k && k !== x.was && (isFixed(k) || all.some(y => y !== x && y.k.trim() === k)); };
+  const wanted = () => {
+    const { main, rows, tags } = now.current, kept = rows.filter(x => twice(x, rows) && x.was && tags[x.was]).map(x => [x.was, tags[x.was]]);
+    return Object.fromEntries([...kept, ...Object.entries(main), ...rows.filter(x => !twice(x, rows)).map(x => [x.k, x.v])].map(([k, v]) => [k.trim(), v.trim()]).filter(([k, v]) => k && v)) as Tags;
+  };
+  const commit = () => {
+    const next = wanted(), tags = now.current.sent ?? now.current.tags, d = Object.fromEntries([...Object.keys(tags).filter(k => !next[k]).map(k => [k, null]), ...Object.entries(next).filter(([k, v]) => tags[k] !== v)]);
+    if (!Object.keys(d).length) return;
+    now.current.sent = next;
+    now.current.onSave(d).finally(() => { if (now.current.sent === next) now.current.sent = null; });
+  };
+  const latest = useRef(commit); latest.current = commit;
+  // What a tag changes can move the form, by a warning more or less above it. So when a press of the mouse takes the focus away,
+  // the field counts just before the click, or else what was pressed would slide off from under the pointer.
+  const down = useRef(false);
+  useEffect(() => {
+    const press = () => { down.current = true; }, release = () => { down.current = false; };
+    window.addEventListener('pointerdown', press, true); for (const n of ['pointerup', 'pointercancel']) window.addEventListener(n, release, true);
+    return () => { window.removeEventListener('pointerdown', press, true); for (const n of ['pointerup', 'pointercancel']) window.removeEventListener(n, release, true); };
+  }, []);
+  const leave = () => {
+    if (!down.current) return commit();
+    const go = () => latest.current();
+    window.addEventListener('click', go, { capture: true, once: true });
+    window.addEventListener('pointerup', () => setTimeout(() => { window.removeEventListener('click', go, true); go(); }), { once: true });
+  };
+  // The map can open another route without taking the focus out of the field first.
+  useEffect(() => () => latest.current(), []);
+  const json = JSON.stringify(tags);
+  useLayoutEffect(() => {
+    const { tags: old, main, rows } = now.current;
+    if (old === tags) return;
+    now.current.tags = tags;
+    const moved = (k: string) => (old[k] ?? '') !== (tags[k] ?? ''), idle = (k: string, v: string) => v.trim() === (old[k] ?? '');
+    setMain(Object.fromEntries(fixed.filter(k => moved(k) && idle(k, main[k])).map(k => [k, tags[k] ?? ''])));
+    const left = rows.flatMap((x): Row[] => {
+      const k = x.k.trim();
+      if (k && moved(k) && idle(k, x.v)) return tags[k] ? [{ ...x, v: tags[k], was: k }] : [];
+      if (tags[k] && tags[k] === x.v.trim()) return [{ ...x, was: k }];
+      return [{ ...x, was: tags[x.was] ? x.was : '' }];
+    });
+    const more = Object.keys(tags).filter(k => !isFixed(k) && moved(k) && !left.some(x => x.k.trim() === k || x.was === k));
+    setRows([...left, ...more.map(k => ({ id: ++rowId, k, v: tags[k], was: k }))]);
+  }, [json]);
+  const made = suggest(wanted()), add = useRef<HTMLDivElement>(null);
   const field = (k: string, text: string, id = 'tag-' + k) => (
     <div key={k}><label htmlFor={id} data-tip={k}>{text}</label>
-      {k === type ? <Picker id={id} value={main[type] ?? ''} onChange={v => setMain({ ...main, [type]: v })} options={[...new Set([main[type] ?? '', ...MODES.map(m => m.id)])].map(m => ({ value: m, label: MODES.find(x => x.id === m)?.label ?? (m || 'not set') }))} />
-        : <input id={id} value={main[k] ?? ''} onChange={e => setMain({ ...main, [k]: e.target.value })} />}
-      {k === 'colour' && <input type="color" aria-label="Choose the colour" value={hexOf(main.colour) ?? '#888888'} onChange={e => setMain({ ...main, colour: e.target.value })} />}
-      {k === 'name' && <button type="button" disabled={!made || made === main.name} data-tip={!made ? (whole ? 'Needs a number' : 'Needs From and To') : made === main.name ? 'The name already is what the other fields give' : `Make it from the other fields: ${made}`} onClick={() => setMain({ ...main, name: made })}>Generate</button>}</div>
+      {k === type ? <Picker id={id} value={main[type]} onChange={v => { setMain({ [type]: v }); commit(); }} options={[...new Set([main[type], ...MODES.map(m => m.id)])].map(m => ({ value: m, label: MODES.find(x => x.id === m)?.label ?? (m || 'not set') }))} />
+        : <input id={id} autoComplete="off" value={main[k]} onChange={e => setMain({ [k]: e.target.value })} />}
+      {k === 'colour' && <ColourField value={hexOf(main.colour) ?? '#888888'} onMove={colour => setMain({ colour })} onChoose={commit} />}
+      {k === 'name' && <button type="button" disabled={!made || made === main.name} data-tip={!made ? (whole ? 'Needs a number' : 'Needs From and To') : made === main.name ? 'The name already is what the other fields give' : `Make it from the other fields: ${made}`} onClick={() => { setMain({ name: made }); commit(); }}>Generate</button>}</div>
   );
   return (
-    <form className="tagedit" onSubmit={e => { e.preventDefault(); if (!dup && !same) onSave(next); }}>
+    <form className="tagedit" autoComplete="off" onSubmit={e => e.preventDefault()} onBlur={e => { if (e.target instanceof HTMLInputElement) leave(); }}
+      onKeyDown={e => { if (e.key === 'Enter' && !e.defaultPrevented && e.target instanceof HTMLInputElement) { e.preventDefault(); commit(); } }}>
       <div className="main-tags">
         {field(type, 'Type')}
         {shownFirst.flatMap(([k, text]) => [field(k, text), ...(lang && TRANSLATED.includes(k) ? [field(`${k}:${lang}`, `${text}, ${languageName(lang)}`)] : [])])}
       </div>
       <h3>Other tags</h3>
-      {others.map(({ id, k, v }) => <div key={id}><Suggest label="Key" options={SUGGESTED} value={k} onChange={k => set(id, { k })} /><input aria-label={`Value of ${k}`} value={v} onChange={e => set(id, { v: e.target.value })} /><button type="button" className="quiet icon" aria-label={`Remove ${k}`} onClick={() => setRows(rows.filter(x => x.id !== id))}>{CROSS}</button></div>)}
-      <div className="row"><button type="button" onClick={() => setRows([...rows, { id: Math.max(0, ...rows.map(x => x.id)) + 1, k: '', v: '', was: '' }])}>Add tag</button><span className="grow" />{dup && <small className="bad">“{dup}” appears twice</small>}<button className="main" disabled={same || !!dup}>Apply</button></div>
+      {rows.map(x => { const bad = twice(x, rows); return <div key={x.id} ref={x === rows.at(-1) ? add : undefined} className={bad ? 'twice' : undefined}><Suggest label="Key" options={SUGGESTED} value={x.k} onChange={k => set(x.id, { k })} /><input aria-label={`Value of ${x.k}`} value={x.v} onChange={e => set(x.id, { v: e.target.value })} /><button type="button" className="quiet icon" aria-label={`Remove ${x.k}`} onClick={() => { setRows(now.current.rows.filter(y => y.id !== x.id)); commit(); }}>{CROSS}</button>{bad && <small className="bad" role="alert">“{x.k.trim()}” is there already. Change or remove one of them</small>}</div>; })}
+      <div className="row"><button type="button" onClick={() => { flushSync(() => setRows([...now.current.rows, { id: ++rowId, k: '', v: '', was: '' }])); add.current?.querySelector('input')?.focus(); }}>Add tag</button></div>
     </form>
   );
 }

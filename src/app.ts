@@ -85,6 +85,9 @@ export class App {
   stopEdit: { type: OsmElement['type']; id: number; at: LonLat; made?: boolean } | null = null;
   area: Area | null = null;
   leftHand = false;
+  /** Satellite imagery under the routes, in place of the OSM map. */
+  imagery = store.get<boolean>('imagery') ?? false;
+  setImagery(on: boolean) { this.imagery = on; store.set('imagery', on); this.emit(); }
   /** Language of the names shown, '' for the local one. */
   lang = '';
   selected: number | null = null;
@@ -421,14 +424,16 @@ export class App {
     if (this.isFresh(m.id)) return;
     try { const got = await this.backend.current({ relations: [m.id] }); if (ds === this.ds) ds.load(got, 'api'); this.emit(); } catch { /* read again before the first change */ }
   }
-  setLineTags(tags: Tags) { const id = this.line!.id; return this.edit([id], 'Edit tags of the line', tx => tx.tags('relation', id, () => tags)); }
   async syncLine(master: number, chosen: Record<string, string>) {
     this.dialog = null;
     const m = this.ds.relation(master), n = Object.keys(chosen).length;
     if (!m || (await this.edit([master, ...variantsOf(this.ds, m).map(r => r.id)], 'Sync tags of the line', tx => { syncTags(tx, master, chosen); return true; })) === undefined) return;
     this.say(`${n} ${n === 1 ? 'tag is' : 'tags are'} the same on the whole line now`);
   }
+  /** Where changes are saved, only someone who is logged in can make them. The sample town needs no login, and the main OSM data has none while saving there is off. */
+  get mayEdit() { return this.backend.name === 'demo' || !this.canSave || !!this.user; }
   setEditing(on: boolean) {
+    if (on && !this.mayEdit) return;
     if (!on && this.rest) return void this.say('Join the old route, end it, or cancel rerouting first');
     this.editId = on ? this.selected : null;
     if (!on) { this.leaveTool(); this.chosen = new Set(); }
@@ -437,6 +442,7 @@ export class App {
   }
   /** Opens a route to look at, or with `edit` to change it. The one being edited stays so when it is opened again. */
   async open(id: number | null, zoom = false, edit = false) {
+    if (!this.mayEdit) edit = false;
     if (id !== this.selected) this.dropBlank();
     if (edit) this.editId = id; else if (this.editId !== id) this.editId = null;
     this.selected = id; this.member = null; this.chosen = new Set(); this.hover = null; this.onLine = false; this.stopEdit = null;
@@ -531,12 +537,14 @@ export class App {
   /** All edits go through here: fresh data first, then one undoable step. */
   private async edit<T>(ids: number[], label: string, fn: (tx: Tx) => T, join = false): Promise<T | undefined> {
     this.retry('edit');
+    if (!this.mayEdit) { this.say('Log in to edit', 'error', 'edit'); return undefined; }
     if (!(await this.refresh(ids))) return undefined;
     const before = this.ds.edits;
     let whole: OsmWay[] = [];
     try {
       // While a route is being rerouted, its old shape is still to be decided about.
       const out = this.ds.change(label, tx => { const x = fn(tx); if (!rerouted(tx.ds).length) whole = undoSplits(tx, before); return x; }, join);
+      if (this.imagery) store.set('imagery-used', true);
       if (whole.length) { this.member = null; this.say(`${whole.length === 1 ? wholeRoad(whole[0].tags) : `${whole.length} roads are`} whole again, because no route uses only a part`); }
       this.clampSelection(); this.replan(); this.saveDraft(); this.emit(); return out; }
     catch (e) { this.say((e as Error).message, 'error', 'edit'); return undefined; }
@@ -568,7 +576,11 @@ export class App {
   }
 
   // ---- Editing one route --------------------------------------------------
-  setTags(tags: Tags) { const id = this.selected!; return this.edit([id], 'Edit tags', tx => tx.tags('relation', id, () => tags)); }
+  /** Only these tags of a route or line change, null takes one away. Whatever someone else has changed meanwhile stays. */
+  async changeTags(id: number, by: Record<string, string | null>) {
+    if (!this.ds.relation(id)) return;
+    await this.edit([id], this.line?.id === id ? 'Edit tags of the line' : 'Edit tags', tx => { if (tx.ds.relation(id)) tx.tags('relation', id, t => Object.fromEntries(Object.entries({ ...t, ...by }).filter((e): e is [string, string] => e[1] !== null))); });
+  }
   fix(i: Issue) { const id = this.selected!; return this.edit([id], i.fix!.label, tx => { const now = validateRoute(tx.ds, tx.ds.relation(id)!).find(x => x.code === i.code && x.fix); now?.fix!.run(tx); this.suitsNext = true; }); }
   setRole(i: number, role: string) { const id = this.selected!; return this.edit([id], 'Change role', tx => tx.members(id, ms => ms.map((m, k) => (k === i ? { ...m, role } : m)))); }
   remove(ix: number[]) { const id = this.selected!; this.member = null; this.chosen = new Set(); return this.edit([id], ix.length > 1 ? `Remove ${ix.length} members` : 'Remove member', tx => removeMembers(tx, id, new Set(ix))); }
@@ -775,6 +787,16 @@ export class App {
     const { side, at } = l.place, [a, b] = l.points;
     return side === 'none' ? (b === undefined ? null : [a, b]) : a === undefined ? null : side === 'end' ? [at!, a] : [a, at!];
   }
+  /** Whether ending on the roundabout is one of the choices. */
+  get loopStays() { const l = this.loop; return !!l && l.place.round && l.place.side !== 'none' && !l.pointing && !l.points.length; }
+  /** The key after those of the roads, for ending on the loop itself, and its middle, where the map shows it. */
+  stayTip(): { key: string; at: LonLat } | null {
+    const v = this.drive, to = v && this.driveLoop(), w = this.loopStays ? this.loop!.place.way : to?.way;
+    if (w === undefined) return null;
+    const n = (v ? v.choices.filter(c => !c.uturn) : this.loopChoices()).length + 1, nodes = to && !to.whole ? [to.from, ...this.driving().d.ringPoints(to.from).keys()] : this.ds.way(w)!.nodes;
+    const c = coordsOf(this.ds, nodes), mid = (k: 0 | 1) => (Math.min(...c.map(p => p[k])) + Math.max(...c.map(p => p[k]))) / 2;
+    return n < 10 ? { key: String(n), at: [mid(0), mid(1)] } : null;
+  }
   /** The route starts or ends on the roundabout itself. */
   loopStay() { if (this.loop && !this.loop.busy) { this.loop.pointing = true; this.emit(); } }
   loopBack() {
@@ -934,6 +956,7 @@ export class App {
    * there by keyboard. The number, type and the rest are filled in in the panel, whenever that suits.
    */
   async newRoute(from?: { type: OsmElement['type']; id: number; at: LonLat }) {
+    if (!this.mayEdit) return;
     if (from) this.suit(from.type, from.id); else this.startMode = 'bus';
     const t = from && this.ds.get(keyOf(from.type, from.id))?.tags;
     const stop: Member | null = !from || (from.type === 'way' && !isPlatformTags(t)) ? null : { type: from.type, ref: from.id, role: isStopTags(t) && !isPlatformTags(t) ? 'stop' : 'platform' };
@@ -1565,7 +1588,8 @@ export class App {
     } catch (e) { this.leaving = false; this.say((e as Error).message, 'error', 'login'); }
     this.emit();
   }
-  logout() { signOut(this.settings); this.user = null; this.emit(); }
+  /** The changes stay, and can be worked on again after the next login. */
+  logout() { signOut(this.settings); this.user = null; if (!this.mayEdit) { this.leaveTool(); this.editId = null; this.stopEdit = null; this.offer = null; this.chosen = new Set(); this.checked = new Set(); } this.emit(); }
   /** False while the server is for viewing only. */
   get canSave() { return this.backend.name === 'demo' || canSave(this.settings.server); }
   get profile() { return `${SERVERS[this.settings.server].web}/user/${encodeURIComponent(this.user?.name ?? '')}`; }
@@ -1627,7 +1651,7 @@ export class App {
       if (!this.changes) { this.dialog = null; this.clampSelection(); this.say('Nothing is left to save: someone else has already made the same changes'); return null; }
       this.busy = 'Saving to OSM'; this.emit();
       if (this.backend instanceof DemoBackend) return this.backend.accept(this.ds.edits);
-      return this.backend.upload(c => toOsc(this.ds, c), { created_by: 'TREdi 0.1', comment, source, imagery_used: '', locale: navigator.language }, signedFetch(this.settings))
+      return this.backend.upload(c => toOsc(this.ds, c), { created_by: 'TREdi 0.1', comment, source, imagery_used: store.get('imagery-used') ? 'Esri World Imagery' : '', locale: navigator.language }, signedFetch(this.settings))
         .catch(e => { if (e instanceof LostAnswer) this.unsure = { changeset: e.changeset, mark: this.mark() }; throw e instanceof HttpError && e.status === 401 ? new Error('Your sign-in has expired. Sign in again; your changes are kept') : e instanceof HttpError && e.status === 409 ? new Error('Someone changed the same data just now. Press Save again to merge') : e; });
     });
     if (!result) return;
@@ -1638,7 +1662,7 @@ export class App {
     if (this.editId !== null) this.editId = real(this.editId);
     if (this.selected !== null) this.selected = real(this.selected);
     this.clampSelection(); this.suited = null;
-    this.dialog = null; this.lastChangeset = String(result.changeset);
+    this.dialog = null; this.lastChangeset = String(result.changeset); store.set('imagery-used', null);
     this.saveDraft();
     this.say(this.backend.name === 'demo' ? 'Saved in this sample only. Nothing was sent to OSM' : `Saved as changeset ${result.changeset}`);
   }

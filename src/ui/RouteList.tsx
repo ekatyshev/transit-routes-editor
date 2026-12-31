@@ -13,7 +13,7 @@ import { Actions, Edited, onHold, RouteItem } from './RouteItem';
 /** `covered`: another panel lies over it, so it must not take the keyboard. It stays in place to keep its scroll position. */
 export function RouteList({ app, covered }: { app: App; covered: boolean }) {
   // With hundreds of routes this takes a while, so it is drawn again only when something it shows has changed, not each time the map moves.
-  return <List app={app} covered={covered} of={[app.backend, app.routes(), app.checked, app.selected, app.onLine, app.modes, app.query, app.onlyIssues, app.showMaybe, app.judged, app.lang, app.area, app.loadedView]} />;
+  return <List app={app} covered={covered} of={[app.backend, app.routes(), app.checked, app.selected, app.onLine, app.modes, app.query, app.onlyIssues, app.showMaybe, app.judged, app.lang, app.area, app.loadedView, app.mayEdit]} />;
 }
 const SEARCH = icon('M13.500 8.500a5 5 0 1 1-10 0 5 5 0 0 1 10 0ZM12.200 12.200l4.300 4.300'), FUNNEL = icon('M3 5h14M5.500 10h9M8 15h4');
 type ListProps = { app: App; covered: boolean; of: unknown[] };
@@ -56,9 +56,9 @@ const List = memo(function List({ app, covered }: ListProps) {
           <label><input type="checkbox" checked={app.onlyIssues} onChange={e => app.set({ onlyIssues: e.target.checked })} />Only with problems</label>
         </div>}
       </section>
-      <div className="new"><button className="main" data-tip="Create new route" data-key="Shift + N" onClick={() => app.newRoute()}>Create new route</button></div>
+      {app.mayEdit && <div className="new"><button className="main" data-tip="Create new route" data-key="Shift + N" onClick={() => app.newRoute()}>Create new route</button></div>}
       <div className="row head">
-        <label><input type="checkbox" checked={all} disabled={!rows.length} onChange={() => app.checkAll(all ? [] : rows.map(r => r.id))} />{app.checked.size ? `${app.checked.size} selected` : count(groups.length, 'route')}</label>
+        <label>{app.mayEdit && <input type="checkbox" checked={all} disabled={!rows.length} onChange={() => app.checkAll(all ? [] : rows.map(r => r.id))} />}{app.checked.size ? `${app.checked.size} selected` : count(groups.length, 'route')}</label>
         <span className="grow" />
         {app.checked.size > 0 && <button className="ghost" data-tip="Edit selected" data-key="Shift + E" onClick={() => app.set({ dialog: { kind: 'bulk' } })}>Edit selected</button>}
       </div>
@@ -80,8 +80,8 @@ function Line({ app, master, items }: { app: App; master: OsmRelation; items: Os
   const latest = useRef(check); latest.current = check;
   const hold = useRef(onHold(() => latest.current())), id = (current ?? items[0]).id;
   return (
-    <div className={'item line' + (current ? ' on' : '')} onMouseEnter={() => app.set({ hover: items.map(r => r.id) })} onMouseLeave={() => app.set({ hover: null })} {...hold.current}>
-      <input type="checkbox" aria-label={`Select all variants of ${name}`} checked={on === items.length} ref={e => { if (e) e.indeterminate = on > 0 && on < items.length; }} onChange={check} />
+    <div className={'item line' + (current ? ' on' : '')} onMouseEnter={() => app.set({ hover: items.map(r => r.id) })} onMouseLeave={() => app.set({ hover: null })} {...(app.mayEdit && hold.current)}>
+      {app.mayEdit && <input type="checkbox" aria-label={`Select all variants of ${name}`} checked={on === items.length} ref={e => { if (e) e.indeterminate = on > 0 && on < items.length; }} onChange={check} />}
       <button aria-current={!!current || undefined} onClick={() => app.open(id, true)}>
         <Badge r={modeOf(master.tags).id === 'other' ? { ...master, tags: { ...master.tags, route_master: items[0].tags?.route ?? '' } } : master} />
         <span className="t" data-tip={title}>{name}</span>

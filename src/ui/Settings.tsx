@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import type { App } from '../app';
 import { MODES } from '../model/modes';
@@ -12,15 +12,25 @@ import { Field, MultiSwitch, Picker } from './Picker';
 
 type Set = (s: Settings) => void;
 export function SettingsForm({ app, close }: { app: App; close: () => void }) {
-  const [s, set] = useState<Settings>(app.settings), [left, setLeft] = useState(app.leftHand), [tab, setTab] = useState<'general' | 'routes' | 'validation'>('general');
+  const [s, set] = useState<Settings>(app.settings), [left, setLeft] = useState(app.leftHand), [tab, setTab] = useState<'general' | 'routes' | 'validation' | 'about'>('general');
   const save = () => { app.set({ leftHand: left }); app.saveSettings({ ...s, overpass: s.overpass.map(x => x.trim()).filter(Boolean), names: s.names?.some(r => r.template.trim()) ? s.names.filter(r => r.template.trim()) : null }); };
   return (
     <Modal wide title="Settings" onClose={close} foot={<><button className="ghost" onClick={() => app.set({ dialog: { kind: 'keys' } })}>Hotkeys</button><span className="grow" /><button onClick={close}>Cancel</button><button className="main" onClick={save}>Save settings</button></>}>
-      <div className="tabs" role="tablist">{([['general', 'General'], ['routes', 'Routes'], ['validation', 'Validation']] as const).map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{t}</button>)}</div>
-      <div className="tab-body" role="tabpanel">{tab === 'general' ? <General app={app} s={s} set={set} /> : tab === 'validation' ? <Validation s={s} set={set} /> : <Routes app={app} s={s} set={set} left={left} setLeft={setLeft} />}</div>
+      <div className="tabs" role="tablist">{([['general', 'General'], ['routes', 'Routes'], ['validation', 'Validation'], ['about', 'About']] as const).map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{t}</button>)}</div>
+      <div className="tab-body" role="tabpanel">{tab === 'general' ? <General app={app} s={s} set={set} /> : tab === 'about' ? <About /> : tab === 'validation' ? <Validation s={s} set={set} /> : <Routes app={app} s={s} set={set} left={left} setLeft={setLeft} />}</div>
     </Modal>
   );
 }
+
+const REPO = 'https://github.com/ekatyshev/transit-routes-editor';
+const Out = ({ to, children }: { to: string; children: ReactNode }) => <a href={to} target="_blank" rel="noreferrer">{children}</a>;
+const About = () => <div className="about">
+  <p><b>TREdi</b> is an editor for public transport routes in OpenStreetMap. It shows the routes that exist, finds problems in them, and helps to fix them and to add new ones.</p>
+  <p>Made by Evgeny, <Out to="https://ekatyshev.com">ekatyshev.com</Out></p>
+  <p><Out to={`${REPO}/issues/new?template=problem.yml`}>Report a problem</Out></p>
+  <p><Out to={REPO}>Source code on GitHub</Out></p>
+  <p><small>Map data © <Out to="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</Out>. Satellite imagery by <Out to="https://wiki.openstreetmap.org/wiki/Esri">Esri</Out>.</small></p>
+</div>;
 
 const Validation = ({ s, set }: { s: Settings; set: Set }) => <>
   <label className="check"><input type="checkbox" checked={s.maybe !== false} onChange={e => set({ ...s, maybe: e.target.checked })} />Show possible issues</label>

@@ -31,6 +31,7 @@ The editor does not use the UUI library. It follows its look in `src/ui/style.cs
 | Actions behind a "More" button or a right click | DropdownMenu |
 | Something is wrong here, and it stays | Alert |
 | Something has just happened | NotificationCard |
+| A field to fill in, without a window around it | Counts when it is left, no button to apply |
 | How many | CountIndicator |
 | A button hides a choice that is on, such as a filter | Small yellow dot in its top right corner |
 | Rows that can be put in another order | Handle of six dots before the row, as in UUI's DragHandle |

@@ -13,7 +13,7 @@ export const keyText = (key: string) => (MAC ? key.replace('Ctrl', '⌘').replac
 export const HOTKEYS: [group: string, keys: [key: string, name: string][]][] = [
   ['Anywhere', [
     ['/', 'Filter routes'], ['T', 'Route types'], ['S', 'Show routes in this area'], ['Shift + N', 'Create new route'], ['N', 'Pick a stop or road on the map'], ['Shift + E', 'Edit the ticked routes'],
-    ['Ctrl + Z', 'Undo'], ['Ctrl + Shift + Z', 'Redo'], ['Ctrl + Enter', 'Review changes'], ['L', 'Language of names'], ['Ctrl + ,', 'Settings'], ['Esc', 'One step back, or close'], ['?', 'This list'],
+    ['Ctrl + Z', 'Undo'], ['Ctrl + Shift + Z', 'Redo'], ['Ctrl + Enter', 'Review changes'], ['L', 'Language of names'], ['I', 'Satellite imagery'], ['Ctrl + ,', 'Settings'], ['Esc', 'One step back, or close'], ['?', 'This list'],
   ]],
   ['With a route open', [
     ['Ctrl + E', 'Edit'], ['Ctrl + S', 'Done'], ['[', 'Previous tab'], [']', 'Next tab'], ['Z', 'Zoom to the route'], ['O', 'Create the opposite direction'], ['D', 'Duplicate as a new variant'],
@@ -28,6 +28,8 @@ export const HOTKEYS: [group: string, keys: [key: string, name: string][]][] = [
 ];
 
 const NAMES: Record<string, string> = { Slash: '/', Comma: ',', BracketLeft: '[', BracketRight: ']', Enter: 'Enter', NumpadEnter: 'Enter', ArrowUp: '↑', ArrowDown: '↓' };
+/** A tag counts when its field is left, so a key that does more than write leaves it first. */
+export const leaveField = () => { const at = document.activeElement as HTMLElement | null; if (at?.closest('form.tagedit')) at.blur(); };
 function nameOf(e: KeyboardEvent): string {
   if (e.key === '?' || (e.code === 'Slash' && e.shiftKey)) return '?';
   const key = e.key === '/' ? '/' : e.code.match(/^Key([A-Z])$/)?.[1] ?? NAMES[e.code];
@@ -43,7 +45,7 @@ export function press(app: App, e: KeyboardEvent): boolean {
   if (document.querySelector('.menu:popover-open, .options, .context')) return false;
   const menu = document.querySelector('.more');
   const el = [...(menu ?? document).querySelectorAll<HTMLButtonElement | HTMLInputElement>('[data-key]')].find(x => x.dataset.key === key && !x.disabled && !x.closest('[inert]') && x.getClientRects().length > 0);
-  const open = !menu && app.route && !app.rest && !app.onLine;
+  const open = !menu && app.route && !app.rest && !app.onLine && app.mayEdit;
   const f = el ? () => (el instanceof HTMLInputElement ? (el.focus(), el.select()) : el.click())
     : menu ? undefined
     : key === '?' ? () => app.set({ dialog: { kind: 'keys' } })
@@ -57,6 +59,6 @@ export function press(app: App, e: KeyboardEvent): boolean {
     : undefined;
   if (!f) return false;
   e.preventDefault();
-  if (!e.repeat || e.altKey) f();
+  if (!e.repeat || e.altKey) { if (key.startsWith('Ctrl')) leaveField(); f(); }
   return true;
 }
