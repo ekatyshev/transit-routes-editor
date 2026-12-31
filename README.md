@@ -56,7 +56,8 @@ Issues are red when something in the relation is certainly wrong, such as a gap 
 
 Where a route turns off partway along a road, the Ways tab offers "Split there", which keeps only the part that is driven.
 "Split…" on any way lets you choose the point yourself. Routes, areas and boundaries keep all parts in order;
-turn restrictions and similar relations keep the part at their junction.
+turn restrictions, destination signs and similar relations keep the part at their junction, also when the junction itself is not a member.
+If a rule sits in the middle of the road and nothing tells which part it is for, you are told before splitting.
 
 ## Drawing a route from the keyboard
 
@@ -132,7 +133,8 @@ A private repository needs a paid GitHub plan for this, and the variable `PUBLIS
 ## How it works
 
 - **Finding** uses Overpass. It can lag, so **editing** always starts from the current version in the OSM API, and
-  versions are compared again just before saving. Changes by others are merged; you are asked only when both sides changed the same thing.
+  versions are compared again just before saving. Changes by others are merged; you are asked only when both sides changed the same thing. A road split here follows its new shape.
+- **When OSM does not answer an upload**, the next save first looks whether it has arrived, so nothing is added twice.
 - **Checks advise, they do not block.** Only what the OSM API refuses (empty tags, values over 255 characters) stops a save.
 - **Splitting a road** downloads every relation that uses it first and keeps their member order and turn restrictions intact.
 - **Unsaved changes** are kept in the browser and restored on the next visit.
@@ -142,6 +144,7 @@ A private repository needs a paid GitHub plan for this, and the variable `PUBLIS
 | `src/osm` | Data store with undo, OSM and Overpass access, conflict merging, change files |
 | `src/model` | Member classification, route tracing, checks and fixes, routing, splitting, creating routes |
 | `src/ui` | Map and panels |
+| `src/ui/tokens.css` | Every colour by its name, listed in [docs/colours.md](docs/colours.md) |
 | `src/sandbox` | Copying data to the practice server |
 | `src/demo` | The sample town |
 | `docs/uui.md` | Index of the UUI design system, whose look the editor follows |

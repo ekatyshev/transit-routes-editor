@@ -1,4 +1,4 @@
-import type { Dataset, Tx } from '../osm/dataset';
+import { Dataset, type Tx } from '../osm/dataset';
 import type { LonLat, Member, OsmRelation, OsmWay } from '../osm/types';
 import { bearing, dist, lineLength } from './geo';
 import { isClosed, onewayFor } from './trace';
@@ -31,15 +31,16 @@ export function splitWay(tx: Tx, wayId: number, at: number[]): number[] {
   return ids;
 }
 
-/** Junction-like relations: a road there means "arriving from" or "leaving to", not a stretch that is covered. */
-const isTurn = (ms: Member[]) => ms.some(m => m.role === 'from' || m.role === 'to') && ms.some(m => m.role === 'via' || m.role === 'intersection');
+const isVia = (m: Member) => m.role === 'via' || m.role === 'intersection';
+/** Junction-like relations: a road there means "arriving from" or "leaving to", not a stretch that is covered. The junction itself is not always a member. */
+const isTurn = (ms: Member[]) => ms.some(m => m.type === 'way' && (m.role === 'from' || m.role === 'to')) && (ms.some(m => m.type === 'node') || ms.some(isVia) || (ms.some(m => m.role === 'from') && ms.some(m => m.role === 'to')));
 
 /** `old` is the way as it was before the split; `ids` are its pieces in the old node order. */
 export function repairRelation(tx: Tx, r: OsmRelation, old: OsmWay, ids: number[]) {
   const ds = tx.ds;
   tx.members(r.id, ms => {
     if (!ms.some(m => m.type === 'way' && m.ref === old.id)) return ms;
-    return isTurn(ms) ? turnMembers(ds, r, ms, old, ids) : lineMembers(ds, ms, old, ids);
+    return isTurn(ms) ? turnMembers(ds, r, ms, old, ids, () => tx.unsure?.add(r.id)) : lineMembers(ds, ms, old, ids);
   });
 }
 
@@ -82,16 +83,32 @@ function touching(ds: Dataset, ms: Member[], ways: number[], k: number, step: 1 
   return bf === bl ? null : bf ? lastOf(old) : firstOf(old);
 }
 
-function turnMembers(ds: Dataset, r: OsmRelation, ms: Member[], old: OsmWay, ids: number[]): Member[] {
+/** The points where the turn happens. A via road counts with both its ends, using its shape from before the split. */
+function junctionOf(ds: Dataset, ms: Member[], old: OsmWay): Set<number> {
+  const via = ms.filter(isVia).flatMap(m => (m.type === 'node' ? [m.ref] : m.type === 'way' ? endsOf(m.ref === old.id ? old : ds.way(m.ref)) : []));
+  if (ms.some(isVia)) return new Set(via);
+  // Destination signs may leave the junction out. Then it is where "from" and "to" meet.
+  const nodes = (role: string) => new Set(ms.filter(m => m.role === role).flatMap(m => (m.type === 'node' ? [m.ref] : m.type === 'way' ? (m.ref === old.id ? old : ds.way(m.ref))?.nodes ?? [] : [])));
+  const from = nodes('from'), to = nodes('to'), meet = new Set([...from].filter(n => to.has(n)));
+  // A point listed under any other role, or none, tells which of several shared points is meant.
+  const named = ms.filter(m => m.type === 'node' && meet.has(m.ref)).map(m => m.ref);
+  if (named.length) return new Set(named);
+  if (meet.size) return meet;
+  const own = ms.some(m => m.role === 'from' && m.type === 'way' && m.ref === old.id);
+  const other = own ? to : from; // they do not touch: the part nearest to the other road, or else to the sign
+  return other.size ? other : new Set(ms.flatMap(m => (m.type === 'node' ? [m.ref] : [])));
+}
+
+function turnMembers(ds: Dataset, r: OsmRelation, ms: Member[], old: OsmWay, ids: number[], unsure = () => {}): Member[] {
   const isOld = (m: Member) => m.type === 'way' && m.ref === old.id;
-  const isVia = (m: Member) => m.role === 'via' || m.role === 'intersection';
-  // Where the turn happens. A via road counts with both its ends, using its shape from before the split.
-  const via = new Set(ms.filter(isVia).flatMap(m => (m.type === 'node' ? [m.ref] : m.type === 'way' ? endsOf(isOld(m) ? old : ds.way(m.ref)) : [])));
+  const via = junctionOf(ds, ms, old);
   const pieceFor = (m: Member): number => {
     const hits = ids.filter(id => endsOf(ds.way(id)).some(n => via.has(n)));
     if (hits.length === 1) return hits[0];
     if (!hits.length) return nearest(ds, ids, via) ?? old.id;
-    return bestFit(ds, r, ms, m, hits, via) ?? (hits.includes(old.id) ? old.id : hits[0]);
+    const best = bestFit(ds, r, ms, m, hits, via);
+    if (best === null) unsure();
+    return best ?? (hits.includes(old.id) ? old.id : hits[0]);
   };
   const viaRoads = ms.filter(m => isVia(m) && m.type === 'way');
   return ms.flatMap(m => {
@@ -148,6 +165,14 @@ function bestFit(ds: Dataset, r: OsmRelation, ms: Member[], m: Member, hits: num
     if (s < score) { score = s; best = id; }
   }
   return best;
+}
+
+/** Turn rules in the middle of a road that is about to be cut exactly there, where nothing tells which part they were written for. */
+export function unsureTurns(ds: Dataset, cuts: Map<number, number[]>): number[] {
+  const trial = new Dataset(), found = new Set<number>();
+  trial.base = ds.base; trial.edits = ds.edits;
+  try { trial.change('', tx => { tx.unsure = found; for (const [w, at] of cuts) splitWay(tx, w, at); }); } catch { /* the real split reports it */ }
+  return [...found];
 }
 
 /**

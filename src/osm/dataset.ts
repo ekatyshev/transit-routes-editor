@@ -126,10 +126,17 @@ export class Dataset {
   }
   undo() { const s = this.past.pop(); if (s) { this.edits = s.before; this.shapeChanged(s.before, s.after); this.future.push(s); this.touch(); } return s?.label; }
   redo() { const s = this.future.pop(); if (s) { this.edits = s.after; this.shapeChanged(s.before, s.after); this.past.push(s); this.touch(); } return s?.label; }
+  /** Everything was saved, but the ids and versions it got are not known. What was changed has to be read again. */
+  forgetEdits() {
+    for (const k of this.edits.keys()) { this.base.delete(k); this.fresh.delete(k); }
+    this.edits = new Map(); this.origins.clear(); this.splitSeen.clear(); this.parentsKnown.clear(); this.clearHistory(); this.geoRev++; this.touch();
+  }
   clearHistory() { this.past = []; this.future = []; }
 }
 
 export class Tx {
+  /** Collects turn rules that a split could not place for certain. */
+  unsure?: Set<number>;
   constructor(public ds: Dataset) {}
   put(el: OsmElement) { this.ds.edits.set(elKey(el), el); this.ds.touch(); }
   create(el: { type: 'node'; lat: number; lon: number; tags: Tags } | { type: 'way'; nodes: number[]; tags: Tags } | { type: 'relation'; members: OsmRelation['members']; tags: Tags }): number {

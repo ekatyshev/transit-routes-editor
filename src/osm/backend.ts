@@ -32,6 +32,8 @@ export const SERVERS = {
   sandbox: { api: 'https://master.apis.dev.openstreetmap.org', web: 'https://master.apis.dev.openstreetmap.org' },
 };
 export class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
+/** The upload was sent but its answer never came, so it may or may not be in OSM. */
+export class LostAnswer extends Error { constructor(public changeset: number) { super(`OSM did not confirm changeset ${changeset}. Your changes are kept. Press Save again: whether they have arrived is checked first`); } }
 /** A signed request; supplied by the sign-in code so that this file has no opinion on OAuth. */
 export type SignedFetch = (path: string, init: { method: string; body?: string }) => Promise<Response>;
 
@@ -58,6 +60,8 @@ export interface Backend {
   /** The ways a point is part of. */
   waysOf(node: number): Promise<Incoming[]>;
   upload(osc: (changeset: number) => string, tags: Record<string, string>, signed: SignedFetch): Promise<{ changeset: number; rows: DiffRow[] }>;
+  /** Whether anything was saved in a changeset. An upload is saved as a whole or not at all. */
+  arrived?(changeset: number): Promise<boolean>;
 }
 
 const chunk = <T,>(a: T[], n: number) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n));
@@ -216,16 +220,17 @@ export class LiveBackend implements Backend {
       return text;
     };
     const changeset = Number(await send('/changeset/create', 'PUT', changesetXml(tags)));
-    let rows: DiffRow[];
-    try { rows = parseDiff(await send(`/changeset/${changeset}/upload`, 'POST', osc(changeset))); }
+    let rows: DiffRow[], sent = false;
+    try { const body = osc(changeset); sent = true; rows = parseDiff(await send(`/changeset/${changeset}/upload`, 'POST', body)); }
     catch (e) {
-      if (!(e instanceof HttpError)) throw new Error(`The connection dropped while saving. The upload may have gone through: check changeset ${changeset} on OSM before trying again`);
       await send(`/changeset/${changeset}/close`, 'PUT').catch(() => {});
-      throw e;
+      // A refusal is certain. A dropped connection or a server that gave up waiting says nothing about the data.
+      throw sent && !(e instanceof HttpError && e.status < 500) ? new LostAnswer(changeset) : e;
     }
     await send(`/changeset/${changeset}/close`, 'PUT').catch(() => {}); // OSM closes it by itself after an hour
     return { changeset, rows };
   }
+  async arrived(changeset: number) { return (await this.get(`/changeset/${changeset}.json`)).changeset.changes_count > 0; }
 }
 const toArea = (x: any): Area => ({
   id: x.osm_id, name: x.name || x.display_name.split(',')[0], detail: x.display_name,

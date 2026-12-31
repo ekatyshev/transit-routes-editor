@@ -9,6 +9,7 @@ import { unevenTags, variantsOf } from '../model/sync';
 import { dist } from '../model/geo';
 import { sameMembers } from '../osm/dataset';
 import { describeChanges } from '../osm/describe';
+import { mustUnsplit } from '../osm/merge';
 import { summarise } from '../osm/osc';
 import { elKey, type OsmElement, type Tags } from '../osm/types';
 import { label } from './lang';
@@ -31,6 +32,7 @@ export function Dialogs({ app }: { app: App }) {
       // Beside the map, not over it: the roads are marked there.
       <Modal side title={`Split ${count(d.roads.length, 'road')}?`} onClose={() => d.answer(false)} foot={<><button onClick={() => d.answer(false)}>Cancel</button>{/* Enter goes on; Space does not, as it is pressed over and over while drawing. */}<button className="main" data-first="" onKeyUp={e => { if (e.key === ' ') e.preventDefault(); }} onClick={() => d.answer(true)}>Split and continue</button></>}>
         <ul className="plain">{d.roads.map(r => <li key={r.way}><b>{r.name}</b>{r.cuts.some(c => c.cross) && <span>at {[...new Set(r.cuts.map(c => c.cross).filter(Boolean))].join(' and ')}</span>}<small>{r.uses ? `used by ${r.uses}` : 'not used by any relation'}</small></li>)}</ul>
+        {d.roads.some(r => r.unsure.length) && <div className="note bad"><b>Check afterwards</b><span>The split goes through a junction where nothing tells which part of the road a turn rule is for. It stays on one of them: {[...new Map(d.roads.flatMap(r => r.unsure).map(u => [u.id, u])).values()].map((u, i) => <span key={u.id}>{i > 0 && ', '}{u.rule} (relation {u.id})</span>)}.</span></div>}
         <p>{d.turns ? `The route turns on to or off ${d.roads.length === 1 ? 'this road' : 'these roads'} partway, at the yellow ${d.roads.flatMap(r => r.cuts).length === 1 ? 'point' : 'points'} on the map. Splitting there lets it use only the part it needs. ` : 'It is split at the yellow point on the map. '}Routes, areas and boundaries on the road keep both parts, and a turn restriction keeps the part at its junction.</p>
       </Modal>
     );
@@ -81,7 +83,7 @@ function Conflicts({ app, d, close }: { app: App; d: Extract<Dialog, { kind: 'co
       <p>Everything that did not overlap has been merged. Choose which version to keep for the rest.</p>
       {d.list.map(c => { const e = (c.mine ?? c.theirs)!; return (
         <div className="note" key={c.key}><b>{title(e)}</b><p>{c.reasons.join(', ')}{c.theirs?.user && `. Last edited by ${c.theirs.user}`}</p>
-          <div className="row">{c.theirs && <button onClick={() => app.settle(c, 'mine')}>Keep mine</button>}<button onClick={() => app.settle(c, 'theirs')}>{c.theirs ? 'Take theirs' : 'Drop my change'}</button></div></div>); })}
+          <div className="row">{c.theirs && !mustUnsplit(c) && <button onClick={() => app.settle(c, 'mine')}>Keep mine</button>}<button onClick={() => app.settle(c, 'theirs')}>{!c.theirs ? 'Drop my change' : mustUnsplit(c) ? 'Undo my split' : 'Take theirs'}</button></div></div>); })}
     </Modal>
   );
 }
