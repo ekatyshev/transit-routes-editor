@@ -31,8 +31,8 @@ The main button, tabs, tick boxes and what is switched on.
 | `--uui-primary-60` | `#0086ad` | The same, pointed at |  |
 | `--uui-primary-70` | `#006b8a` | The same, pressed; text of what is switched on |  |
 | `--uui-primary-20` | `#a0ddee` | Light blue button, pressed |  |
-| `--uui-primary-10` | `#e1f4fa` | Ground of what is switched on, of notes and of a light blue button pointed at |  |
-| `--uui-primary-5` | `#f5fdff` | Open route in the list |  |
+| `--uui-primary-10` | `#e1f4fa` | Open route in the lists, ground of what is switched on, of notes and of a light blue button pointed at |  |
+| `--uui-primary-5` | `#f5fdff` | Place to drop a file, pointed at |  |
 | `--uui-primary-contrast` | `#fff` | Text on the main blue |  |
 
 ## Saving green

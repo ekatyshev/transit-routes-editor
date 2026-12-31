@@ -39,6 +39,7 @@ The editor does not use the UUI library. It follows its look in `src/ui/style.cs
 - The route list is more compact than UUI rows.
 - Yellow stands for what is selected or edited, here and on the map.
 - Only saving is green. Every other main action is blue.
+- The open route stands on light blue 10, not on UUI's fainter blue 5 for a selected row.
 - Route numbers have the colour of their route.
 - There is one spinner, a ring.
 
@@ -90,7 +91,7 @@ The names are tokens of UUI themes, and the editor uses the same names. Its valu
 | Main blue | `--uui-primary-50` | `#009ecc` | `#007bbd` |
 | Main blue, pointed at | `--uui-primary-60` | `#0086ad` | `#006aa3` |
 | Main blue, pressed | `--uui-primary-70` | `#006b8a` | `#005685` |
-| Light blue | `--uui-primary-10` | `#e1f4fa` | `#d6f2ff` |
+| Light blue, open route | `--uui-primary-10` | `#e1f4fa` | `#d6f2ff` |
 | Selected row | `--uui-primary-5` | `#f5fdff` | `#f5fbff` |
 | Save green | `--uui-accent-50` | `#67a300` | `#65a300` |
 | Save green, pointed at | `--uui-accent-60` | `#528500` | `#528500` |

@@ -16,7 +16,6 @@ type FC = { type: 'FeatureCollection'; features: any[] };
 const fc = (features: any[] = []): FC => ({ type: 'FeatureCollection', features });
 const line = (coordinates: LonLat[] | LonLat[][], properties: object, multi = false) => ({ type: 'Feature', geometry: { type: multi ? 'MultiLineString' : 'LineString', coordinates }, properties });
 const point = (coordinates: LonLat, properties: object) => ({ type: 'Feature', geometry: { type: 'Point', coordinates }, properties });
-const SIZE = 1;
 /** Routes that are not selected. Darker than any street of the background, lighter than a selected route without a colour. */
 const others = () => token('--map-route-other');
 /** Streets that can be clicked: a hint while no tool is on, clear while one is. */
@@ -55,7 +54,7 @@ export class MapView {
 
   private setup(onPick: (p: Pick) => void) {
     const m = this.map;
-    for (const s of ['base', 'area', 'routes', 'use', 'hover', 'roads', 'range', 'old', 'sel', 'gaps', 'stops', 'selstops', 'offer', 'offerpts', 'drive', 'drivepts', 'drivekeys', 'splitpts']) m.addSource(s, { type: 'geojson', data: fc() });
+    for (const s of ['base', 'area', 'routes', 'use', 'hover', 'roads', 'range', 'old', 'sel', 'flow', 'gaps', 'stops', 'selstops', 'offer', 'offerpts', 'drive', 'drivepts', 'drivekeys', 'splitpts']) m.addSource(s, { type: 'geojson', data: fc() });
     const L = (id: string, source: string, type: string, paint: any, layout: any = {}, filter?: any) => m.addLayer({ id, source, type, paint, layout: { ...(type === 'line' ? { 'line-cap': 'round', 'line-join': 'round' } : {}), ...layout }, ...(filter && { filter }) } as any);
     L('base-case', 'base', 'line', { 'line-color': token('--map-street-edge'), 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 2, 18, ['*', 22, ['get', 'w']]] });
     L('base-line', 'base', 'line', { 'line-color': token('--map-street'), 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 1, 18, ['*', 18, ['get', 'w']]] });
@@ -71,8 +70,9 @@ export class MapView {
     L('old', 'old', 'line', { 'line-color': ['get', 'color'], 'line-width': byZoom(3, 5.5), 'line-offset': offset });
     L('sel-case', 'sel', 'line', { 'line-color': token('--map-edge'), 'line-width': byZoom(5, 10), 'line-offset': offset });
     L('sel', 'sel', 'line', { 'line-color': ['get', 'color'], 'line-width': byZoom(3, 6.5), 'line-offset': offset });
-    L('sel-arrow', 'sel', 'symbol', {}, { 'icon-image': ['get', 'arrow'], 'symbol-placement': 'line', 'symbol-spacing': 80, 'icon-size': SIZE, 'icon-offset': ['interpolate', ['linear'], ['zoom'], 11, ['literal', [0, 0]], 14, ['array', 'number', 2, ['get', 's14']], 18, ['array', 'number', 2, ['get', 's18']]], 'icon-allow-overlap': true, 'icon-rotation-alignment': 'map' }, ['has', 'arrow']);
-    m.setLayerZoomRange('sel-arrow', 14, 24);
+    // Paler chevrons along the whole line, pointing the way the route goes. They take their width and place from the line itself.
+    L('flow', 'flow', 'line', { 'line-pattern': ['get', 'arrow'], 'line-width': byZoom(3, 6.5), 'line-offset': offset }, { 'line-cap': 'butt' });
+    m.setLayerZoomRange('flow', 12, 24);
     L('gaps', 'gaps', 'line', { 'line-color': token('--map-gap'), 'line-width': 3, 'line-dasharray': [1, 2] });
     // What is suggested: green comes, red goes.
     L('offer-case', 'offer', 'line', { 'line-color': token('--map-edge'), 'line-width': byZoom(6, 11) }, {}, ['!=', ['get', 'part'], 'gone']);
@@ -123,7 +123,7 @@ export class MapView {
       onPick({
         road: road.length ? this.closest([e.lngLat.lng, e.lngLat.lat], road) : undefined,
         at: { x: p.x, y: p.y }, lonlat: [e.lngLat.lng, e.lngLat.lat],
-        stop: s && { type: s.type, id: s.ref }, member: sel?.properties.index as number | undefined,
+        stop: s && { type: s.type, id: s.ref }, member: sel && sel.properties.index >= 0 ? sel.properties.index as number : undefined,
         own, split: cut?.properties.node as number | undefined,
         drive: d && { key: d.key, edges: d.edges },
         way: roads.length ? this.closest([e.lngLat.lng, e.lngLat.lat], roads.map(f => f.properties.way as number)) : undefined,
@@ -275,13 +275,15 @@ export class MapView {
   private renderSelected() {
     const { app } = this, ds = app.ds, r = app.route;
     const ask = app.dialog?.kind === 'split' ? app.dialog.roads.map(r => wayCoords(ds, r.way)).filter(c => c.length > 1).map(c => line(c, {})) : [];
+    // What was clicked to see its routes, with or without a route open.
+    const p = app.picked, pickedRoad = p?.type === 'way' && wayCoords(ds, p.id).length > 1 ? [line(wayCoords(ds, p.id), {})] : [];
+    const pickedStop = p && p.type !== 'way' ? [point(p.at, { mark: this.mark('', NEUTRAL, true), color: NEUTRAL, over: 2e6, index: -1, type: p.type, ref: p.id, active: true })] : [];
     if (!r) {
-      for (const s of ['old', 'sel', 'gaps', 'selstops', 'range']) this.put(s, []);
+      for (const s of ['old', 'sel', 'flow', 'gaps', 'selstops', 'range']) this.put(s, []);
       const cut = app.splitting !== null ? wayCoords(ds, app.splitting) : [];
       if (cut.length > 1) this.put('range', [line(cut, {})]);
-      const p = app.picked;
-      if (ask.length) this.put('range', ask); else if (p) this.put('range', p.type === 'way' && wayCoords(ds, p.id).length > 1 ? [line(wayCoords(ds, p.id), {})] : []);
-      if (p && p.type !== 'way') this.put('selstops', [point(p.at, { mark: this.mark('', NEUTRAL, true), color: NEUTRAL, over: 0, index: -1, type: p.type, ref: p.id, active: true })]);
+      if (ask.length) this.put('range', ask); else if (pickedRoad.length) this.put('range', pickedRoad);
+      this.put('selstops', pickedStop);
       return;
     }
     const color = colorOf(r.tags), legs = traceRoute(ds, r), side = app.leftHand ? -1 : 1, gaps: any[] = [];
@@ -291,20 +293,31 @@ export class MapView {
     });
     // While roads are being laid, what the last one has beyond the end of the step is drawn faintly.
     const stand = app.drive?.laid.at(-1)?.stand, end = legs.at(-1), seat = stand && end && !end.missing ? seatOf(ds, r, stand) : null;
-    this.put('sel', legs.filter(l => !l.missing).flatMap(l => { const off = side * (0.8 + l.lane * 1.6); const props = { way: l.way, index: l.index, color, arrow: this.arrow(color), off, s14: [0, (off * 3) / SIZE], s18: [0, (off * 7) / SIZE] }, at = l === end && seat ? l.nodes.lastIndexOf(stand!.node) : -1;
-      if (at < 1 || at > l.nodes.length - 2) return [line(legCoords(ds, l), props)];
+    const lines = legs.filter(l => !l.missing).flatMap((l): { c: LonLat[]; off: number; faint?: boolean; p: object }[] => {
+      const off = side * (0.8 + l.lane * 1.6), p = { way: l.way, index: l.index }, at = l === end && seat ? l.nodes.lastIndexOf(stand!.node) : -1;
+      if (at < 1 || at > l.nodes.length - 2) return [{ c: legCoords(ds, l), off, p }];
       const c = (n: number[]) => n.map(i => ds.coord(i)).filter(Boolean) as LonLat[];
       const parts = [l.nodes.slice(at), l.nodes.slice(0, at + 1)], [rest, done] = l.dir === seat!.dir ? parts : parts.reverse(); // a single road is read the same way whichever end it is entered from
-      return [line(c(rest), { ...props, color: mix(color), arrow: undefined }), line(c(done), props)]; }));
+      return [{ c: c(rest), off, p, faint: true }, { c: c(done), off, p }];
+    });
+    this.put('sel', lines.map(l => line(l.c, { ...l.p, off: l.off, color: l.faint ? mix(color) : color })));
+    // Roads that follow each other are one line here, so that the chevrons keep their distance from road to road.
+    const flow: { c: LonLat[]; off: number }[] = [];
+    for (const { c, off, faint } of lines) {
+      if (faint || c.length < 2) continue;
+      const a = flow.at(-1), z = a?.c.at(-1);
+      if (a && a.off === off && z![0] === c[0][0] && z![1] === c[0][1]) a.c.push(...c.slice(1)); else flow.push({ c: [...c], off });
+    }
+    this.put('flow', flow.map(f => line(f.c, { off: f.off, arrow: this.arrow(color) })));
     this.put('old', app.oldRoads().filter(l => !l.missing).map(l => { const off = side * (0.8 + l.lane * 1.6); return line(legCoords(ds, l), { way: l.way, color: mix(color), off }); }));
     this.put('gaps', gaps);
     const cutting = app.splitting !== null ? wayCoords(ds, app.splitting) : [];
-    this.put('range', ask.length ? ask : cutting.length > 1 ? [line(cutting, {})] : legs.filter(l => !l.missing && (app.chosen.size ? app.chosen.has(l.index) : l.index === app.member)).map(l => line(legCoords(ds, l), {})));
-    this.put('selstops', servedStops(ds, r).flatMap((s, i) => {
+    this.put('range', ask.length ? ask : cutting.length > 1 ? [line(cutting, {})] : pickedRoad.length ? pickedRoad : legs.filter(l => !l.missing && (app.chosen.size ? app.chosen.has(l.index) : l.index === app.member)).map(l => line(legCoords(ds, l), {})));
+    this.put('selstops', [...pickedStop, ...servedStops(ds, r).flatMap((s, i) => {
       if (!s.at) return [];
       const active = s.entries.some(e => e.index === app.member);
       return [point(s.at, { mark: this.mark(String(i + 1), color, active), over: active ? 1e6 : i, color, index: s.entries[0].index, type: s.entries[0].member.type, ref: s.entries[0].member.ref, active })];
-    }));
+    })]);
   }
 }
 const MARK = 3, FONT = '750 11px "Overpass Variable"';
@@ -321,10 +334,13 @@ function stopMark(n: string, color: string, on: boolean) {
   [...n].forEach((d, i) => { x.fillText(d, at, radius + (box.actualBoundingBoxAscent - box.actualBoundingBoxDescent) / 2); at += w[i] + gap; });
   return x.getImageData(0, 0, s, s);
 }
-/** A triangle that sits inside the line: white, or dark on a light colour as the numbers of the stops are. */
+/** One step of the chevrons, pointing right: paler than the line, or darker where the line itself is light. */
 function arrowMark(color: string) {
-  const w = 9, s = w * MARK, c = document.createElement('canvas'); c.width = c.height = s;
-  const x = c.getContext('2d')!; x.scale(MARK, MARK); x.fillStyle = inkOn(color);
-  x.beginPath(); x.moveTo(1, 2); x.lineTo(8, 4.5); x.lineTo(1, 7); x.closePath(); x.fill();
-  return x.getImageData(0, 0, s, s);
+  const w = 12, step = STEP, thick = 8 * step / 24, rise = 4, c = document.createElement('canvas'); c.width = step * MARK; c.height = w * MARK;
+  const x = c.getContext('2d')!; x.scale(MARK, MARK); x.fillStyle = blend(color, inkOn(color), 0.4);
+  // Twice, because the tip goes on in the next step.
+  for (const at of [0, -step]) { x.beginPath(); x.moveTo(at + step - thick, 0); x.lineTo(at + step, 0); x.lineTo(at + step + rise, w / 2); x.lineTo(at + step, w); x.lineTo(at + step - thick, w); x.lineTo(at + step - thick + rise, w / 2); x.closePath(); x.fill(); }
+  return x.getImageData(0, 0, c.width, c.height);
 }
+const STEP = 18;
+const blend = (a: string, b: string, k: number) => { const n = (h: string, i: number) => parseInt((h.length === 4 ? '#' + [...h.slice(1)].map(c => c + c).join('') : h).slice(i, i + 2), 16); return '#' + [1, 3, 5].map(i => Math.round(n(a, i) * (1 - k) + n(b, i) * k).toString(16).padStart(2, '0')).join(''); };

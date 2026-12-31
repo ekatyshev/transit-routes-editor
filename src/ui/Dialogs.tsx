@@ -13,7 +13,8 @@ import { mustUnsplit } from '../osm/merge';
 import { summarise } from '../osm/osc';
 import { elKey, type OsmElement, type Tags } from '../osm/types';
 import { label } from './lang';
-import { Alert, count, Modal, routeTitle } from './parts';
+import { HOTKEYS, keyText } from './keys';
+import { Alert, count, Key, Modal, routeTitle } from './parts';
 import { Field, Picker, Suggest } from './Picker';
 import { RouteLabel } from './RouteItem';
 import { SettingsForm } from './Settings';
@@ -24,6 +25,7 @@ export function Dialogs({ app }: { app: App }) {
   switch (d.kind) {
     case 'save': return <Save app={app} close={close} />;
     case 'settings': return <SettingsForm app={app} close={close} />;
+    case 'keys': return <Keys close={close} />;
     case 'bulk': return <Bulk app={app} close={close} />;
     case 'opposite': return <Opposite app={app} d={d} close={close} />;
     case 'sync': return <Sync app={app} master={d.master} close={close} />;
@@ -39,6 +41,12 @@ export function Dialogs({ app }: { app: App }) {
     );
   }
 }
+
+const Keys = ({ close }: { close: () => void }) => (
+  <Modal wide title="Hotkeys" onClose={close}>
+    <div className="hotkeys">{HOTKEYS.map(([group, keys]) => <section key={group}><h3>{group}</h3><dl>{keys.map(([k, name]) => <div key={k}><dt>{name}</dt><dd><Key>{keyText(k)}</Key></dd></div>)}</dl></section>)}</div>
+  </Modal>
+);
 
 function diffTags(a: Tags = {}, b: Tags = {}) {
   return [...new Set([...Object.keys(a), ...Object.keys(b)])].sort().filter(k => a[k] !== b[k]).map(k => <li key={k}><code>{k}</code> {a[k] !== undefined && <del>{a[k]}</del>} {b[k] !== undefined && <ins>{b[k]}</ins>}</li>);

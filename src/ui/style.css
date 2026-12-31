@@ -50,7 +50,7 @@ a{color:inherit}small{display:block;color:var(--uui-text-tertiary);font-size:12p
 .rows{overflow:auto;flex:1}.rows>.item{content-visibility:auto;contain-intrinsic-size:auto 21px}
 .empty{padding:18px;color:var(--uui-text-tertiary)}
 .item{position:relative;content-visibility:auto;contain-intrinsic-size:auto 23px}
-.item:hover,.item:hover>button{background:var(--uui-surface-higher)}.item.on,.item.on>button{background:var(--uui-primary-5)}
+.item:hover,.item:hover>button{background:var(--uui-surface-higher)}.item.on,.item.on>button{background:var(--uui-primary-10)}
 .badge{display:inline-flex;align-items:center;justify-content:center;gap:3px;min-width:43px;max-width:92px;padding:2px 4px 1px;border-radius:3px;font-weight:600;font-size:12px;line-height:14px;flex:none;white-space:nowrap}
 .flag{min-width:18px;height:18px;flex:none;padding:1px 5px 0;border-radius:9px;background:var(--uui-critical-50);color:var(--uui-critical-contrast);font-size:12px;line-height:18px;font-weight:600;text-align:center}.flag.maybe{background:var(--uui-warning-50);color:var(--uui-warning-contrast)}.flag+.flag{margin-left:3px}
 main{position:relative}main>.map{position:absolute;inset:0}
@@ -108,8 +108,8 @@ pre{background:var(--uui-surface-higher);padding:12px;max-height:220px;overflow:
 main>.map .maplibregl-ctrl-attrib{font:12px/18px "Overpass Variable",system-ui,sans-serif;color:var(--uui-text-tertiary)}
 main>.map .maplibregl-ctrl-group{border-radius:3px;box-shadow:var(--uui-shadow-level-2)}main>.map .maplibregl-ctrl-group button{width:36px;height:36px;border-radius:0}main>.map .maplibregl-ctrl-group button:first-child{border-radius:3px 3px 0 0}main>.map .maplibregl-ctrl-group button:last-child{border-radius:0 0 3px 3px}main>.map .maplibregl-ctrl-group button+button{border-top:1px solid var(--uui-divider-light)}main>.map .maplibregl-ctrl-group button:hover:not(:disabled){background:var(--uui-surface-highest)}main>.map .maplibregl-ctrl-group button:active:not(:disabled){background:var(--uui-neutral-30)}main>.map .maplibregl-ctrl-group button:focus-visible{box-shadow:none;outline:2px solid var(--uui-outline-focus)}main>.map .maplibregl-ctrl-group button:disabled .maplibregl-ctrl-icon{opacity:.4}main>.map button.maplibregl-ctrl-zoom-in .maplibregl-ctrl-icon{background:var(--plus) center/18px no-repeat}main>.map button.maplibregl-ctrl-zoom-out .maplibregl-ctrl-icon{background:var(--minus) center/18px no-repeat}
 main>.map .maplibregl-ctrl-scale{font:12px/18px "Overpass Variable",system-ui,sans-serif;color:var(--uui-text-secondary);background:var(--app-floating);border:1px solid var(--uui-neutral-60);border-top:0;padding:1px 6px 0}
-@media(max-width:1000px){.app,.app.has-route{grid-template:auto 45% 1fr/minmax(0,1fr) minmax(0,1fr)}.top{display:flex;justify-content:space-between;overflow-x:auto}main{grid-column:1/-1;grid-row:2}.list{grid-row:3;grid-column:1/-1}.over{grid-row:3;grid-column:1/-1}.has-route .list{grid-column:1}.has-route .panel{grid-row:3;grid-column:2}}
-@media(max-width:640px){.has-route .list{display:none}.has-route .panel{grid-column:1/-1}.top h1{display:none}.top{padding:6px 12px}.top button,.tag{flex:none}}
+@media(max-width:1000px){.app,.app.has-route{grid-template:auto 45% 1fr/minmax(0,1fr) minmax(0,1fr)}.top{display:flex;justify-content:space-between;overflow-x:auto}main{grid-column:1/-1;grid-row:2}.list{grid-row:3;grid-column:1/-1}.over{grid-row:3;grid-column:1/-1}.has-route .list{grid-column:1}.has-route .panel{grid-row:3;grid-column:2}.has-route .over{grid-column:1}}
+@media(max-width:640px){.has-route .list{display:none}.has-route .panel,.has-route .over{grid-column:1/-1}.has-route .over{z-index:1}.top h1{display:none}.top{padding:6px 12px}.top button,.tag{flex:none}}
 @media(prefers-reduced-motion:reduce){.spinner{animation-duration:3s}}
 .card{position:absolute;right:12px;top:12px;width:310px;max-height:calc(100% - 124px);overflow:auto;background:var(--uui-surface-main);border-radius:3px;box-shadow:var(--uui-shadow-level-2);padding:12px;display:grid;gap:12px;align-content:start}
 .card h2{font-size:16px;line-height:18px;font-weight:600;padding-top:2px}.card>p{color:var(--uui-text-tertiary);font-size:14px}.card .row>.icon{margin:-3px -6px -3px 0}
@@ -182,3 +182,7 @@ label.check{font-weight:400;cursor:pointer}
 .card h3{font-size:12px;font-weight:600;color:var(--uui-text-tertiary);margin:0}.card li:has(>.check){display:flex;align-items:center;justify-content:space-between;gap:6px}.card .check{white-space:normal;overflow-wrap:anywhere;display:flex;align-items:center;gap:12px}.card .check input{flex:none;margin:0}
 .adds .check input:checked{background-color:var(--uui-success-60);border-color:var(--uui-success-60)}.drops .check input:checked{background-color:var(--uui-critical-60);border-color:var(--uui-critical-60)}
 .card ul{max-height:34vh;overflow:auto}
+.more button>kbd{margin-left:auto}.more button:has(>kbd){display:flex;align-items:center;gap:18px}@media(hover:none){.more kbd{display:none}}
+.hotkeys{columns:2;column-gap:36px}.hotkeys section{break-inside:avoid;padding-bottom:12px}.hotkeys dl>div{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:30px}@media(max-width:640px){.hotkeys{columns:1}}
+.hotkeys h3{margin:0;padding:0 0 3px}.hotkeys dl>div{min-height:27px}.hotkeys kbd{white-space:nowrap}
+.hotkeys dd{flex:none}

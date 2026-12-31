@@ -35,7 +35,7 @@ const FAR = { live: 10, demo: 10, sandbox: 12 }, BY_ITSELF = { live: 13, demo: 1
 interface Laid { stand: Stand; len: number; step: unknown }
 export interface Drive { route: number; start: { at: LonLat; way?: number; node?: number } | null; laid: Laid[]; undone: Laid[]; choices: Choice[]; busy: boolean; reroute?: boolean }
 export type Dialog =
-  | { kind: 'save' } | { kind: 'settings' } | { kind: 'bulk' }
+  | { kind: 'save' } | { kind: 'settings' } | { kind: 'keys' } | { kind: 'bulk' }
   | { kind: 'opposite'; route: number; matches: Match[] }
   | { kind: 'segment'; route: number }
   | { kind: 'sync'; master: number }
@@ -170,7 +170,7 @@ export class App {
   subscribe = (f: () => void) => { this.subs.add(f); return () => { this.subs.delete(f); }; };
   snapshot = () => this.version;
   emit() { this.follow(); this.version++; this.subs.forEach(f => f()); }
-  set(p: Partial<Pick<App, 'query' | 'onlyIssues' | 'leftHand' | 'member' | 'chosen' | 'hover' | 'dialog' | 'stopEdit'>>) { Object.assign(this, p); if (p.member != null) this.onLine = false; this.emit(); }
+  set(p: Partial<Pick<App, 'query' | 'onlyIssues' | 'leftHand' | 'member' | 'chosen' | 'hover' | 'dialog' | 'stopEdit' | 'picked'>>) { Object.assign(this, p); if (p.member != null) this.onLine = false; this.emit(); }
 
   /** `about` names the action that failed, so that the note goes away once that is tried again. */
   say(text: string, tone: Toast['tone'] = 'info', about?: string) {
@@ -554,7 +554,8 @@ export class App {
     const next = this.tool === t ? 'none' : t;
     this.leaveTool();
     this.tool = next;
-    if (next === 'pick') { this.dropBlank(); this.startMode = 'bus'; this.selected = null; this.onLine = false; this.member = null; this.chosen = new Set(); }
+    // The open route stays open beside it.
+    if (next === 'pick') { this.startMode = 'bus'; this.member = null; this.chosen = new Set(); }
     this.emit();
     this.loadForTool(); this.fetchHere();
   }
@@ -662,8 +663,9 @@ export class App {
     if (!r) return this.pick(type, id, at);
     const has = r.members.flatMap((m, i) => (m.type === type && m.ref === id ? [i] : []));
     if (this.onLine && this.editMode && !has.length) return this.say('Choose a variant to change its stops and roads');
-    // While a route is only looked at, a click elsewhere goes on to what was clicked.
-    if (!this.editing && !has.length) { this.open(null); return this.pick(type, id, at); }
+    // While a route is only looked at, a click elsewhere lists the routes there. The open one stays until another is chosen.
+    if (!this.editing && !has.length) { this.member = null; this.chosen = new Set(); return this.pick(type, id, at); }
+    this.picked = null;
     // Another click on a road the route passes twice goes on to the next pass.
     if (has.length && (!again || !this.editing)) return this.set({ member: has[(has.indexOf(this.member ?? -1) + 1) % has.length], chosen: new Set() });
     const t = this.ds.get(keyOf(type, id))?.tags;

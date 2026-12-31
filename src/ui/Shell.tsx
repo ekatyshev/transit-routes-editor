@@ -7,6 +7,7 @@ import { MapView, type Pick } from './map';
 import { count, CROSS, icon, Sign, Spinner, useApp } from './parts';
 import { RouteItem } from './RouteItem';
 import { label, languageName } from './lang';
+import { press } from './keys';
 import { RouteList } from './RouteList';
 import { DrivePanel, driveKey, PickPanel, OfferPanel, ReroutePanel } from './Start';
 import { finish, RoutePanel } from './RoutePanel';
@@ -30,7 +31,7 @@ function LanguageMenu({ app }: { app: App }) {
   const found = app.languages(), all = ['', ...new Set([...found, ...(app.lang ? [app.lang] : []), 'en', ...own])];
   const name = (l: string) => (l ? languageName(l) : 'Local language');
   return <>
-    <button className={'quiet icon' + (app.lang ? ' set' : '')} popoverTarget="languages" aria-label="Language of names" data-tip={`Language of names\n${name(app.lang)}`}>{LANGUAGE}</button>
+    <button className={'quiet icon' + (app.lang ? ' set' : '')} popoverTarget="languages" aria-label="Language of names" data-tip={`Language of names\n${name(app.lang)}`} data-key="L">{LANGUAGE}</button>
     <div id="languages" className="menu" popover="auto" ref={menu}>
       <p>Show names in</p>
       {all.map(l => <button key={l} aria-pressed={app.lang === l} onClick={() => { app.setLanguage(l); menu.current?.hidePopover(); }}>{name(l)}{l && !found.includes(l) && <small>no names here yet</small>}</button>)}
@@ -79,11 +80,11 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
         else if (p.stop || p.way) app.say('That is not in this route');
         return;
       }
-      if (p.member !== undefined) return app.set({ member: p.member, chosen: new Set() });
+      if (p.member !== undefined) return app.set({ member: p.member, chosen: new Set(), picked: null });
       if (p.stop) { const n = app.ds.node(p.stop.id); app.touch(p.stop.type, p.stop.id, n ? [n.lon, n.lat] : p.lonlat, keys.current.alt); return; }
       if (p.way) { app.touch('way', p.way, p.lonlat, keys.current.alt); return; }
       if (app.picked) app.unpick();
-      if (p.road !== undefined) { if (!app.editing) app.open(null); app.pick('way', p.road, p.lonlat); } else if (app.member !== null || app.chosen.size) app.set({ member: null, chosen: new Set() });
+      if (p.road !== undefined) { if (!app.editing) app.set({ member: null, chosen: new Set() }); app.pick('way', p.road, p.lonlat); } else if (app.member !== null || app.chosen.size) app.set({ member: null, chosen: new Set() });
     };
     const v = (view.current = (window as any).mapView = new MapView(el.current!, app, onPick, demo ? { center: [0, 0], zoom: 14 } : { center: [44.7995, 41.7151], zoom: 12.5 }, demo, p => { app.stopEdit = null; setMenu(app.tool === 'none' || app.tool === 'pick' ? p : null); }));
     v.map.on('movestart', () => setMenu(null));
@@ -99,6 +100,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
       // By the place of the key, so that it works with any keyboard layout. In a text field on a Mac, Ctrl + E goes to the end of the line.
       const typing = (e.target as HTMLElement).closest?.('input:not([type=checkbox]),textarea');
       if (e.code === 'KeyE' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && app.route && !app.dialog && !(typing && /Mac|iP/.test(navigator.platform) && e.ctrlKey)) { e.preventDefault(); if (!app.editMode) app.setEditing(true); return; }
+      if (press(app, e)) return;
       if ((e.target as HTMLElement).closest?.('input,textarea,[role=combobox],dialog')) return;
       const k = e.key.toLowerCase();
       if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? app.redo() : app.undo(); }
@@ -127,11 +129,11 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
         <div>
           <button className="quiet icon" disabled={!stepBack} onClick={() => app.undo()} aria-label="Undo" data-tip={stepBack ? `Undo\n${stepBack}` : 'Undo'} data-key="Ctrl + Z">{UNDO}</button>
           <button className="quiet icon" disabled={!stepOn} onClick={() => app.redo()} aria-label="Redo" data-tip={stepOn ? `Redo\n${stepOn}` : 'Redo'} data-key="Ctrl + Shift + Z">{REDO}</button>
-          <button className="main go" disabled={!n} onClick={() => app.review()}>{n ? `Review ${count(n, 'change')}` : 'No changes'}</button>
+          <button className="main go" disabled={!n} onClick={() => app.review()} data-tip="Review changes" data-key="Ctrl + Enter">{n ? `Review ${count(n, 'change')}` : 'No changes'}</button>
         </div>
         <div>
           {!demo && app.canSave && (app.user ? <Account app={app} /> : <button className="quiet" onClick={() => (app.canSignIn ? app.login() : app.set({ dialog: { kind: 'settings' } }))}>Log in</button>)}
-          <button className="quiet icon" onClick={() => app.set({ dialog: { kind: 'settings' } })} aria-label="Settings" data-tip="Settings">{GEAR}</button>
+          <button className="quiet icon" onClick={() => app.set({ dialog: { kind: 'settings' } })} aria-label="Settings" data-tip="Settings" data-key="Ctrl + ,">{GEAR}</button>
           <LanguageMenu app={app} />
         </div>
       </header>
@@ -168,7 +170,7 @@ function Fetch({ app }: { app: App }) {
     </div>
   );
   if (app.tool !== 'none' || can === 'have' || can === 'soon') return null;
-  return can === 'far' ? <div className="fetch off">Zoom in to fetch routes</div> : <button className="fetch main" onClick={() => app.loadView()}>Show routes in this area</button>;
+  return can === 'far' ? <div className="fetch off">Zoom in to fetch routes</div> : <button className="fetch main" data-tip="Show routes in this area" data-key="S" onClick={() => app.loadView()}>Show routes in this area</button>;
 }
 const popAt = (p: { x: number; y: number }) => ({ left: `min(${p.x + 8}px, calc(100% - 290px))`, top: `min(${p.y + 8}px, calc(100% - 260px))` });
 

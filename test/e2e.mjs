@@ -375,6 +375,35 @@ const had = await st(() => app.drive.laid.length); await click(at); await p.wait
     await p.locator('.ways li, .stops li').first().waitFor(); await p.evaluate(() => { app.ds.future = []; app.emit(); }); const redo = await p.getByRole('button', { name: 'Redo', exact: true }).boundingBox(); await p.mouse.move(redo.x + 10, redo.y + 10); await tip.getByText('Redo').waitFor();
     await p.getByRole('button', { name: 'Zoom in' }).hover(); await tip.getByText('Zoom in').waitFor(); assert.equal(await p.getByRole('button', { name: 'Zoom in' }).getAttribute('title'), null); await p.mouse.move(600, 500); await p.waitForFunction(() => !document.querySelector('.tip:popover-open')); await p.evaluate(() => app.setEditing(false));
   });
+  await step('keeps the open route on the right while another road is looked at', async () => {
+    const id = await st(() => { const r = app.listed.map(i => app.ds.relation(i)).find(r => r.tags.ref === '4'); app.open(r.id, true); return r.id; }); await idle();
+    const other = await st(() => { const own = new Set(app.route.members.map(m => m.ref)); for (const i of app.listed) for (const m of app.ds.relation(i).members) { const w = m.type === 'way' && !own.has(m.ref) && app.ds.way(m.ref); if (w && w.tags?.highway && w.tags.highway !== 'platform') { const a = app.ds.coord(w.nodes[0]), b = app.ds.coord(w.nodes[1]); return { id: w.id, q: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] }; } } });
+    await p.evaluate(q => app.flyTo(q), other.q); await p.waitForTimeout(900); await settled(); await click(other.q); await p.waitForFunction(() => app.picked && !app.picked.checking); await p.waitForTimeout(400);
+    assert.equal(await st(() => app.selected), id); assert.ok(await p.locator('.panel').isVisible()); assert.ok(await p.locator('.over').isVisible()); assert.ok(await st(() => mapView.map.queryRenderedFeatures({ layers: ['range'] }).length > 0)); await shot('60-panel-stays');
+    await p.setViewportSize({ width: 390, height: 800 }); await p.waitForTimeout(300); await shot('61-panel-phone'); assert.ok(await p.evaluate(() => { const b = document.querySelector('.over').getBoundingClientRect(); return !!document.elementFromPoint(b.x + b.width / 2, b.y + 40)?.closest('.over'); })); await p.setViewportSize({ width: 1440, height: 900 }); await p.waitForTimeout(300);
+    await p.keyboard.press('Escape'); assert.equal(await st(() => app.picked), null); assert.equal(await st(() => app.selected), id);
+    await p.keyboard.press('n'); assert.equal(await st(() => app.selected), id); await p.locator('.over').waitFor(); await p.keyboard.press('/'); await p.waitForFunction(() => document.activeElement?.matches('.search input')); assert.equal(await st(() => app.tool), 'none');
+    await p.keyboard.type('zo'); assert.equal(await st(() => app.query), 'zo'); await p.evaluate(() => { app.set({ query: '' }); document.activeElement.blur(); });
+  });
+  await step('has a hotkey for every action', async () => {
+    const tab = () => p.locator('.panel [role=tab][aria-selected=true]').innerText();
+    await p.getByRole('tab', { name: /^Stops/ }).click(); await p.keyboard.press(']'); assert.match(await tab(), /^Ways/); await p.keyboard.press('['); await p.keyboard.press('['); assert.match(await tab(), /^Info/); await p.keyboard.press(']');
+    await p.evaluate(() => mapView.map.jumpTo({ zoom: 17 })); await p.keyboard.press('z'); await p.waitForFunction(() => mapView.map.getZoom() < 16.5); await settled();
+    await p.keyboard.press('p'); assert.equal(await st(() => app.tool), 'none'); // only while editing
+    // By the place of the key: this is what a Russian layout sends for P.
+    const ru = (key, code) => p.evaluate(([key, code]) => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key, code, bubbles: true, cancelable: true })); }, [key, code]);
+    await p.keyboard.press('Control+e'); await idle(); await ru('з', 'KeyP'); assert.equal(await st(() => app.tool), 'newstop'); await p.keyboard.press('p'); assert.equal(await st(() => app.tool), 'none');
+    await p.keyboard.press('k'); await p.waitForFunction(() => app.tool === 'drive'); await p.keyboard.press('Escape'); await p.waitForFunction(() => app.tool === 'none');
+    await p.locator('.stops .text').nth(1).click(); const at = await st(() => app.member); await p.keyboard.press('Alt+ArrowUp'); await p.waitForFunction(at => app.member !== at, at); await p.keyboard.press('Control+z');
+    await p.getByRole('button', { name: 'More', exact: true }).click(); await p.locator('.panel .more kbd').first().waitFor(); await shot('62-more-keys'); await p.keyboard.press('z'); await p.locator('.panel .more').waitFor({ state: 'detached' });
+    const n = await st(() => app.listed.length); await p.keyboard.press('d'); await p.waitForFunction(n => app.listed.length === n + 1, n); await idle(); await p.keyboard.press('Control+Enter'); await p.getByRole('heading', { name: 'Review changes' }).waitFor();
+    await p.keyboard.press('d'); await p.waitForTimeout(200); assert.equal(await st(() => app.listed.length), n + 1); await p.keyboard.press('Escape');
+    await p.keyboard.press('Control+z'); await p.keyboard.press('Control+Comma'); await p.getByRole('button', { name: 'Hotkeys' }).click(); await p.getByText('Build path from stops', { exact: true }).waitFor(); await shot('63-hotkeys'); await p.keyboard.press('Escape');
+    await p.keyboard.press('Shift+Slash'); await p.getByRole('heading', { name: 'Hotkeys' }).waitFor(); await p.keyboard.press('Escape'); await p.waitForFunction(() => !app.dialog);
+    // Every key that a button carries is in the list.
+    const listed = await p.evaluate(() => { app.set({ dialog: { kind: 'keys' } }); return new Promise(f => setTimeout(() => { const l = [...document.querySelectorAll('.hotkeys kbd')].map(k => k.textContent); app.set({ dialog: null }); f(l); }, 100)); }), used = await p.evaluate(() => [...new Set([...document.querySelectorAll('[data-key]')].map(e => e.dataset.key))]);
+    assert.deepEqual(used.filter(k => !listed.includes(k)), []); await p.evaluate(() => app.open(null));
+  });
   await step('suggests stops for changed ways, and a path for changed stops', async () => {
     const c = await b.newContext({ viewport: { width: 1400, height: 900 }, deviceScaleFactor: 2 }), q = await c.newPage(), get = (f, x) => q.evaluate(f, x), pic = async n => { if (shots) await q.screenshot({ path: `${shots}/${n}.png` }); };
     q.on('pageerror', e => errors.push(String(e))); await q.goto(url); await q.waitForFunction(() => window.app?.listed.length > 5 && !app.busy); await get(() => { const r = app.listed.map(i => app.ds.relation(i)).find(r => r.tags.ref === '2'); return app.open(r.id, true, true); }); await q.waitForTimeout(900);

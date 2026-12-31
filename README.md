@@ -50,8 +50,8 @@ From zoom 13 routes are fetched by themselves a moment after the map stops (15 o
 
 A click on a road first asks OSM for every route that uses it. They are listed on the left, also when there is only one, and a route opens when it is chosen there.
 
-Zoomed in to a few streets, stops and roads can be clicked without choosing a tool. With no route open, a click shows the routes
-that use it. An open route is only shown until you press Edit. While editing, a click adds a stop or road, or only selects it
+Zoomed in to a few streets, stops and roads can be clicked without choosing a tool. A click shows the routes that use it on the
+left. A route that is open on the right stays there until you choose another or close it, and is only shown until you press Edit. While editing, a click adds a stop or road, or only selects it
 when it is already there. `Shift` + click removes it, at any zoom. `Alt` + click adds a road a second time, for routes that pass it twice.
 
 A right click, or a long press on a touch screen, opens a menu: a new route from that road or stop, splitting the road, or
@@ -64,6 +64,15 @@ When tags that describe the whole line (type, ref, colour, operator, network and
 A moment after a route is selected all its members are downloaded. `Ctrl + E` (on a Mac also `Cmd + E`) starts editing it, and `Ctrl + S` (`Cmd + S`) is the same as Done: it ends editing and keeps the changes for review. Nothing is sent to OSM by it. Tags typed but not applied yet are applied first.
 
 A new stop is put on the map at once and asks for its name afterwards. Point at a stop to see its name.
+
+Chevrons along the line of the open route show its direction.
+
+## Hotkeys
+
+`?` lists all hotkeys, and so does "Hotkeys" in Settings. A tooltip shows the key of its button. Letters go by their place on the keyboard, so they work with any layout.
+Deleting a route, discarding all changes and converting to PTv2 have none on purpose.
+
+A button gets a key with `data-key`, see `src/ui/keys.ts`; add it to the list there too.
 
 ## From PTv1 to PTv2
 

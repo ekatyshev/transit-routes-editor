@@ -69,7 +69,7 @@ export const ReroutePanel = ({ app }: { app: App }) => (
 const metres = (m: number) => (m < 950 ? `${Math.round(m / 50) * 50 || 50} m` : `${(m / 1000).toFixed(1)} km`);
 /** After a change of the ways, the stops that go with it; after a change of the stops, a path. Shown on the map as well. */
 export function OfferPanel({ app }: { app: App }) {
-  const o = app.offer!, end = <div className="row"><button className="main" onClick={() => app.takeOffer()}>{o.kind === 'path' ? 'Use this path' : 'Apply'}</button><button className="ghost" onClick={() => app.dismissOffer()}>Dismiss</button></div>;
+  const o = app.offer!, end = <div className="row"><button className="main" data-tip={o.kind === 'path' ? 'Use this path' : 'Apply'} data-key="A" onClick={() => app.takeOffer()}>{o.kind === 'path' ? 'Use this path' : 'Apply'}</button><button className="ghost" onClick={() => app.dismissOffer()}>Dismiss</button></div>;
   if (o.kind === 'path') {
     const names = [...new Set(o.off.filter(Boolean))], who = names.length ? names.slice(0, 2).join(', ') + (names.length > 2 ? ` and ${names.length - 2} more` : '') : o.off.length > 1 ? 'the changed stops' : 'this stop', far = metres(Math.abs(o.longer)), cut = o.cuts.size;
     return <section className="card" aria-label="Suggested path">

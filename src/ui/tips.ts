@@ -1,8 +1,10 @@
+import { keyText } from './keys';
+
 /**
  * Tooltips in the style of UUI, one for the whole page. An element says what it is with `data-tip`: the first line is its name,
  * the lines after it tell how to use it. `data-key` is the shortcut. A single line on anything but a picture is only a remark.
  */
-const MAC = /Mac|iP(hone|ad|od)/.test(navigator.platform), DELAY = 350;
+const DELAY = 350;
 export function startTips(): () => void {
   const box = document.createElement('div');
   box.className = 'tip'; box.id = 'tip'; box.setAttribute('role', 'tooltip'); box.popover = 'manual';
@@ -20,7 +22,7 @@ export function startTips(): () => void {
     const [name, ...rest] = text.split('\n'), key = el.getAttribute('data-key'), named = rest.length > 0 || !!key || el.matches('.icon,.quiet,[data-name]');
     const part = (tag: string, text: string) => { const e = document.createElement(tag); e.textContent = text; return e; };
     const head = document.createElement('div'); head.append(part(named ? 'b' : 'span', name));
-    if (key) head.append(part('kbd', MAC ? key.replace('Ctrl', '⌘').replace('Shift', '⇧').replaceAll(' + ', ' ') : key));
+    if (key) head.append(part('kbd', keyText(key)));
     box.replaceChildren(head, ...(rest.length ? [part('p', rest.join('\n'))] : []));
     box.showPopover(); el.setAttribute('aria-describedby', 'tip');
     // Above the element where there is room, otherwise below, and never beyond the edge of the window.

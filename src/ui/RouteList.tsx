@@ -47,8 +47,8 @@ const List = memo(function List({ app, covered }: ListProps) {
       </section>}
       <section className="filter">
         <div className="row">
-          <span className="search">{SEARCH}<input aria-label="Filter routes" placeholder="Filter by number or name" value={app.query} onChange={e => app.set({ query: e.target.value })} />{app.query && <button className="quiet icon" aria-label="Clear the filter" onClick={e => { app.set({ query: '' }); (e.currentTarget.previousElementSibling as HTMLElement).focus(); }}>{CROSS}</button>}</span>
-          <button ref={menu.button} className={'icon' + (picked ? ' set' : '')} aria-expanded={menu.open} aria-label="Route types" data-tip={`Route types\n${picked ? `Shown: ${picked}` : 'Choose which routes to show'}`} onClick={menu.toggle}>{FUNNEL}</button>
+          <span className="search">{SEARCH}<input aria-label="Filter routes" placeholder="Filter by number or name" data-tip="Filter routes" data-key="/" value={app.query} onChange={e => app.set({ query: e.target.value })} />{app.query && <button className="quiet icon" aria-label="Clear the filter" onClick={e => { app.set({ query: '' }); (e.currentTarget.previousElementSibling as HTMLElement).focus(); }}>{CROSS}</button>}</span>
+          <button ref={menu.button} className={'icon' + (picked ? ' set' : '')} aria-expanded={menu.open} aria-label="Route types" data-tip={`Route types\n${picked ? `Shown: ${picked}` : 'Choose which routes to show'}`} data-key="T" onClick={menu.toggle}>{FUNNEL}</button>
         </div>
         {menu.open && <div className="more modes" ref={menu.menu}>
           {types.map(m => <label key={m.id}><input type="checkbox" checked={app.modes.has(m.id)} onChange={() => app.toggleMode(m.id)} /><span className="kind" style={{ background: `var(--route-${m.id.replace('_', '-')})` }}><ModeIcon mode={m.id} /></span>{m.label}<small>{m.routes}</small></label>)}
@@ -56,11 +56,11 @@ const List = memo(function List({ app, covered }: ListProps) {
           <label><input type="checkbox" checked={app.onlyIssues} onChange={e => app.set({ onlyIssues: e.target.checked })} />Only with problems</label>
         </div>}
       </section>
-      <div className="new"><button className="main" onClick={() => app.newRoute()}>Create new route</button></div>
+      <div className="new"><button className="main" data-tip="Create new route" data-key="Shift + N" onClick={() => app.newRoute()}>Create new route</button></div>
       <div className="row head">
         <label><input type="checkbox" checked={all} disabled={!rows.length} onChange={() => app.checkAll(all ? [] : rows.map(r => r.id))} />{app.checked.size ? `${app.checked.size} selected` : count(groups.length, 'route')}</label>
         <span className="grow" />
-        {app.checked.size > 0 && <button className="ghost" onClick={() => app.set({ dialog: { kind: 'bulk' } })}>Edit selected</button>}
+        {app.checked.size > 0 && <button className="ghost" data-tip="Edit selected" data-key="Shift + E" onClick={() => app.set({ dialog: { kind: 'bulk' } })}>Edit selected</button>}
       </div>
       <div className={'rows' + (app.checked.size ? ' ticking' : '')}>
         {!rows.length && <p className="empty">{app.listed.length ? 'No route matches the filter.' : 'Move the map to a place you know and press “Show routes in this area”. You can also search for an administrative unit, such as a city or a district.'}</p>}
