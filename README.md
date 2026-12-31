@@ -143,6 +143,7 @@ A private repository needs a paid GitHub plan for this, and the variable `PUBLIS
 | `src/osm` | Data store with undo, OSM and Overpass access, conflict merging, change files |
 | `src/model` | Member classification, route tracing, checks and fixes, routing, splitting, creating routes |
 | `src/ui` | Map and panels |
+| `src/ui/tokens.css` | Every colour by its name, listed in [docs/colours.md](docs/colours.md) |
 | `src/sandbox` | Copying data to the practice server |
 | `src/demo` | The sample town |
 

@@ -236,8 +236,8 @@ function Rail({ k, two, warn, end }: { k: Link; two: boolean; warn: boolean; end
   const text = [end && `${end} way of the route`, two && (k.rail ? 'Backward line' : 'Forward line'), k.missing ? 'not downloaded' : k.ring ? 'roundabout' : k.dir === 1 ? 'along the direction of the road' : 'against the direction of the road', k.against && 'against one-way', k.gap && 'gap before this road'].filter(Boolean).join(', ');
   return (
     <span className={['rail', k.first && 'first', k.last && 'last', k.gap && 'brk', k.missing && 'missing', warn && k.against && 'against'].filter(Boolean).join(' ')} style={{ left: k.rail ? 35 : 15 }} role="img" aria-label={text} data-tip={end && !k.missing ? (end === 'first' ? 'The route starts here' : 'The route ends here') : undefined}>
-      {end && !k.missing ? <svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" fill="var(--soft)" />{end === 'first' ? <path d="M6.500 7.500h7L10 13.800z" fill="#fff" stroke="#fff" strokeLinejoin="round" /> : <rect x="6.800" y="6.800" width="6.400" height="6.400" rx="1" fill="#fff" />}</svg>
-        : (k.missing || k.ring) && <svg viewBox="0 0 20 20">{k.missing ? <text x="10" y="15" textAnchor="middle" fontWeight="800">?</text> : <circle cx="10" cy="10" r="6" fill="#fff" stroke={warn && k.against ? 'var(--warn)' : 'var(--way)'} strokeWidth="3" />}</svg>}
+      {end && !k.missing ? <svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" fill="var(--uui-text-tertiary)" />{end === 'first' ? <path d="M6.500 7.500h7L10 13.800z" fill="var(--uui-neutral-0)" stroke="var(--uui-neutral-0)" strokeLinejoin="round" /> : <rect x="6.800" y="6.800" width="6.400" height="6.400" rx="1" fill="var(--uui-neutral-0)" />}</svg>
+        : (k.missing || k.ring) && <svg viewBox="0 0 20 20">{k.missing ? <text x="10" y="15" textAnchor="middle" fontWeight="800">?</text> : <circle cx="10" cy="10" r="6" fill="var(--uui-neutral-0)" stroke={warn && k.against ? 'var(--route-against-oneway)' : 'var(--route-way-line)'} strokeWidth="3" />}</svg>}
     </span>
   );
 }
