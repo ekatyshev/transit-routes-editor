@@ -4,6 +4,8 @@ An index of the [EPAM UUI](https://uui.epam.com/) design system for work on the 
 
 The editor does not use the UUI library. It follows its look in `src/ui/style.css`, with its own components.
 
+**The theme is Loveship**, chosen by Evgeny on 31 December 2026. Where themes differ, take Loveship's value. Promo is listed because the editor followed it in part before.
+
 ## How to use it
 
 1. Before adding or restyling a control, find the element for the job in the lists below, and open its page.
@@ -68,7 +70,7 @@ Measured in a browser from the real components. Loveship and Promo have the same
 | Modal header | 61 | 24 | 18/24, 600 | Line gray 40 below, cross 24 |
 | Modal footer | 61 | 24 | | Line gray 40 above, buttons 36, 12 px apart |
 
-Corners: Loveship 3 px, and 6 px on windows, menus and lists. Promo 0, except tags with 3 px.
+Corners: 3 px, and 6 px on windows, menus and lists.
 
 Text sizes: 10, 12, 14, 16, 18 px. Weights: 400 and 600.
 
@@ -76,7 +78,7 @@ Shadows: level 1 for panels, 2 for menus, tooltips and lists, 3 for windows (`--
 
 ## Colours
 
-The names are tokens of UUI themes, and the editor uses the same names. Its values are set in `src/ui/tokens.css`, and `docs/colours.md` lists all of them, with the editor's own `--app-`, `--route-` and `--map-` colours. In code, write the name and not the value. Below are the main ones, to compare the themes.
+The names are tokens of UUI themes, and the editor uses the same names. Its values are set in `src/ui/tokens.css`, and `docs/colours.md` lists all of them, with the editor's own `--app-`, `--route-` and `--map-` colours. In code, write the name and not the value. Below are the main ones. Where "Editor now" says Promo, the value still has to change to Loveship's.
 
 | Use | Token | Loveship | Promo | Editor now |
 | --- | --- | --- | --- | --- |
