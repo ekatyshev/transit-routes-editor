@@ -33,7 +33,7 @@ export function PickPanel({ app }: { app: App }) {
       <div className="row"><h2 className="grow">{p ? label(t ?? undefined) ?? (p.type === 'way' ? 'Unnamed road' : 'Unnamed stop') : 'Pick on map'}</h2><button className="quiet" onClick={close} aria-label="Back to all routes" data-tip="Back to all routes" data-key="Esc">✕</button></div>
       {!p && <p>{app.view().zoom < 13 ? 'Zoom in to load roads and stops.' : 'Click a stop or a road to see its routes, or to start a new one there.'}</p>}
       {p && <>
-        <button className="main go" autoFocus key={p.type + p.id} onClick={() => app.newRoute(p)}>Create new route</button>
+        <button className="main" autoFocus key={p.type + p.id} onClick={() => app.newRoute(p)}>Create new route</button>
         {/* OSM is asked for all of them first, so while that goes on the list may still grow. */}
         <p className="uses" role="status">{p.checking ? <><Spinner />Fetching all routes here</> : n ? `${count(n, 'route')} ${n === 1 ? 'uses' : 'use'} this ${what}` : `No routes use this ${what} yet`}</p>
         <ul>{p.routes.map(id => { const r = app.ds.relation(id); return r && <li key={id}><RouteItem app={app} r={r} onOpen={() => app.open(id)} /></li>; })}</ul>

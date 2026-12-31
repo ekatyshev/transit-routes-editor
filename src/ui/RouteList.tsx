@@ -56,7 +56,7 @@ const List = memo(function List({ app, covered }: ListProps) {
           <label><input type="checkbox" checked={app.onlyIssues} onChange={e => app.set({ onlyIssues: e.target.checked })} />Only with problems</label>
         </div>}
       </section>
-      <div className="new"><button className="main go" onClick={() => app.newRoute()}>Create new route</button></div>
+      <div className="new"><button className="main" onClick={() => app.newRoute()}>Create new route</button></div>
       <div className="row head">
         <label><input type="checkbox" checked={all} disabled={!rows.length} onChange={() => app.checkAll(all ? [] : rows.map(r => r.id))} />{app.checked.size ? `${app.checked.size} selected` : count(groups.length, 'route')}</label>
         <span className="grow" />
