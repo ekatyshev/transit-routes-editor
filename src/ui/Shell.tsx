@@ -9,7 +9,7 @@ import { RouteItem } from './RouteItem';
 import { label, languageName } from './lang';
 import { press } from './keys';
 import { RouteList } from './RouteList';
-import { DrivePanel, driveKey, PickPanel, OfferPanel, ReroutePanel, SplitPanel } from './Start';
+import { DrivePanel, driveKey, LoopPanel, loopKey, PickPanel, OfferPanel, ReroutePanel, SplitPanel } from './Start';
 import { finish, RoutePanel } from './RoutePanel';
 import { startTips } from './tips';
 
@@ -70,6 +70,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
       if (app.tool === 'drive') { if (p.drive) { p.drive.key === 'join' ? app.rejoin() : app.driveOn(p.drive.key, p.drive.edges); return; } if (!app.drive?.reroute) return; }
       if (app.tool === 'pick') { if (p.stop && p.member === undefined) { const n = app.ds.node(p.stop.id); app.pick(p.stop.type, p.stop.id, n ? [n.lon, n.lat] : p.lonlat); } else if (p.way) app.pick('way', p.way, p.lonlat); return; }
       if (app.tool === 'split') { if (p.split !== undefined) app.splitAt(p.split); return; }
+      if (app.tool === 'loop') { if (p.split !== undefined) app.loopPoint(p.split); else if (p.drive) app.loopTake(p.drive.key); return; }
       if (keys.current.shift && app.route) {
         if (!app.editing) return app.say(app.editMode ? 'Choose a variant to change its stops and roads' : 'Press Edit to change this route');
         // Only what is in the route counts here, so a stop beside its road does not get in the way.
@@ -104,7 +105,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
       const mod = e.ctrlKey || e.metaKey;
       // Ctrl + S is Done. The page itself is nothing to save, so the browser's own dialog never opens.
       if (e.code === 'KeyS' && mod && !e.shiftKey && !e.altKey) { e.preventDefault(); if (app.editMode && !app.dialog) finish(app); return; }
-      if (driveKey(app, e)) return;
+      if (driveKey(app, e) || loopKey(app, e)) return;
       // By the place of the key, so that it works with any keyboard layout. In a text field on a Mac, Ctrl + E goes to the end of the line.
       const typing = (e.target as HTMLElement).closest?.('input:not([type=checkbox]),textarea');
       if (e.code === 'KeyE' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && app.route && !app.dialog && !(typing && /Mac|iP/.test(navigator.platform) && e.ctrlKey)) { e.preventDefault(); if (!app.editMode) app.setEditing(true); return; }
@@ -130,7 +131,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
     <div className={'app' + (app.route ? ' has-route' : '') + (app.asking ? ' asking' : '')}>
       <header className="top" inert={!!app.asking}>
         <div>
-          <h1>TRED</h1>
+          <h1>TREdi</h1>
           {demo && <span className="tag">Sample town, not real data</span>}
           {app.backend.name === 'sandbox' && <span className="tag">Practice server</span>}
         </div>
@@ -140,9 +141,9 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
           <button className="main go" disabled={!n} onClick={() => app.review()} data-tip="Review changes" data-key="Ctrl + Enter">{n ? `Review ${count(n, 'change')}` : 'No changes'}</button>
         </div>
         <div>
-          {!demo && app.canSave && (app.user ? <Account app={app} /> : <button className="quiet" onClick={() => (app.canSignIn ? app.login() : app.set({ dialog: { kind: 'settings' } }))}>Log in</button>)}
           <button className="quiet icon" onClick={() => app.set({ dialog: { kind: 'settings' } })} aria-label="Settings" data-tip="Settings" data-key="Ctrl + ,">{GEAR}</button>
           <LanguageMenu app={app} />
+          {!demo && app.canSave && (app.user ? <Account app={app} /> : <button className="quiet" onClick={() => (app.canSignIn ? app.login() : app.set({ dialog: { kind: 'settings' } }))}>Log in</button>)}
         </div>
       </header>
       <RouteList app={app} covered={picking || !!app.asking} />
@@ -150,10 +151,10 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
       <main>
         <div className="map" ref={el} />
         <div className="atop">
-          {!app.asking && app.tool !== 'none' && app.tool !== 'drive' && app.tool !== 'pick' && <div className="hint"><span>{HINT[app.tool]}</span><button onClick={() => app.setTool('none')}>Done</button></div>}
+          {!app.asking && (app.tool === 'split' || app.tool === 'newstop') && <div className="hint"><span>{HINT[app.tool]}</span><button onClick={() => app.setTool('none')}>Done</button></div>}
           {!app.asking && <Fetch app={app} />}
         </div>
-        {app.asking ? <SplitPanel app={app} d={app.asking} /> : app.drive ? <DrivePanel app={app} /> : app.rest && app.tool === 'none' ? <ReroutePanel app={app} /> : app.offer && !app.dialog && <OfferPanel app={app} />}
+        {app.asking ? <SplitPanel app={app} d={app.asking} /> : app.loop ? <LoopPanel app={app} l={app.loop} /> : app.drive ? <DrivePanel app={app} /> : app.rest && app.tool === 'none' ? <ReroutePanel app={app} /> : app.offer && !app.dialog && <OfferPanel app={app} />}
         {app.editing && !app.asking && app.tool === 'none' && !app.busy && !app.reading && <div className="reading">{matchMedia('(hover: none)').matches ? (app.closeUp ? <><b>Tap</b> a stop or road to add it, or tap one of the route to remove it in the panel</> : 'Zoom in to add stops and roads') : app.closeUp ? <><b>Click</b> a stop or road to add it, <b>Shift + click</b> to remove it</> : <><b>Shift + click</b> removes a stop or road. Zoom in to add them</>}</div>}
         {menu && <ContextMenu app={app} p={menu} close={() => setMenu(null)} onStop={() => {
           // Close enough to put it beside the right road.

@@ -1,4 +1,5 @@
 import { piecesOf } from '../model/split';
+import { isClosed } from '../model/trace';
 import { sameElement, sameMembers, sameTags, type Dataset } from './dataset';
 import { elKey, keyOf, type Key, type Member, type OsmElement, type OsmWay, type Tags } from './types';
 
@@ -22,7 +23,13 @@ function mergeTags(o: Tags = {}, m: Tags = {}, t: Tags = {}): { tags: Tags; clas
 
 /** The same split on the road as someone else has shaped it since. Null when it was reversed or no longer has the points of the split. */
 function splitAgain(ds: Dataset, ids: number[], theirs: OsmWay): number[][] | null {
-  const at = ids.slice(0, -1).map(i => ds.way(i)!.nodes.at(-1)!).map(n => (theirs.nodes.indexOf(n) === theirs.nodes.lastIndexOf(n) ? theirs.nodes.indexOf(n) : -1));
+  const first = ds.way(ids[0])!.nodes[0];
+  if (first === ds.way(ids.at(-1)!)!.nodes.at(-1)) { // a loop, whose pieces may begin anywhere on it
+    const i = theirs.nodes.indexOf(first);
+    if (i < 0 || !isClosed(theirs)) return null;
+    theirs = { ...theirs, nodes: [...theirs.nodes.slice(i, -1), ...theirs.nodes.slice(0, i + 1)] };
+  }
+  const at = ids.slice(0, -1).map(i => ds.way(i)!.nodes.at(-1)!).map(n => (n !== first && theirs.nodes.indexOf(n) === theirs.nodes.lastIndexOf(n) ? theirs.nodes.indexOf(n) : -1));
   const bounds = [0, ...at, theirs.nodes.length - 1];
   if (!bounds.slice(1).every((b, i) => b > bounds[i])) return null;
   const shapes = ids.map((_, i) => theirs.nodes.slice(bounds[i], bounds[i + 1] + 1));

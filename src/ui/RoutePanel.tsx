@@ -5,7 +5,7 @@ import { guessSchema, memberPoint, servedStops, stopEntries, type StopEntry } fr
 import { hexOf } from '../model/colours';
 import { colorOf, modeOf, MODES } from '../model/modes';
 import { planTurn } from '../model/paths';
-import { legCoords, linksOf, traceRoute, type Link } from '../model/trace';
+import { isRing, legCoords, linksOf, traceRoute, type Link } from '../model/trace';
 import { unevenTags } from '../model/sync';
 import type { Issue } from '../model/validate';
 import { editorLinks } from '../osm/backend';
@@ -160,6 +160,7 @@ function Stops({ app, r, stops }: { app: App; r: OsmRelation; stops: StopEntry[]
       {stops.map((s, k) => (
         <li key={s.index + ':' + s.member.ref} ref={app.member === s.index ? on : undefined} className={(app.member === s.index ? 'on ' : '') + (over === s.index ? 'over ' : '')}
           draggable={app.editing} onDragStart={() => { drag.current = s.index; }} onDragOver={e => { e.preventDefault(); setOver(s.index); }} onDragEnd={() => setOver(null)} onDrop={() => { setOver(null); if (drag.current !== null) app.move(drag.current, s.index); drag.current = null; }}>
+          {app.editing && <span className="drag" data-tip="Drag to reorder">{DRAG}</span>}
           {number.has(s.index) ? <span className="num">{number.get(s.index)}</span> : <span className="num dot" />}
           <button className="text" data-tip={s.member.role || 'no role'} onClick={() => { app.set({ member: s.index, chosen: new Set() }); if (s.at) app.flyTo(s.at); }}>
             {shown(app.ds.get(keyOf(s.member.type, s.member.ref))?.tags, 'name') || s.name || (app.ds.get(keyOf(s.member.type, s.member.ref)) ? 'Unnamed stop' : app.ds.isDeleted(keyOf(s.member.type, s.member.ref)) ? 'Deleted in OSM' : 'Not downloaded')}
@@ -176,6 +177,7 @@ function Stops({ app, r, stops }: { app: App; r: OsmRelation; stops: StopEntry[]
     </ol>
   );
 }
+const DRAG = <svg viewBox="0 0 6 14" width="6" height="14" aria-hidden="true" fill="currentColor">{[2, 7, 12].flatMap(y => [1, 5].map(x => <circle key={`${x}${y}`} cx={x} cy={y} r="1" />))}</svg>;
 function Role({ value, options, onChange }: { value: string; options: string[]; onChange: (v: string) => void }) {
   return <Picker label="Role" value={value} onChange={onChange} options={[...new Set([value, ...options])].map(o => ({ value: o, label: o || 'no role' }))} />;
 }
@@ -215,7 +217,7 @@ function Ways({ app, r }: { app: App; r: OsmRelation }) {
               <button className="text" onClick={e => click(l.index, e.shiftKey)}>
                 <span>{name}</span>{more && <small>{more}</small>}
               </button>
-              {app.editing && app.member === l.index && <span className="acts"><Role value={m.role} options={['', 'hail_and_ride', 'forward', 'backward']} onChange={v => app.setRole(l.index, v)} />{!l.missing && <button data-tip="Split…" data-key="X" onClick={() => app.startSplit(l.way)}>Split…</button>}<button data-tip="Remove" data-key="Delete" onClick={() => app.remove([l.index])}>Remove</button>{!l.missing && !app.rest && n < legs.length - 1 && <button data-tip={'Reroute from here\nGive the route a new shape after this road'} data-key="R" onClick={() => app.startReroute(l.index)}>Reroute from here</button>}</span>}
+              {app.editing && app.member === l.index && <span className="acts"><Role value={m.role} options={['', 'hail_and_ride', 'forward', 'backward']} onChange={v => app.setRole(l.index, v)} />{!l.missing && (!isRing(app.ds.way(l.way)!) ? <button data-tip="Split…" data-key="X" onClick={() => app.startSplit(l.way)}>Split…</button> : n === legs.length - 1 && <button data-tip={'Exit or end…\nWhere the route leaves this loop, or ends on it'} data-key="X" onClick={() => app.startSplit(l.way)}>Exit or end…</button>)}<button data-tip="Remove" data-key="Delete" onClick={() => app.remove([l.index])}>Remove</button>{!l.missing && !app.rest && n < legs.length - 1 && <button data-tip={'Reroute from here\nGive the route a new shape after this road'} data-key="R" onClick={() => app.startReroute(l.index)}>Reroute from here</button>}</span>}
             </WayRow>
           );
         })}
@@ -236,13 +238,13 @@ function WayRow({ at, className, onHold: f, children }: { at?: RefObject<HTMLLIE
 
 function Gap({ app, r, at, leg }: { app: App; r: OsmRelation; at: number; leg: number }) {
   const turn = planTurn(app.ds, r, leg);
-  return <div className="gap"><button className="text" data-tip="Show on the map" onClick={() => app.zoomToGap(leg)}>{turn ? 'Turns off partway along the road' : 'Gap'}</button>{app.editing && <button onClick={() => app.fillGap(at)}>{turn ? 'Split there' : 'Fill along roads'}</button>}</div>;
+  return <div className="gap"><svg className="torn" viewBox="29 27 20 35" aria-hidden="true"><path d="M33.500 30.500C35.500 30.500 37 29 37 27H41C41 30 39.500 32.500 36.500 33.500L33.500 30.500ZM44.500 58.500C42.500 58.500 41 60 41 62L37 62C37 59 38.500 56.500 41.500 55.500L44.500 58.500Z" /></svg><button className="text" data-tip="Show on the map" onClick={() => app.zoomToGap(leg)}>{turn ? 'Turns off partway along the road' : 'Gap'}</button>{app.editing && <button onClick={() => app.fillGap(at)}>{turn ? 'Split there' : 'Fill along roads'}</button>}</div>;
 }
 /** One row of the line of travel. With possible issues shown it is orange where it goes against one-way. */
 function Rail({ k, two, warn, end }: { k: Link; two: boolean; warn: boolean; end?: 'first' | 'last' }) {
   const text = [end && `${end} way of the route`, two && (k.rail ? 'Backward line' : 'Forward line'), k.missing ? 'not downloaded' : k.ring ? 'roundabout' : k.dir === 1 ? 'along the direction of the road' : 'against the direction of the road', k.against && 'against one-way', k.gap && 'gap before this road'].filter(Boolean).join(', ');
   return (
-    <span className={['rail', k.first && 'first', k.last && 'last', k.gap && 'brk', k.missing && 'missing', warn && k.against && 'against'].filter(Boolean).join(' ')} style={{ left: k.rail ? 33 : 13 }} role="img" aria-label={text} data-tip={end && !k.missing ? (end === 'first' ? 'The route starts here' : 'The route ends here') : undefined}>
+    <span className={['rail', k.first && 'first', k.last && 'last', k.gap && (two ? 'brk' : 'torn'), k.missing && 'missing', warn && k.against && 'against'].filter(Boolean).join(' ')} style={{ left: k.rail ? 33 : 13 }} role="img" aria-label={text} data-tip={end && !k.missing ? (end === 'first' ? 'The route starts here' : 'The route ends here') : undefined}>
       {end && !k.missing ? <svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" fill="var(--uui-text-tertiary)" />{end === 'first' ? <path d="M6.500 7.500h7L10 13.800z" fill="var(--uui-neutral-0)" stroke="var(--uui-neutral-0)" strokeLinejoin="round" /> : <rect x="6.800" y="6.800" width="6.400" height="6.400" rx="1" fill="var(--uui-neutral-0)" />}</svg>
         : (k.missing || k.ring) && <svg viewBox="0 0 20 20">{k.missing ? <text x="10" y="15" textAnchor="middle" fontWeight="600">?</text> : <circle cx="10" cy="10" r="6" fill="var(--uui-neutral-0)" stroke={warn && k.against ? 'var(--route-against-oneway)' : 'var(--route-way-line)'} strokeWidth="3" />}</svg>}
     </span>

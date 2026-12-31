@@ -38,7 +38,7 @@ export function onewayFor(t: Tags = {}, rail = false): 1 | -1 | 0 {
   return 0;
 }
 
-function walkRing(ds: Dataset, w: OsmWay, from: number, to: number): { nodes: number[]; dir: 1 | -1 } {
+export function walkRing(ds: Dataset, w: OsmWay, from: number, to: number): { nodes: number[]; dir: 1 | -1 } {
   const ring = w.nodes.slice(0, -1), n = ring.length, a = ring.indexOf(from), b = ring.indexOf(to);
   const go = (step: 1 | -1) => {
     const out = [ring[a]];
@@ -52,7 +52,7 @@ function walkRing(ds: Dataset, w: OsmWay, from: number, to: number): { nodes: nu
   return len(f) <= len(r) ? { nodes: f, dir: 1 } : { nodes: r, dir: -1 };
 }
 
-const ends = (w: OsmWay) => (isRing(w) ? w.nodes : [w.nodes[0], w.nodes[w.nodes.length - 1]]);
+export const ends = (w: OsmWay) => (isRing(w) ? w.nodes : [w.nodes[0], w.nodes[w.nodes.length - 1]]);
 
 function step(ds: Dataset, w: OsmWay, enter: number, next?: OsmWay): { nodes: number[]; dir: 1 | -1 } | null {
   if (isRing(w)) {

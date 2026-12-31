@@ -1,7 +1,8 @@
 import { Dataset, sameTags, type Edits, type Tx } from '../osm/dataset';
 import type { LonLat, Member, OsmRelation, OsmWay } from '../osm/types';
 import { bearing, dist, lineLength } from './geo';
-import { isClosed, onewayFor } from './trace';
+import { guessSchema, pathIndexes } from './members';
+import { ends, isClosed, onewayFor, traceRoute, walkRing } from './trace';
 
 const firstOf = (w: OsmWay) => w.nodes[0], lastOf = (w: OsmWay) => w.nodes[w.nodes.length - 1];
 const endsOf = (w?: OsmWay): number[] => (!w || !w.nodes.length ? [] : isClosed(w) ? w.nodes : [firstOf(w), lastOf(w)]);
@@ -9,18 +10,26 @@ const endsOf = (w?: OsmWay): number[] => (!w || !w.nodes.length ? [] : isClosed(
 /**
  * Split a way at the given node positions and repair every loaded relation that uses it.
  * The longest piece keeps the id and history. Returns the piece ids in the way's own node order.
+ * A closed way needs two positions or more, and its pieces start at the first of them (see loopCuts).
  * Callers must have downloaded all parent relations first (see prepareSplit).
  */
 export function splitWay(tx: Tx, wayId: number, at: number[]): number[] {
   const ds = tx.ds, w = ds.way(wayId);
   if (!w) throw new Error(`Way ${wayId} is not loaded`);
-  if (isClosed(w)) throw new Error(`Way ${wayId} is a closed loop and cannot be split automatically`);
-  const cuts = [...new Set(at)].filter(i => Number.isInteger(i) && i > 0 && i < w.nodes.length - 1).sort((a, b) => a - b);
+  const closed = isClosed(w), size = w.nodes.length - 1;
+  const cuts = [...new Set(closed ? at.map(i => i % size) : at)].filter(i => Number.isInteger(i) && (closed ? i >= 0 : i > 0) && i < size).sort((a, b) => a - b);
+  if (closed && cuts.length === 1) throw new Error(`Way ${wayId} is a closed loop and has to be split at two points`);
   if (!cuts.length) return [wayId];
   const parents = ds.parents('way', wayId);
-  if (wayId > 0 && (!ds.splitSeen.has(wayId) || ds.base.get('w' + wayId) === w)) ds.splitSeen.set(wayId, Object.fromEntries(parents.map(r => [r.id, r.version ?? 0])));
-  const bounds = [0, ...cuts, w.nodes.length - 1];
-  const pieces = bounds.slice(1).map((b, i) => w.nodes.slice(bounds[i], b + 1));
+  if (wayId > 0 && (!ds.splitSeen.has(wayId) || ds.base.get('w' + wayId) === w)) {
+    // Also a route that was taken out of the way while its roads are split. It may look unchanged afterwards, when its part keeps the id.
+    const seen = Object.fromEntries(parents.map(r => [r.id, r.version ?? 0]));
+    for (const r of ds.base.values()) if (r.type === 'relation' && r.visible !== false && r.members.some(m => m.type === 'way' && m.ref === wayId)) seen[r.id] ??= r.version ?? 0;
+    ds.splitSeen.set(wayId, seen);
+  }
+  const bounds = [0, ...cuts, size];
+  const pieces = closed ? cuts.map((a, i) => (i + 1 < cuts.length ? w.nodes.slice(a, cuts[i + 1] + 1) : [...w.nodes.slice(a, -1), ...w.nodes.slice(0, cuts[0] + 1)]))
+    : bounds.slice(1).map((b, i) => w.nodes.slice(bounds[i], b + 1));
   const len = pieces.map(p => lineLength(p.map(n => ds.coord(n)).filter(Boolean) as LonLat[]));
   const keep = len.indexOf(Math.max(...len));
   const ids = pieces.map((nodes, i) => {
@@ -40,8 +49,56 @@ export function repairRelation(tx: Tx, r: OsmRelation, old: OsmWay, ids: number[
   const ds = tx.ds;
   tx.members(r.id, ms => {
     if (!ms.some(m => m.type === 'way' && m.ref === old.id)) return ms;
-    return isTurn(ms) ? turnMembers(ds, r, ms, old, ids, () => tx.unsure?.add(r.id)) : lineMembers(ds, ms, old, ids);
+    return isTurn(ms) ? turnMembers(ds, r, ms, old, ids, () => tx.unsure?.add(r.id)) : isClosed(old) ? loopMembers(ds, r, ms, old, ids) : lineMembers(ds, ms, old, ids);
   });
+}
+
+/** The pieces met on a walk along these points, in the order they are passed. */
+export function piecesAlong(ds: Dataset, ids: number[], nodes: number[]): number[] {
+  const on = new Map<string, number>(), out: number[] = [];
+  for (const id of ids) ds.way(id)!.nodes.forEach((n, i, l) => { if (i) { on.set(`${l[i - 1]}|${n}`, id); on.set(`${n}|${l[i - 1]}`, id); } });
+  for (let i = 1; i < nodes.length; i++) { const id = on.get(`${nodes[i - 1]}|${nodes[i]}`); if (id !== undefined && out.at(-1) !== id) out.push(id); }
+  return out.length > 1 && out[0] === out.at(-1) ? out.slice(0, -1) : out;
+}
+/** The data as it was with a loop in one piece, to see how a route runs over it. */
+function withLoop(ds: Dataset, loop: OsmWay): Dataset {
+  const was = new Dataset();
+  was.base = ds.base; was.edits = new Map(ds.edits).set('w' + loop.id, loop);
+  return was;
+}
+/** Where routes come on to a loop and leave it. */
+interface Pass { index: number; nodes: number[]; joints: number[] }
+function passes(ds: Dataset, r: OsmRelation, loop: OsmWay): Pass[] {
+  if (r.tags?.type !== 'route') return [];
+  if (guessSchema(ds, r) !== 'v1') {
+    const legs = traceRoute(ds, r);
+    return legs.flatMap((l, k) => {
+      if (l.way !== loop.id || l.missing) return [];
+      const from = l.nodes[0], to = l.nodes[l.nodes.length - 1], on = k > 0 && !l.gapBefore && !legs[k - 1].missing, off = legs[k + 1] && !legs[k + 1].gapBefore && !legs[k + 1].missing;
+      return [{ index: l.index, nodes: on || off ? l.nodes : [], joints: [...(on ? [from] : []), ...(off ? [to] : [])] }];
+    });
+  }
+  // Both directions in one relation: all of the loop is used, from wherever its neighbours touch it.
+  const path = pathIndexes(ds, r);
+  return path.flatMap((i, k) => {
+    if (r.members[i].ref !== loop.id) return [];
+    const joints = [path[k - 1], path[k + 1]].flatMap(j => { const w = j === undefined ? undefined : ds.way(r.members[j].ref); return w && w.id !== loop.id ? [...new Set(ends(w))].filter(n => loop.nodes.includes(n)) : []; });
+    return [{ index: i, nodes: joints.length ? walkRing(ds, loop, joints[0], joints[0]).nodes : [], joints }];
+  });
+}
+/**
+ * Where to cut a loop so that a route can use the part between these points. Every other route on it is cut free
+ * at the points where it comes and goes as well, or its roads would no longer meet the pieces at their ends.
+ */
+export function loopCuts(ds: Dataset, wayId: number, at: number[]): number[] {
+  const w = ds.way(wayId)!, own = [...new Set(at)].map(n => w.nodes.indexOf(n)).filter(i => i >= 0);
+  if (own.length < 2) return [];
+  return [...new Set([...own, ...ds.parents('way', wayId).flatMap(r => passes(ds, r, w)).flatMap(p => p.joints).map(n => w.nodes.indexOf(n))])].sort((a, b) => a - b);
+}
+/** A route keeps the part of the loop it runs over; boundaries, areas and streets keep all of it. */
+function loopMembers(ds: Dataset, r: OsmRelation, ms: Member[], old: OsmWay, ids: number[]): Member[] {
+  const was = withLoop(ds, old), parts = new Map(passes(was, { ...r, members: ms }, old).map(p => [p.index, piecesAlong(ds, ids, p.nodes)]));
+  return ms.flatMap((m, i) => (m.type === 'way' && m.ref === old.id ? (parts.get(i)?.length ? parts.get(i)! : ids).map(ref => ({ ...m, ref })) : [m]));
 }
 
 /** Routes, boundaries, multipolygons, streets: all pieces take the place of the way, in the order they are passed. */
@@ -118,6 +175,11 @@ function turnMembers(ds: Dataset, r: OsmRelation, ms: Member[], old: OsmWay, ids
     const k = viaRoads.indexOf(m), before = k > 0 ? ds.way(viaRoads[k - 1].ref) : ds.way(ms.find(x => x.role === 'from' && x.type === 'way')?.ref ?? 0);
     const after = k < viaRoads.length - 1 ? ds.way(viaRoads[k + 1].ref) : ds.way(ms.find(x => x.role === 'to' && x.type === 'way')?.ref ?? 0);
     const b = endsOf(before), a = endsOf(after);
+    if (isClosed(old)) {
+      const on = old.nodes.find(n => b.includes(n)), off = old.nodes.find(n => a.includes(n));
+      const part = on === undefined || off === undefined ? [] : piecesAlong(ds, ids, walkRing(ds, old, on, off).nodes);
+      return (part.length ? part : ids).map(ref => ({ ...m, ref }));
+    }
     const back = (b.includes(lastOf(old)) && !b.includes(firstOf(old))) || (a.includes(firstOf(old)) && !a.includes(lastOf(old)) && !b.includes(firstOf(old)));
     return (back ? ids.slice().reverse() : ids).map(ref => ({ ...m, ref }));
   });
@@ -199,15 +261,20 @@ export function repairLate(tx: Tx): number {
 /** The present pieces of a way that was split in this session, in its old node order; null if they no longer add up to it. */
 export function piecesOf(ds: Dataset, origin: OsmWay): number[] | null {
   const pool = [ds.way(origin.id), ...[...ds.edits.values()].filter((e): e is OsmWay => e?.type === 'way' && e.id < 0)].filter((w): w is OsmWay => !!w);
-  const out: number[] = [];
-  let at = 0;
-  while (at < origin.nodes.length - 1) {
-    const w = pool.find(p => !out.includes(p.id) && p.nodes.length > 1 && p.nodes.every((n, i) => n === origin.nodes[at + i]));
-    if (!w) return null;
-    out.push(w.id);
-    at += w.nodes.length - 1;
-  }
-  return out;
+  const size = origin.nodes.length - 1, loop = isClosed(origin);
+  const from = (start: number): number[] | null => {
+    const out: number[] = [];
+    for (let at = start; at < start + size; ) {
+      const w = pool.find(p => !out.includes(p.id) && p.nodes.length > 1 && at + p.nodes.length - 1 <= start + size && p.nodes.every((n, i) => n === origin.nodes[loop ? (at + i) % size : at + i]));
+      if (!w) return null;
+      out.push(w.id);
+      at += w.nodes.length - 1;
+    }
+    return out;
+  };
+  // The pieces of a loop may begin anywhere on it.
+  for (let i = 0; i < (loop ? size : 1); i++) { const out = from(i); if (out) return out; }
+  return null;
 }
 
 /** A place where a road was split in this session, between two of its present pieces. */
@@ -229,7 +296,7 @@ function seams(ds: Dataset): Seam[] {
   return [...ds.origins.values()].flatMap(origin => {
     const ids = origin.type === 'way' ? piecesOf(ds, origin) : null;
     if (origin.type !== 'way' || !ids || ids.length < 2) return [];
-    return ids.slice(1).map((right, i) => {
+    return (isClosed(origin) ? [...ids.slice(1), ids[0]] : ids.slice(1)).map((right, i) => {
       const left = ids[i], a = ds.way(left)!, users = [...new Map([left, right].flatMap(w => ds.parents('way', w)).map(r => [r.id, r])).values()];
       const needed = !sameTags(a.tags, ds.way(right)!.tags) || users.some(r => literal(ds, r, origin.id) && !isTurn(r.members) && !pairs(r.members, left, right));
       return { key: `${origin.id}|${lastOf(a)}`, origin, left, right, needed };
@@ -251,7 +318,8 @@ export function undoSplits(tx: Tx, before: Edits): OsmWay[] {
     if (!s) return [...done.values()];
     const a = ds.way(s.left)!, b = ds.way(s.right)!, keep = s.right === s.origin.id ? b : a, gone = keep === a ? b : a;
     const users = [...new Map([a.id, b.id].flatMap(w => ds.parents('way', w)).map(r => [r.id, r])).values()].filter(r => literal(ds, r, s.origin.id));
-    tx.put({ ...keep, nodes: [...a.nodes, ...b.nodes.slice(1)] });
+    const nodes = [...a.nodes, ...b.nodes.slice(1)];
+    tx.put({ ...keep, nodes: isClosed(s.origin) && nodes[0] === nodes[nodes.length - 1] ? s.origin.nodes : nodes });
     for (const r of users) tx.members(r.id, ms => {
       const both = pairs(ms, a.id, b.id), drop = new Set(both?.map(p => p[1]));
       // A turn rule had been left with the part at its junction.

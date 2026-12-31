@@ -1,6 +1,6 @@
-# TRED
+# TREdi
 
-TRED (Transit Route Editor) is a web editor for public transport route relations in OpenStreetMap: browse what exists in the map view or in an
+TREdi (Transit Route Editor) is a web editor for public transport route relations in OpenStreetMap: browse what exists in the map view or in an
 administrative unit, repair it, change many routes at once, and create new ones. It is a static site with no server of its own.
 
 Open it: **https://ekatyshev.github.io/transit-routes-editor/**, or try the [sample town](https://ekatyshev.github.io/transit-routes-editor/?demo), where nothing leaves the browser.
@@ -46,7 +46,7 @@ npm run e2e                            # the whole app in Chrome, on the sample 
 
 ## Clicking on the map
 
-From zoom 13 routes are fetched by themselves a moment after the map stops (15 on the practice server, which returns everything in the view, and closer still where that was too much). Further out, up to zoom 10 (12), "Show routes in this area" fetches them, and further out nothing is fetched for the view. Around a chosen administrative unit the list stays that of the unit.
+From zoom 13 routes are fetched by themselves a moment after the map stops (15 on the practice server, which returns everything in the view). Where a view holds too much for one answer, the editor asks to zoom in until it is seen from closer up or left. Further out, up to zoom 10 (12), "Show routes in this area" fetches them, and further out nothing is fetched for the view. Around a chosen administrative unit the list stays that of the unit.
 
 A click on a road first asks OSM for every route that uses it. They are listed on the left, also when there is only one, and a route opens when it is chosen there.
 
@@ -82,6 +82,17 @@ road they stand on and come first, in travel order; ways follow without `forward
 direction, or a round trip, stays one relation and is only put in order. Whatever fits neither direction is left out and
 named in a message. Based on the [Public transport](https://wiki.openstreetmap.org/wiki/Public_transport) and
 [route=bus](https://wiki.openstreetmap.org/wiki/Tag:route%3Dbus) pages of the OSM wiki.
+
+## Roundabouts and other loops
+
+A closed way has no ends that would tell where a route comes on to it and leaves it. When one is clicked at the end of the route, the editor asks:
+
+- **Roundabout** (`junction=roundabout` or `circular`): all exits at once, in the order they are passed, the road the route came by last if it may be driven back. The exit road goes into the route together with the roundabout, which stays in one piece. The last choice is for a route that finishes on the roundabout, at a point that is then clicked.
+- **Any other loop:** the point where the route comes on to it, unless the route already ends there, and the point where it leaves or finishes. Where both directions are allowed, one of them is chosen. The first point again means once all the way round.
+
+At the start of a route it works the same way backwards. A loop that already is the last road of a route has "Exit or end…" in the Ways tab.
+
+For a route that uses only a part, the loop is split at both points, and wherever another route comes on to it or leaves it, so that each route keeps exactly the parts it runs over. Areas, boundaries and streets keep all parts.
 
 ## Splitting roads
 

@@ -248,7 +248,7 @@ const had = await st(() => app.drive.laid.length); await click(at); await p.wait
     await p.keyboard.press('Delete'); await p.waitForFunction(n => app.route.members.length === n, n);
   });
   await step('shows the line of travel and splits a road by hand', async () => {
-    await p.getByRole('tab', { name: /^Ways/ }).click(); await shot('21-ways'); assert.deepEqual(await p.locator('.ways .rail[data-tip]').evaluateAll(l => l.map(e => e.dataset.tip)), ['The route starts here', 'The route ends here']); const rows = await p.locator('.ways li').count(); assert.equal(await p.locator('.ways .rail').count(), rows); assert.equal(await p.locator('.ways .rail.brk').count(), 0);
+    await p.getByRole('tab', { name: /^Ways/ }).click(); await shot('21-ways'); assert.deepEqual(await p.locator('.ways .rail[data-tip]').evaluateAll(l => l.map(e => e.dataset.tip)), ['The route starts here', 'The route ends here']); const rows = await p.locator('.ways li').count(); assert.equal(await p.locator('.ways .rail').count(), rows); assert.equal(await p.locator('.ways .rail.torn').count(), 0);
     const i = await st(() => [...document.querySelectorAll('.ways li')].findIndex((_, k) => { const w = app.route.members.filter(m => m.type === 'way')[k]; return app.ds.way(w.ref).nodes.length > 3; })); assert.ok(i >= 0);
     await p.locator('.ways .text').nth(i).click(); await p.waitForTimeout(700); await p.getByRole('button', { name: 'Split…' }).click(); await p.waitForTimeout(900); await shot('22-split');
     await click(await st(() => app.splitPoints().find(q => q.junction).at)); const ok = p.getByRole('button', { name: 'Split and continue' }); await ok.waitFor(); await p.waitForTimeout(700); await shot('23-confirm');
@@ -259,7 +259,7 @@ const had = await st(() => app.drive.laid.length); await click(at); await p.wait
       await p.locator('.roads button').click(); await p.waitForTimeout(900); assert.ok((await at())[2] > 15.5); assert.ok(await st(() => mapView.map.queryRenderedFeatures({ layers: ['splitpts'] }).length > 0)); }
     await p.locator('.map canvas').focus(); await p.keyboard.press('Enter');
     await p.waitForFunction(n => document.querySelectorAll('.ways li').length === n, rows + 1); assert.ok(!(await gaps())); assert.equal(await sound(), gapsBefore);
-    await p.locator('.ways .text').nth(1).click(); await p.keyboard.press('Delete'); await p.waitForTimeout(300); await shot('24-gap'); assert.equal(await p.locator('.ways .rail.brk').count(), await st(() => app.issuesOf(app.selected).find(i => i.code === 'gaps')?.members.length ?? 0));
+    await p.locator('.ways .text').nth(1).click(); await p.keyboard.press('Delete'); await p.waitForTimeout(300); await shot('24-gap'); assert.equal(await p.locator('.ways .rail.torn').count(), await st(() => app.issuesOf(app.selected).find(i => i.code === 'gaps')?.members.length ?? 0));
     await p.getByRole('button', { name: 'Undo', exact: true }).click();
   });
   await step('reroutes from a road, and joins the old route where the new roads meet it', async () => {
@@ -467,6 +467,32 @@ const had = await st(() => app.drive.laid.length); await click(at); await p.wait
     assert.equal(asked.at(-1).searchParams.get('code'), 'c1'); assert.ok(asked.at(-1).searchParams.get('code_verifier'));
     if (shots) await q.screenshot({ path: `${shots}/51-phone-save.png` }); await q.reload(); await q.waitForFunction(() => window.mapView?.app.user?.name === 'Tester');
     const me = q.getByRole('button', { name: 'Account of Tester' }); await q.waitForFunction(() => document.querySelector('.avatar')?.textContent === 'T'); await me.tap(); assert.equal(await q.getByRole('link', { name: 'Open OSM profile' }).getAttribute('href'), 'https://master.apis.dev.openstreetmap.org/user/Tester'); if (shots) await q.screenshot({ path: `${shots}/57-account.png` }); await q.getByRole('button', { name: 'Log out' }).tap(); await q.getByRole('button', { name: 'Log in' }).waitFor(); await c.close();
+  });
+  await step('asks to zoom in where a view holds too much', async () => {
+    const c = await b.newContext({ viewport: { width: 1200, height: 800 } }), q = await c.newPage(), site = new URL(url).origin; let full = true;
+    await c.route(u => u.origin !== site, r => (/map\.json/.test(r.request().url()) ? r.fulfill(full ? { status: 400, body: 'You requested too many nodes', headers: { 'access-control-allow-origin': '*' } } : { json: { elements: [] }, headers: { 'access-control-allow-origin': '*' } }) : r.abort()));
+    await q.addInitScript(() => localStorage.setItem('tre:settings', JSON.stringify({ server: 'sandbox', overpass: [], names: null, clientId: { live: '', sandbox: 'x' } })));
+    await q.goto(`${site}/#14.2/41.7/44.8`); const go = q.getByRole('button', { name: 'Show routes in this area' }), far = q.getByText('Zoom in to fetch routes'); await go.click(); await far.waitFor(); assert.equal(await go.count(), 0); assert.ok(await q.getByText('too much data in this view').isVisible());
+    await q.evaluate(() => mapView.map.panBy([60, 0], { duration: 0 })); await q.waitForTimeout(400); assert.ok(await far.isVisible());
+    await q.evaluate(() => mapView.map.panBy([1500, 0], { duration: 0 })); await go.waitFor(); await q.evaluate(() => mapView.map.panBy([-1500, 0], { duration: 0 })); await far.waitFor();
+    full = false; await q.evaluate(() => mapView.map.zoomTo(14.8, { duration: 0 })); await go.click(); await q.waitForFunction(() => mapView.app.fetching === 'have'); await c.close();
+  });
+  await step('leads a route over a roundabout, and ends it on one or on a loop', async () => {
+    const q = await b.newPage({ viewport: { width: 1440, height: 900 } }); q.on('pageerror', e => errors.push(e.message)); await q.goto(url); await q.waitForFunction(() => window.app?.listed.length > 5 && !app.busy);
+    await q.evaluate(() => mapView.map.jumpTo({ center: [0.0186, 0.0012], zoom: 17 })); await q.waitForFunction(() => [...app.ds.all('way')].some(w => w.tags?.junction)); await q.waitForTimeout(500);
+    const names = l => q.evaluate(l => l.map(i => app.ds.way(i).tags.name ?? 'round'), l), mine = () => q.evaluate(() => app.route.members.filter(m => m.type === 'way').map(m => m.ref)), sound = () => q.evaluate(() => app.issuesOf(app.selected).every(i => i.code !== 'gaps'));
+    /** Click a point of a way on the map, given by its position along it. */
+    const click = async (name, k) => { const at = await q.evaluate(([name, k]) => { const w = [...app.ds.all('way')].find(w => (w.tags?.name ?? w.tags?.junction) === name), n = w.nodes, i = Math.floor(k), a = app.ds.coord(n[i]), z = app.ds.coord(n[i + 1] ?? n[i]), x = mapView.map.project([a[0] + (z[0] - a[0]) * (k - i), a[1] + (z[1] - a[1]) * (k - i)]), d = document.querySelector('.map').getBoundingClientRect(); return [d.x + x.x, d.y + x.y]; }, [name, k]); await q.mouse.click(...at); await q.waitForTimeout(900); };
+    const first = await q.evaluate(() => { const w = [...app.ds.all('way')].filter(w => w.tags?.name === 'Airport Road').sort((a, b) => app.ds.coord(a.nodes[0])[0] - app.ds.coord(b.nodes[0])[0])[0]; app.ds.change('New', tx => { window.made = tx.create({ type: 'relation', tags: { type: 'route', route: 'bus', ref: '99', 'public_transport:version': '2' }, members: [{ type: 'way', ref: w.id, role: '' }] }); }); app.open(window.made, false, true); return w.id; });
+    await q.waitForTimeout(900); await click('roundabout', 2.5); const card = q.locator('.card'); assert.match(await card.innerText(), /Quarry Lane\s+exit 1[^]*Airport Road\s+exit 2[^]*Hill Road\s+exit 3[^]*back the way it came[^]*Finishes on the roundabout/); if (shots) await q.screenshot({ path: `${shots}/60-exits.png` });
+    assert.deepEqual(await mine(), [first]); await q.keyboard.press('Escape'); assert.equal(await card.count(), 0); assert.deepEqual(await mine(), [first]); await q.waitForTimeout(300); // The map draws the roads again.
+    await click('roundabout', 2.5); await card.getByText('Airport Road').first().click(); await q.waitForTimeout(700); assert.deepEqual(await names(await mine()), ['Airport Road', 'round', 'Airport Road']); assert.ok(await sound());
+    await q.keyboard.press('Control+z'); await q.waitForTimeout(400); assert.deepEqual(await mine(), [first]);
+    await click('roundabout', 2.5); await q.keyboard.press('5'); await q.waitForTimeout(400); if (shots) await q.screenshot({ path: `${shots}/61-finish.png` }); await click('roundabout', 3); await q.getByRole('button', { name: 'Split and continue' }).click(); await q.waitForTimeout(700);
+    assert.equal((await mine()).length, 2); assert.ok(await sound()); assert.equal(await q.evaluate(() => { const w = app.ds.way(app.route.members.at(-1).ref); return w.nodes[0] === w.nodes.at(-1); }), false);
+    await q.keyboard.press('Control+z'); await q.waitForTimeout(400); await q.evaluate(() => mapView.map.jumpTo({ center: [0.0212, 0.0012], zoom: 16.4 })); await q.waitForTimeout(700); await click('roundabout', 2.5); await q.keyboard.press('2'); await q.waitForTimeout(700); await q.evaluate(() => mapView.map.jumpTo({ center: [0.0212, 0.0012], zoom: 16.4 })); await q.waitForTimeout(700);
+    await click('Village Green', 2.5); await click('Village Green', 2); assert.match(await card.innerText(), /Which way round/); if (shots) await q.screenshot({ path: `${shots}/62-loop.png` }); await q.keyboard.press('1'); await q.getByRole('button', { name: 'Split and continue' }).click(); await q.waitForTimeout(700);
+    assert.deepEqual(await names(await mine()), ['Airport Road', 'round', 'Airport Road', 'Village Green']); assert.ok(await sound()); if (shots) await q.screenshot({ path: `${shots}/63-end.png` }); await q.close();
   });
   assert.deepEqual(errors, []);
 } catch (e) {

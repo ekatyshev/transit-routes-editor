@@ -46,6 +46,15 @@ export function buildTown(): Incoming[] {
     const a = pt(i, j), b = pt(i, j + 1), x = a[0] * 0.6 + b[0] * 0.4, y = a[1] * 0.6 + b[1] * 0.4, name = `${V[i]} ${j + 1}`;
     for (const [s, d] of [['N', 1], ['S', -1]] as const) stop.set(`v${i}.${j}${s}`, node(x + d * kerb, y + (s === 'S' ? 0.0002 : 0), { highway: 'bus_stop', public_transport: 'platform', bus: 'yes', name }));
   }
+  // East of the town a road leads over a roundabout to a village with a street that comes back to itself.
+  const [ex, ey] = pt(COLS - 1, 4), round = Array.from({ length: 12 }, (_, i) => node(ex + 0.0031 - 0.00035 * Math.cos(i * Math.PI / 6), ey - 0.00035 * Math.sin(i * Math.PI / 6)));
+  way([...round.slice(5), ...round.slice(0, 6)], { highway: 'secondary', junction: 'roundabout' });
+  way([cross[COLS - 1][4], node(ex + 0.0014, ey + 0.00012), round[0]], { highway: 'secondary', name: 'Airport Road' });
+  way([round[3], node(ex + 0.0031, ey - 0.0022)], { highway: 'residential', name: 'Quarry Lane' });
+  way([round[9], node(ex + 0.0031, ey + 0.0022)], { highway: 'residential', name: 'Hill Road' });
+  const green = Array.from({ length: 10 }, (_, i) => node(ex + 0.0067 - 0.0011 * Math.cos(i * Math.PI / 5), ey - 0.0009 * Math.sin(i * Math.PI / 5)));
+  way([round[6], node(ex + 0.0045, ey - 0.0001), green[0]], { highway: 'secondary', name: 'Airport Road' });
+  way([...green.slice(4), ...green.slice(0, 5)], { highway: 'residential', name: 'Village Green' });
   ds.load(els, 'api');
   ds.newId = () => wid++; // pieces of split roads are ordinary sample roads
   const spoilers: (() => void)[] = [];

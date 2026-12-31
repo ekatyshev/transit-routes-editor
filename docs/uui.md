@@ -32,6 +32,8 @@ The editor does not use the UUI library. It follows its look in `src/ui/style.cs
 | Something is wrong here, and it stays | Alert |
 | Something has just happened | NotificationCard |
 | How many | CountIndicator |
+| A button hides a choice that is on, such as a filter | Small yellow dot in its top right corner |
+| Rows that can be put in another order | Handle of six dots before the row, as in UUI's DragHandle |
 
 ## Kept on purpose
 

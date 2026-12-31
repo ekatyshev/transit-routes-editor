@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import type { App } from '../app';
+import type { App, Loop } from '../app';
 import type { Choice } from '../model/drive';
+import { pathIndexes } from '../model/members';
 import { keyOf } from '../osm/types';
 import { label } from './lang';
 import { Alert, count, CROSS, Key, Spinner } from './parts';
@@ -57,7 +58,7 @@ export function SplitPanel({ app, d }: { app: App; d: NonNullable<App['asking']>
       <div className="body">
         <ul className="roads">{d.roads.map(r => <li key={r.way}><button data-tip="Show on the map" onClick={() => show(r)}><b>{r.name}</b>{r.cuts.some(c => c.cross) && <span>at {[...new Set(r.cuts.map(c => c.cross).filter(Boolean))].join(' and ')}</span>}<small>{r.uses ? `used by ${r.uses}` : 'not used by any relation'}</small></button></li>)}</ul>
         {d.roads.some(r => r.unsure.length) && <Alert of="error"><b>Check afterwards</b><span>The split goes through a junction where nothing tells which part of the road a turn rule is for. It stays on one of them: {[...new Map(d.roads.flatMap(r => r.unsure).map(u => [u.id, u])).values()].map((u, i) => <span key={u.id}>{i > 0 && ', '}{u.rule} (relation {u.id})</span>)}.</span></Alert>}
-        <p>{d.turns ? `The route turns on to or off ${d.roads.length === 1 ? 'this road' : 'these roads'} partway, at the yellow ${points.length === 1 ? 'point' : 'points'} on the map. Splitting there lets it use only the part it needs. ` : 'It is split at the yellow point on the map. '}Routes, areas and boundaries on the road keep both parts, and a turn restriction keeps the part at its junction.</p>
+        <p>{d.turns ? `The route turns on to or off ${d.roads.length === 1 ? 'this road' : 'these roads'} partway, at the yellow ${points.length === 1 ? 'point' : 'points'} on the map. Splitting there lets it use only the part it needs. ` : 'It is split at the yellow point on the map. '}{d.roads.every(r => r.loop) ? 'Other routes keep the parts they run over, areas and boundaries keep all of it,' : `Routes, areas and boundaries on the road keep both parts,${d.roads.some(r => r.loop) ? ' on a loop other routes keep those they run over,' : ''}`} and a turn restriction keeps the part at its junction.</p>
       </div>
       {/* Enter goes on; Space does not, as it is pressed over and over while drawing. */}
       <div className="row"><button ref={main} className="main" onKeyUp={e => { if (e.key === ' ') e.preventDefault(); }} onClick={() => d.answer(true)}>Split and continue</button><button className="ghost" onClick={() => d.answer(false)}>Cancel</button></div>
@@ -115,6 +116,37 @@ export function OfferPanel({ app }: { app: App }) {
   </section>;
 }
 const TARGET = <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="6" /><path d="M12 2v5M12 17v5M2 12h5M17 12h5" /></svg>;
+
+/** Keys while it is asked how the route runs over a loop. */
+export function loopKey(app: App, e: KeyboardEvent): boolean {
+  if (!app.loop || app.dialog || e.altKey || e.ctrlKey || e.metaKey || (e.target as HTMLElement).closest?.('input,textarea,[role=combobox],dialog')) return false;
+  const digit = e.code.match(/^(?:Digit|Numpad)(\d)$/)?.[1], n = app.loopChoices().length;
+  if (digit) { if (Number(digit) === n + 1 && stays(app.loop)) app.loopStay(); else app.loopTake(digit); }
+  else if (e.code === 'Backspace') app.loopBack();
+  else if (e.code === 'Escape') app.loopLeave();
+  else return false;
+  e.preventDefault(); e.stopPropagation();
+  return true;
+}
+const stays = (l: Loop) => l.place.round && l.place.side !== 'none' && !l.pointing && !l.points.length;
+/** How the route runs over a closed way: along which exit it leaves a roundabout, or between which points of any other loop. */
+export function LoopPanel({ app, l }: { app: App; l: Loop }) {
+  const { side, round, way } = l.place, choices = app.loopChoices(), starts = side === 'start', first = side === 'none' && !l.points.length, name = label(app.ds.way(way)?.tags), what = round ? 'roundabout' : 'loop';
+  const last = app.route && pathIndexes(app.ds, app.route).at(-1), came = last === undefined ? undefined : app.route!.members[last].ref;
+  useEffect(() => { (document.activeElement as HTMLElement | null)?.blur?.(); }, []); // the keys belong to the map now
+  const title = l.pointing ? (first ? 'Where does the route enter it?' : starts ? 'Where does the route start?' : side === 'end' ? 'Where does the route finish?' : 'Where does it leave or finish?') : l.points.length ? 'Which way round?' : starts ? 'Where does the route come from?' : 'Which exit does the route take?';
+  return (
+    <section className="card" aria-label={round ? 'Roundabout' : 'Loop'}>
+      <div className="row"><h2 className="grow">{title}</h2><button className="quiet icon" onClick={() => app.loopLeave()} aria-label="Cancel" data-tip="Cancel" data-key="Esc">{CROSS}</button></div>
+      {l.pointing ? <p>Click a point of {name ? <b>{name}</b> : `the ${what}`} on the map. Large yellow points are intersections.{!first && !starts && ' The point where the route comes on to it stands for the whole way round.'}</p>
+        : <ul className="choices">
+          {choices.map(c => <li key={c.key}><button disabled={l.busy} onClick={() => app.loopTake(c.key)}>{Number(c.key) < 10 ? <Key>{c.key}</Key> : <Key>·</Key>}<span>{c.arm ? label(app.ds.way(c.arm.way)?.tags) ?? 'Unnamed road' : c.key === '1' ? 'The shorter way' : 'The longer way'}<small>{c.arm ? (c.arm.back && !starts && c.arm.way === came ? 'back the way it came' : starts ? 'on to the roundabout' : `exit ${c.key}`) : metres(c.len)}</small></span></button></li>)}
+          {stays(l) && <li><button disabled={l.busy} onClick={() => app.loopStay()}><Key>{choices.length < 9 ? String(choices.length + 1) : '·'}</Key><span>{starts ? 'Starts on the roundabout' : 'Finishes on the roundabout'}<small>choose the point on the map</small></span></button></li>}
+        </ul>}
+      {(l.points.length > 0 || (l.pointing && round && side !== 'none')) && <div className="row"><button disabled={l.busy} onClick={() => app.loopBack()}>Back <Key name="Backspace" /></button></div>}
+    </section>
+  );
+}
 
 export function DrivePanel({ app }: { app: App }) {
   const v = app.drive!, laid = v.laid, km = laid.reduce((s, e) => s + e.len, 0) / 1000;

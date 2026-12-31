@@ -1,6 +1,6 @@
 import { afterPath, isSettled, offerPath, offerStops, shapeOf, whereNew, whereRoads, withStops, type Offer, type PathOffer, type Shape, type StopChange } from './model/suggest';
 import { applyTagOp, type TagOp } from './model/bulk';
-import { project } from './model/geo';
+import { lineLength, project } from './model/geo';
 import { buildFlow, Driver, type Choice } from './model/drive';
 import { applyStep, planStep, seatOf, type Stand, type Step } from './model/lay';
 import { cancelReroute, endReroute, findJoin, isRest, joinCuts, keptStand, joinOld, oldLegs, rerouted, restOf, standOf, startReroute, stepOnto, type Join } from './model/reroute';
@@ -12,6 +12,7 @@ import { syncTags, variantsOf } from './model/sync';
 import { learnRules, nameParts, PLAIN, setNameRules, type NameRule } from './model/names';
 import { applyGap, applySegment, countGaps, cutsFor, moveMember, planGap, planSegment, planTurn, realisePath, removeMembers, setPath, stopInsertIndex, wayInsertIndex, type SegmentPlan } from './model/paths';
 import { Router, type Edge, type Path } from './model/router';
+import { applyLoop, armsOf, around, coordsOf, isRoundabout, lengthOf, loopDirs, placeLoop, planExit, planPart, type Arm, type LoopPlace, type LoopPlan } from './model/loops';
 import { piecesOf, repairLate, splitWay, undoSplits, unsureTurns } from './model/split';
 import { isClosed, traceRoute, type Leg } from './model/trace';
 import { apiBlockers, fixSafe, validateRoute, worst, type Issue } from './model/validate';
@@ -24,7 +25,11 @@ import { keyOf, type BBox, type Key, type LonLat, type Member, type OsmElement, 
 import { label, languages, setLang, searchText } from './ui/lang';
 import { DemoBackend } from './demo/backend';
 
-export type Tool = 'none' | 'newstop' | 'pick' | 'drive' | 'split';
+export type Tool = 'none' | 'newstop' | 'pick' | 'drive' | 'split' | 'loop';
+/** One of the ways to go on over a loop, with its key. */
+export interface LoopChoice { key: string; coords: LonLat[]; arm?: Arm; dir?: 1 | -1; len: number }
+/** A loop on its way into the route. `points` are those chosen so far, `pointing` that one is to be clicked. */
+export interface Loop { route: number; place: LoopPlace; points: number[]; pointing: boolean; resume: boolean; busy: boolean }
 /** A stop or road chosen on the map, with the routes that use it. */
 /** `failed`: OSM could not be asked, so there may be more routes. */
 export interface Picked { type: OsmElement['type']; id: number; at: LonLat; routes: number[]; checking: boolean; failed?: boolean }
@@ -39,7 +44,7 @@ export type Dialog =
   | { kind: 'opposite'; route: number; matches: Match[] }
   | { kind: 'segment'; route: number }
   | { kind: 'sync'; master: number }
-  | { kind: 'split'; roads: { way: number; name: string; uses: string; unsure: { id: number; rule: string }[]; cuts: { at: LonLat; cross: string }[] }[]; turns: boolean; answer: (ok: boolean) => void }
+  | { kind: 'split'; roads: { way: number; loop: boolean; name: string; uses: string; unsure: { id: number; rule: string }[]; cuts: { at: LonLat; cross: string }[] }[]; turns: boolean; answer: (ok: boolean) => void }
   | { kind: 'conflicts'; list: Conflict[] };
 export interface Toast { id: number; text: string; tone: 'info' | 'error'; about?: string }
 
@@ -98,6 +103,7 @@ export class App {
   drive: Drive | null = null;
   /** The road being split by hand. */
   splitting: number | null = null;
+  loop: Loop | null = null;
   /** Streets are being read in the background, without holding anything up. */
   reading = false;
   busy: string | null = null;
@@ -158,7 +164,7 @@ export class App {
   private useBackend(b?: Backend) {
     this.backend = b ?? (this.settings.server === 'sandbox' ? new SandboxBackend(this.settings) : new LiveBackend(this.settings));
     this.ds = new Dataset();
-    this.listed = []; this.selected = null; this.onLine = false; this.member = null; this.chosen = new Set(); this.checked.clear(); this.area = null; this.roadsHave = []; this.stopsHave = []; this.routesHave = []; this.closer = 0; this.driver = null; this.picked = null; this.drive = null; this.splitting = null; this.quiet?.abort(); this.issues.clear(); this.unjudged.clear(); this.loadedView = null; this.views = []; this.askedUses.clear(); this.finding = null; this.declined = ''; this.tool = 'none'; this.settling = this.filling = this.filled = null;
+    this.listed = []; this.selected = null; this.onLine = false; this.member = null; this.chosen = new Set(); this.checked.clear(); this.area = null; this.roadsHave = []; this.stopsHave = []; this.routesHave = []; this.full = null; this.driver = null; this.picked = null; this.drive = null; this.splitting = null; this.quiet?.abort(); this.issues.clear(); this.unjudged.clear(); this.loadedView = null; this.views = []; this.askedUses.clear(); this.finding = null; this.declined = ''; this.tool = 'none'; this.settling = this.filling = this.filled = null;
     if (this.backend.name !== 'demo') {
       this.restoreDraft();
       const back = finishSignIn(this.settings), then = store.get<{ save: boolean }>('back');
@@ -197,8 +203,10 @@ export class App {
     catch (e) {
       if (!a.signal.aborted) {
         this.errors++;
+        const full = e instanceof HttpError && e.status === 400;
+        if (full && this.finding) this.tooMuch = true;
         // Nobody asked for what was fetched by itself, so when that is too much, the button to fetch it says enough.
-        if (this.auto && e instanceof HttpError && e.status === 400) this.tooMuch = true; else this.say((e as Error).message, 'error', about);
+        if (!full || !this.auto) this.say((e as Error).message, 'error', about);
       }
       return undefined;
     }
@@ -236,14 +244,14 @@ export class App {
     this.area = null;
     await this.readView(bbox);
   }
-  /** Raised where even that was too much at once. */
-  private closer = 0;
+  /** The last view that held too much to be read at once. */
+  private full: { bbox: BBox; zoom: number } | null = null;
   private async readView(bbox: BBox, quiet = false) {
     this.area = null; this.finding = bbox; this.auto = quiet; const errors = this.errors, { zoom } = this.view();
     const ok = await this.loadRoutes({ bbox }, 'Fetching routes', quiet);
     if (this.finding === bbox) this.auto = false; // what is started by hand next has to say why it failed
     if (this.finding === bbox) { this.finding = null; if (!ok && this.errors > errors) this.declined = this.view().bbox.join(); }
-    if (this.tooMuch) { this.tooMuch = false; this.closer = Math.min(17, Math.floor(zoom) + 1); }
+    if (this.tooMuch) { this.tooMuch = false; this.full = { bbox, zoom }; }
     this.emit();
   }
   /**
@@ -254,9 +262,12 @@ export class App {
     const { bbox: v, zoom } = this.view(), a = this.area?.bbox;
     if (!this.area && this.loadedView && within(this.loadedView, v)) return 'have';
     if (zoom <= FAR[this.backend.name]) return 'far';
+    // That much data is no better from the same height or higher. Closer up, or somewhere else, it may be.
+    const f = this.full?.bbox, mid = (b: BBox): BBox => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+    if (f && zoom < this.full!.zoom + 0.3 && (within(f, mid(v)) || within(v, mid(f)))) return 'far';
     // Around a chosen administrative unit the list stays that of the unit until asked otherwise.
     const inArea = this.area && (!a || (a[0] < v[2] && a[2] > v[0] && a[1] < v[3] && a[3] > v[1]));
-    return zoom < Math.max(BY_ITSELF[this.backend.name], this.closer) || inArea || this.declined === v.join() ? 'ask' : 'soon';
+    return zoom < BY_ITSELF[this.backend.name] || inArea || this.declined === v.join() ? 'ask' : 'soon';
   }
   /** After each move of the map: fetch the routes here if that goes by itself, a moment after the map has stopped. */
   fetchHere() {
@@ -428,7 +439,7 @@ export class App {
     if (id !== this.selected) this.dropBlank();
     if (edit) this.editId = id; else if (this.editId !== id) this.editId = null;
     this.selected = id; this.member = null; this.chosen = new Set(); this.hover = null; this.onLine = false; this.stopEdit = null;
-    if (['pick', 'drive', 'split'].includes(this.tool) || id === null) this.leaveTool();
+    if (['pick', 'drive', 'split', 'loop'].includes(this.tool) || id === null) this.leaveTool();
     this.picked = null;
     if (id === null) return this.emit();
     this.emit();
@@ -540,10 +551,12 @@ export class App {
     this.listed = this.listed.filter(i => this.ds.relation(i) || this.ds.base.has('r' + i));
   }
   undo() {
+    if (this.loop) this.leaveTool();
     if (this.lastLaid) return this.driveBack();
     const l = this.ds.undo(); if (l) { this.clampSelection(); this.suits(false); this.replan(); this.saveDraft(); this.say(`Undid: ${l}`); }
   }
   redo() {
+    if (this.loop) this.leaveTool();
     const v = this.drive, u = v?.undone.at(-1);
     if (v && u && (!u.step || this.ds.future.at(-1) === u.step)) {
       if (u.step) { this.ds.redo(); this.saveDraft(); }
@@ -572,13 +585,13 @@ export class App {
   }
   /** Where drawing was left, to go on from there and not from the far end of the last road. */
   private leftAt: { route: number; stand: Stand } | null = null;
-  private leaveTool() { const l = this.drive?.laid.at(-1); if (l) this.leftAt = { route: this.drive!.route, stand: l.stand }; this.tool = 'none'; this.drive = null; this.picked = null; this.splitting = null; }
+  private leaveTool() { const l = this.drive?.laid.at(-1); if (l) this.leftAt = { route: this.drive!.route, stand: l.stand }; this.tool = 'none'; this.drive = null; this.picked = null; this.splitting = null; this.loop = null; }
   /** The route type whose roads the current tool works with. */
   get toolMode() { const m = this.tool === 'pick' || !this.route ? this.startMode : modeOf(this.route.tags).id; return m === 'other' ? 'bus' : m; }
   /** Stops and roads are fetched only while a tool needs them and the view is close enough. */
   async loadForTool() {
     if (this.asking) return;
-    if (this.tool === 'none' || this.tool === 'split') return this.readStreets();
+    if (this.tool === 'none' || this.tool === 'split' || this.tool === 'loop') return this.readStreets();
     const { bbox, zoom } = this.view(), inside = (h: BBox) => h[0] <= bbox[0] && h[1] <= bbox[1] && h[2] >= bbox[2] && h[3] >= bbox[3];
     if (zoom < 13 || this.busy) return;
     const grow = (k: number): BBox => { const x = (bbox[2] - bbox[0]) * k, y = (bbox[3] - bbox[1]) * k; return [bbox[0] - x, bbox[1] - y, bbox[2] + x, bbox[3] + y]; };
@@ -702,7 +715,7 @@ export class App {
   startSplit(way: number) {
     const w = this.ds.way(way);
     if (!w) return;
-    if (isClosed(w)) return this.say('A closed loop cannot be split here');
+    if (isClosed(w)) return void (this.askLoop(way) || this.say('A closed loop is split where a route starts or ends on it'));
     if (w.nodes.length < 3) return this.say('This road has no point in the middle to split at');
     this.leaveTool(); this.tool = 'split'; this.splitting = way;
     const c = w.nodes.map(n => this.ds.coord(n)).filter(Boolean) as LonLat[], { bbox: b } = this.view();
@@ -712,8 +725,8 @@ export class App {
   /** Points inside the road, those where another road meets it first of all. */
   splitPoints(): { node: number; at: LonLat; junction: boolean }[] {
     const w = this.splitting === null ? undefined : this.ds.way(this.splitting);
-    if (!w) return [];
-    const inner = new Set(w.nodes.slice(1, -1)), met = new Set<number>();
+    if (!w || (this.loop && !this.loop.pointing)) return [];
+    const inner = new Set(this.loop ? w.nodes : w.nodes.slice(1, -1)), met = new Set<number>();
     for (const o of this.ds.all('way') as Generator<OsmWay>) if (o.id !== w.id && (o.tags?.highway || o.tags?.railway)) for (const n of o.nodes) if (inner.has(n)) met.add(n);
     return [...inner].flatMap(node => { const at = this.ds.coord(node); return at ? [{ node, at, junction: met.has(node) }] : []; });
   }
@@ -726,6 +739,91 @@ export class App {
     this.leaveTool();
     const used = this.route?.members.some(m => m.type === 'way' && ids.includes(m.ref));
     this.say(used ? 'Road split. Both parts are still in the route: click the one it does not use and press Delete' : 'Road split. Every relation on it now has both parts');
+  }
+
+  // ---- Loops ----------------------------------------------------------------
+  /** Asks how the route runs over a closed way. False when nothing has to be asked. */
+  private askLoop(way: number): boolean {
+    const r = this.route, p = r && placeLoop(this.ds, r, way, this.stand, !!this.rest);
+    // A roundabout away from the ends of the route is only the first road of what comes next.
+    if (!p || (p.round && p.side === 'none' && !p.replace)) return false;
+    const resume = !!this.drive;
+    this.leaveTool(); this.tool = 'loop'; this.splitting = way; this.member = null; this.chosen = new Set();
+    this.loop = { route: r.id, place: p, points: [], pointing: !p.round || p.side === 'none', resume, busy: false };
+    const c = coordsOf(this.ds, this.ds.way(way)!.nodes), x = c.map(q => q[0]), y = c.map(q => q[1]), b: BBox = [Math.min(...x), Math.min(...y), Math.max(...x), Math.max(...y)], v = this.view();
+    if (v.zoom < 17 && !(v.zoom >= 15.5 && b[2] - b[0] > (v.bbox[2] - v.bbox[0]) / 6)) { const m = Math.max(b[2] - b[0], b[3] - b[1], 0.0004) * 0.8; this.flyTo([b[0] - m, b[1] - m, b[2] + m, b[3] + m], 18); }
+    this.emit(); this.loadForTool();
+    return true;
+  }
+  /** The exits of a roundabout, or both ways round once two points are known. */
+  loopChoices(): LoopChoice[] {
+    const l = this.loop, r = l && this.ds.relation(l.route), w = l && this.ds.way(l.place.way);
+    if (!l || !r || !w || l.pointing || !isClosed(w)) return []; // right after the split it is a loop no more
+    const of = `${this.ds.rev}|${l.points}|${l.place.way}`;
+    if (this.loopKnown.of !== of) {
+      const ends = this.loopEnds(l);
+      const all: Omit<LoopChoice, 'key'>[] = ends ? loopDirs(this.ds, r, w.id).map(dir => ({ dir, coords: coordsOf(this.ds, around(w, ...ends, dir)), len: lengthOf(this.ds, w, ...ends, dir) })).sort((a, b) => a.len - b.len)
+        : armsOf(this.ds, r, l.place).map(arm => ({ arm, coords: arm.coords, len: lineLength(arm.coords) }));
+      this.loopKnown = { of, list: all.map((c, i) => ({ ...c, key: String(i + 1) })) };
+    }
+    return this.loopKnown.list;
+  }
+  private loopKnown = { of: '', list: [] as LoopChoice[] };
+  /** Where the route comes on to the loop and leaves it, once both are known. */
+  private loopEnds(l: Loop): [number, number] | null {
+    const { side, at } = l.place, [a, b] = l.points;
+    return side === 'none' ? (b === undefined ? null : [a, b]) : a === undefined ? null : side === 'end' ? [at!, a] : [a, at!];
+  }
+  /** The route starts or ends on the roundabout itself. */
+  loopStay() { if (this.loop && !this.loop.busy) { this.loop.pointing = true; this.emit(); } }
+  loopBack() {
+    const l = this.loop;
+    if (!l || l.busy) return;
+    if (l.points.length) { l.points.pop(); l.pointing = true; } else if (l.pointing && l.place.round && l.place.side !== 'none') l.pointing = false; else return this.loopLeave();
+    this.emit();
+  }
+  loopLeave() { const resume = this.loop?.resume; this.setTool('none'); if (resume) this.continueRoute(); }
+  async loopPoint(node: number) {
+    const l = this.loop, w = l && this.ds.way(l.place.way);
+    if (!l || !w || !l.pointing || l.busy) return;
+    l.points.push(node);
+    const ends = this.loopEnds(l), dirs = loopDirs(this.ds, this.ds.relation(l.route)!, w.id);
+    if (!ends) return this.emit();
+    l.pointing = false;
+    if (dirs.length > 1 && ends[0] !== ends[1]) return this.emit();
+    if (!(await this.layLoop(p => planPart(this.ds, p, ...ends, dirs[0]))) && this.loop === l) { l.points.pop(); l.pointing = true; this.emit(); }
+  }
+  async loopTake(key: string) {
+    const l = this.loop, c = this.loopChoices().find(c => c.key === key), ends = l && this.loopEnds(l);
+    if (!l || !c || l.busy) return;
+    await this.layLoop(p => {
+      if (c.dir) return planPart(this.ds, p, ...ends!, c.dir);
+      const arm = armsOf(this.ds, this.ds.relation(l.route)!, p).find(a => a.way === c.arm!.way && a.node === c.arm!.node && (a.to > a.from) === (c.arm!.to > c.arm!.from));
+      return arm ? planExit(this.ds, p, arm) : null;
+    });
+  }
+  private async layLoop(make: (p: LoopPlace) => LoopPlan | null): Promise<boolean> {
+    const l = this.loop!, id = l.route, at = l.place;
+    this.retry('path'); l.busy = true;
+    try {
+      if (!(await this.refresh([id])) || this.loop !== l) return false;
+      let moved = false;
+      const plan = await this.confirmSplits<LoopPlan>(() => {
+        // Where the drawing was left is told by the place itself, which must still be the same.
+        const now = placeLoop(this.ds, this.ds.relation(id)!, at.way, this.stand, !!this.rest), p = now && now.side === at.side && now.at === at.at && now.index === at.index ? make(now) : null;
+        moved = !p; return p && { plan: p, cuts: p.cuts };
+      });
+      if (this.loop !== l) return false;
+      if (!plan) { if (moved) { this.say('This road or the route has just been changed. Click the road again', 'error', 'path'); this.setTool('none'); } return false; }
+      const road = label(this.ds.way(plan.arm?.way ?? at.way)?.tags);
+      if ((await this.edit([id], 'Add road', tx => { applyLoop(tx, id, plan); return true; })) === undefined) return false;
+      this.leaveTool(); this.leftAt = null;
+      const last = traceRoute(this.ds, this.ds.relation(id)!).at(-1);
+      if (this.rest && last && !last.missing) this.leftAt = { route: id, stand: standOf(last) };
+      this.emit();
+      if (l.resume) await this.continueRoute(); else { this.say(`Added ${road ?? 'the road'}`); this.loadForTool(); this.fetchHere(); }
+      return true;
+    } finally { l.busy = false; this.emit(); }
   }
   private lacking(id: number) { return this.ds.relation(id)?.members.filter(m => m.type !== 'relation' && !this.ds.base.has(keyOf(m.type, m.ref)) && !this.ds.edits.has(keyOf(m.type, m.ref))) ?? []; }
   /** Members of any kind that have not been read. */
@@ -988,6 +1086,7 @@ export class App {
   addRoad(id: number, at?: LonLat) {
     const r = this.route;
     if (!r) return;
+    if (this.askLoop(id)) return;
     if (this.rest) return this.rerouteOnto(id, at ?? this.ds.coord(this.ds.way(id)?.nodes[0] ?? 0) ?? [0, 0]);
     const has = r.members.flatMap((m, i) => (m.type === 'way' && m.ref === id && classify(this.ds, m) === 'path' ? [i] : []));
     return this.edit([r.id], 'Add road', tx => {
@@ -1086,11 +1185,12 @@ export class App {
       if (!p.cuts.size) return p.plan;
       const changed = await this.job('Checking the roads to split', () => prepareSplit(this.backend, this.ds, [...p.cuts.keys()]));
       if (!changed) return null;
-      if (changed.length) continue;
+      // Routes found only now may have to be cut free from a loop at other points as well.
+      if (changed.length || JSON.stringify([...(plan()?.cuts ?? [])]) !== JSON.stringify([...p.cuts])) continue;
       const unsure = unsureTurns(this.ds, p.cuts).flatMap(i => this.ds.relation(i) ?? []);
       const roads = [...p.cuts].map(([way, at]) => {
         const w = this.ds.way(way)!, own = w.tags?.name;
-        return { way, name: label(w.tags) ?? 'Unnamed road', uses: usesOf(this.ds.parents('way', way)), unsure: unsure.filter(r => r.members.some(m => m.type === 'way' && m.ref === way)).map(r => ({ id: r.id, rule: ruleOf(r.tags) })), cuts: at.flatMap(i => {
+        return { way, loop: isClosed(w), name: label(w.tags) ?? (isRoundabout(w) ? 'Roundabout' : 'Unnamed road'), uses: usesOf(this.ds.parents('way', way)), unsure: unsure.filter(r => r.members.some(m => m.type === 'way' && m.ref === way)).map(r => ({ id: r.id, rule: ruleOf(r.tags) })), cuts: at.flatMap(i => {
           const node = w.nodes[i], q = this.ds.coord(node), names = ([...this.ds.all('way')] as OsmWay[]).filter(o => o.id !== way && o.nodes.includes(node) && o.tags?.name !== own).map(o => label(o.tags));
           return q ? [{ at: q, cross: [...new Set(names.filter((n): n is string => !!n))].slice(0, 2).join(', ') }] : [];
         }) };
@@ -1481,7 +1581,7 @@ export class App {
       if (!this.changes) { this.dialog = null; this.clampSelection(); this.say('Nothing is left to save: someone else has already made the same changes'); return null; }
       this.busy = 'Saving to OSM'; this.emit();
       if (this.backend instanceof DemoBackend) return this.backend.accept(this.ds.edits);
-      return this.backend.upload(c => toOsc(this.ds, c), { created_by: 'TRED 0.1', comment, source, imagery_used: '', locale: navigator.language }, signedFetch(this.settings))
+      return this.backend.upload(c => toOsc(this.ds, c), { created_by: 'TREdi 0.1', comment, source, imagery_used: '', locale: navigator.language }, signedFetch(this.settings))
         .catch(e => { if (e instanceof LostAnswer) this.unsure = { changeset: e.changeset, mark: this.mark() }; throw e instanceof HttpError && e.status === 401 ? new Error('Your sign-in has expired. Sign in again; your changes are kept') : e instanceof HttpError && e.status === 409 ? new Error('Someone changed the same data just now. Press Save again to merge') : e; });
     });
     if (!result) return;
