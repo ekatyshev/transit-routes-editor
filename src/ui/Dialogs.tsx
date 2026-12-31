@@ -9,6 +9,7 @@ import { unevenTags, variantsOf } from '../model/sync';
 import { dist } from '../model/geo';
 import { sameMembers } from '../osm/dataset';
 import { describeChanges } from '../osm/describe';
+import { mustUnsplit } from '../osm/merge';
 import { summarise } from '../osm/osc';
 import { elKey, type OsmElement, type Tags } from '../osm/types';
 import { label } from './lang';
@@ -81,7 +82,7 @@ function Conflicts({ app, d, close }: { app: App; d: Extract<Dialog, { kind: 'co
       <p>Everything that did not overlap has been merged. Choose which version to keep for the rest.</p>
       {d.list.map(c => { const e = (c.mine ?? c.theirs)!; return (
         <div className="note" key={c.key}><b>{title(e)}</b><p>{c.reasons.join(', ')}{c.theirs?.user && `. Last edited by ${c.theirs.user}`}</p>
-          <div className="row">{c.theirs && <button onClick={() => app.settle(c, 'mine')}>Keep mine</button>}<button onClick={() => app.settle(c, 'theirs')}>{c.theirs ? 'Take theirs' : 'Drop my change'}</button></div></div>); })}
+          <div className="row">{c.theirs && !mustUnsplit(c) && <button onClick={() => app.settle(c, 'mine')}>Keep mine</button>}<button onClick={() => app.settle(c, 'theirs')}>{!c.theirs ? 'Drop my change' : mustUnsplit(c) ? 'Undo my split' : 'Take theirs'}</button></div></div>); })}
     </Modal>
   );
 }

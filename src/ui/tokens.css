@@ -1,0 +1,47 @@
+/*
+ * Every colour of the editor has its name here, and only here. docs/colours.md says what each one is for.
+ * Names that start with --uui- are those of EPAM UUI, so a theme of UUI can be taken over by changing values only.
+ * The rest is what UUI has no name for: --app-, --route-, --map-.
+ */
+:root{
+/* Palette: the colours themselves. Use the names further down, which say what a colour is for. */
+--white:#fff;
+--blue-10:#d6f2ff;--blue-50:#007bbd;--blue-60:#006aa3;--blue-70:#005685;--sky-5:#f5fdff;
+--grass-50:#67a300;--grass-60:#528500;--grass-70:#396f1f;
+--red-10:#faded9;--red-50:#db3a1a;--red-60:#c03316;--red-70:#a02b13;
+--amber-10:#fff2cc;--amber-20:#ffe38f;--amber-50:#ffc000;
+--uui-neutral-0:var(--white);--uui-neutral-10:#f5f6fa;--uui-neutral-20:#ebedf5;--uui-neutral-30:#e1e3eb;--uui-neutral-40:#ced0db;--uui-neutral-50:#acafbf;--uui-neutral-60:#6c6f80;--uui-neutral-70:#474a59;--uui-neutral-80:#303240;
+/* Meaning */
+--uui-primary-5:var(--sky-5);--uui-primary-10:var(--blue-10);--uui-primary-50:var(--blue-50);--uui-primary-60:var(--blue-60);--uui-primary-70:var(--blue-70);--uui-primary-contrast:var(--white);
+--uui-accent-50:var(--grass-50);--uui-accent-60:var(--grass-60);--uui-accent-70:var(--grass-70);--uui-accent-contrast:var(--white);
+--uui-success-60:var(--grass-60);
+--uui-critical-10:var(--red-10);--uui-critical-50:var(--red-50);--uui-critical-60:var(--red-60);--uui-critical-70:var(--red-70);--uui-critical-contrast:var(--white);
+--uui-warning-10:var(--amber-10);--uui-warning-20:var(--amber-20);--uui-warning-50:var(--amber-50);
+/* Text */
+--uui-text-primary:var(--uui-neutral-80);--uui-text-secondary:var(--uui-neutral-70);--uui-text-tertiary:var(--uui-neutral-60);--uui-text-disabled:var(--uui-neutral-50);--uui-text-critical:var(--uui-critical-70);
+--uui-link:var(--uui-primary-50);--uui-link-hover:var(--uui-primary-70);
+/* Surfaces, lines, fields */
+--uui-surface-main:var(--uui-neutral-0);--uui-surface-higher:var(--uui-neutral-10);--uui-surface-highest:var(--uui-neutral-20);
+--uui-divider-light:var(--uui-neutral-30);
+--uui-control-bg:var(--uui-surface-main);--uui-control-bg-disabled:var(--uui-neutral-10);--uui-control-border:var(--uui-neutral-40);--uui-control-border-disabled:var(--uui-neutral-30);--uui-control-border-hover:var(--uui-neutral-60);--uui-control-border-focus:var(--uui-primary-50);--uui-control-placeholder:var(--uui-neutral-60);
+--uui-outline-focus:#007bbd80;--uui-overlay:#1d1e2699;
+--uui-shadow-level-2:0 6px 12px #1d1e260d,0 3px 12px #1d1e261a,0 0 6px #1d1e260d;--uui-shadow-level-3:0 0 10px #1d1e260d,0 6px 36px #1d1e261f,0 9px 15px #1d1e260d;
+/* The editor's own. Yellow stands for what is selected or edited, in the panels and on the map. */
+--app-selected:#ffc93c;--app-selected-row:#fff3cf;
+--app-inverted:var(--uui-neutral-80);--app-inverted-text:var(--white);--app-inverted-faint:#303240f2;--app-inverted-key:#ffffff24;
+--app-primary-key:#ffffff2b;--app-critical-hover:#ffffff88;--app-floating:#ffffffe6;
+--app-warning-text:#6b4703;--app-added-text:#12612f;
+--app-spinner:#8a93a1;--app-spinner-track:#dfe3e8;
+--app-badge-border:#b9c0cc;
+/* Routes. The types are the squares in the filter. A route is drawn in its own colour, or else in the neutral one. */
+--route-neutral:#46546a;
+--route-bus:#0b63ce;--route-trolleybus:#00857a;--route-share-taxi:#b25e00;--route-minibus:#8a6d00;--route-coach:#4b5b8c;--route-tram:#c8102e;--route-light-rail:#a3195b;--route-subway:#7a2a90;--route-train:#3c4650;--route-monorail:#5c4bb3;--route-funicular:#6b4a2f;--route-aerialway:#56707e;--route-ferry:#00789c;
+--route-stop-line:#7f8798;--route-way-line:#d3d8df;--route-against-oneway:#e08a00;
+/* Map */
+--map-ground:#eef0ea;--map-street:var(--white);--map-street-edge:#c9cdc2;--map-area:var(--uui-neutral-80);
+--map-route-other:#94a1b2;--map-road:#98a0ab;--map-road-idle:#c5cad1;--map-road-odd:#cfa58c;
+--map-edge:var(--white);--map-gap:#d00000;
+--map-stop:var(--white);--map-stop-position:var(--uui-neutral-80);--map-stop-border:var(--uui-neutral-80);
+--map-suggest-add:var(--uui-success-60);--map-suggest-remove:var(--uui-critical-60);
+--map-direction:var(--uui-neutral-80);--map-point:var(--white);
+}

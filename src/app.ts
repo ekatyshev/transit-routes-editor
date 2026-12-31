@@ -16,7 +16,7 @@ import { piecesOf, repairLate, splitWay } from './model/split';
 import { isClosed, traceRoute, type Leg } from './model/trace';
 import { apiBlockers, fixSafe, validateRoute, worst, type Issue } from './model/validate';
 import { finishSignIn, inOwnTab, leaveToSignIn, signedFetch, signIn, signOut, whoAmI, type User } from './osm/auth';
-import { canSave, DEFAULT_OVERPASS, OLD_OVERPASS, SERVERS, SMALL, HttpError, LiveBackend, loadNeighbours, loadParents, prepareSplit, SandboxBackend, type Area, type Backend, type Settings, type Target, type Wanted } from './osm/backend';
+import { canSave, DEFAULT_OVERPASS, OLD_OVERPASS, SERVERS, SMALL, HttpError, LiveBackend, LostAnswer, loadNeighbours, loadParents, prepareSplit, SandboxBackend, type Area, type Backend, type Settings, type Target, type Wanted } from './osm/backend';
 import { Dataset, type Edits, type Tx } from './osm/dataset';
 import { rebase, resolve, type Conflict } from './osm/merge';
 import { commitUpload, toOsc } from './osm/osc';
@@ -1409,12 +1409,39 @@ export class App {
   }
   get lastSaved() { return this.lastChangeset; }
 
+  /** An upload whose answer got lost, and a mark of what was in it. Kept in the browser like the changes themselves. */
+  private get unsure() { return store.get<{ changeset: number; mark: number }>('sent:' + this.backend.name); }
+  private set unsure(u: { changeset: number; mark: number } | null) { if (this.backend.name !== 'demo') store.set('sent:' + this.backend.name, u); }
+  private mark() { let h = 0; for (const c of toOsc(this.ds)) h = (Math.imul(h, 31) + c.charCodeAt(0)) | 0; return h; }
+  /** Looks whether an upload without an answer has arrived after all. True when there is nothing left to save. */
+  private async arrivedBefore(): Promise<boolean> {
+    const u = this.unsure;
+    if (!u) return false;
+    const there = await this.backend.arrived?.(u.changeset), same = u.mark === this.mark();
+    this.unsure = null;
+    if (!there) return false;
+    if (!same) throw new Error(`Your last save did arrive in OSM, as changeset ${u.changeset}, but you have changed more since. Look through the changes before you save again, or things may be added twice`);
+    const keys = [...this.ds.edits.keys()], old = (t: string) => keys.filter(k => k[0] === t).map(k => Number(k.slice(1))).filter(i => i > 0);
+    this.ds.forgetEdits(); this.askedUses.clear(); this.suited = null; this.leaveTool(); this.saveDraft();
+    this.dialog = null; this.lastChangeset = String(u.changeset);
+    try { this.ds.load(await this.backend.current({ nodes: old('n'), ways: old('w'), relations: old('r') }), 'api'); } catch { /* read again when they are opened or fetched */ }
+    this.listed = this.listed.filter(i => this.ds.relation(i)); this.checked = new Set([...this.checked].filter(i => this.ds.relation(i)));
+    this.clampSelection(); if (this.selected === null) this.editId = null;
+    this.views = []; this.loadedView = null;
+    this.say(`Saved as changeset ${u.changeset}. New routes show up in the list once the area is fetched again, which can take a few minutes`);
+    return true;
+  }
+
   async save(comment: string, source: string) {
     if (this.blockers().length || !this.canSave || rerouted(this.ds).length) return;
     const result = await this.job('Checking for changes by others', async () => {
+      if (await this.arrivedBefore()) return null;
       const ids = { nodes: [] as number[], ways: [] as number[], relations: [] as number[] };
       for (const k of this.ds.edits.keys()) { const id = Number(k.slice(1)); if (id > 0) (k[0] === 'n' ? ids.nodes : k[0] === 'w' ? ids.ways : ids.relations).push(id); }
       this.ds.load(await this.backend.current(ids), 'api');
+      // Points that others have added to these roads.
+      const points = [...new Set(ids.ways.flatMap(i => { const w = this.ds.base.get(keyOf('way', i)); return w?.type === 'way' ? w.nodes ?? [] : []; }))].filter(n => !this.ds.base.has(keyOf('node', n)));
+      if (points.length) this.ds.load(await this.backend.current({ nodes: points }), 'api');
       // Has anyone put a road we split into another relation meanwhile? Then that relation needs the pieces too.
       const split = [...this.ds.origins.values()].filter((o): o is OsmWay => o.type === 'way' && (piecesOf(this.ds, o)?.length ?? 0) > 1).map(o => o.id);
       if (split.length) {
@@ -1423,11 +1450,13 @@ export class App {
       }
       const list = rebase(this.ds);
       if (!list.length && split.length) this.ds.change('Repair relations changed meanwhile', tx => repairLate(tx));
+      this.saveDraft();
       if (list.length) { this.dialog = { kind: 'conflicts', list }; return null; }
+      if (!this.changes) { this.dialog = null; this.clampSelection(); this.say('Nothing is left to save: someone else has already made the same changes'); return null; }
       this.busy = 'Saving to OSM'; this.emit();
       if (this.backend instanceof DemoBackend) return this.backend.accept(this.ds.edits);
       return this.backend.upload(c => toOsc(this.ds, c), { created_by: 'Transit Routes Editor 0.1', comment, source, imagery_used: '', locale: navigator.language }, signedFetch(this.settings))
-        .catch(e => { throw e instanceof HttpError && e.status === 401 ? new Error('Your sign-in has expired. Sign in again; your changes are kept') : e instanceof HttpError && e.status === 409 ? new Error('Someone changed the same data just now. Press Save again to merge') : e; });
+        .catch(e => { if (e instanceof LostAnswer) this.unsure = { changeset: e.changeset, mark: this.mark() }; throw e instanceof HttpError && e.status === 401 ? new Error('Your sign-in has expired. Sign in again; your changes are kept') : e instanceof HttpError && e.status === 409 ? new Error('Someone changed the same data just now. Press Save again to merge') : e; });
     });
     if (!result) return;
     for (const [k, e] of this.ds.edits) { this.askedUses.delete(k); for (const x of [e, this.ds.base.get(k)]) if (x?.type === 'relation') for (const m of x.members) this.askedUses.delete(keyOf(m.type, m.ref)); }
@@ -1442,7 +1471,7 @@ export class App {
     this.say(this.backend.name === 'demo' ? 'Saved in this sample only. Nothing was sent to OSM' : `Saved as changeset ${result.changeset}`);
   }
   settle(c: Conflict, side: 'mine' | 'theirs') {
-    resolve(this.ds, c, side);
+    resolve(this.ds, c, side, this.dialog?.kind === 'conflicts' ? this.dialog.list.filter(x => x !== c) : []);
     if (this.dialog?.kind === 'conflicts') { const list = this.dialog.list.filter(x => x !== c); this.dialog = list.length ? { kind: 'conflicts', list } : { kind: 'save' }; }
     this.clampSelection(); this.saveDraft(); this.emit();
   }

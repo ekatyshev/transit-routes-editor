@@ -9,6 +9,7 @@ import { legCoords, traceRoute } from '../model/trace';
 import { keyOf, type BBox, type LonLat, type OsmRelation, type OsmWay } from '../osm/types';
 import { label } from './lang';
 import { inkOn } from './parts';
+import { token } from './tokens';
 
 export interface Pick { at: { x: number; y: number }; lonlat: LonLat; road?: number; stop?: { type: 'node' | 'way' | 'relation'; id: number }; way?: number; member?: number; drive?: { key: string; edges: number }; split?: number; own: { way: number; index: number }[] }
 type FC = { type: 'FeatureCollection'; features: any[] };
@@ -17,9 +18,9 @@ const line = (coordinates: LonLat[] | LonLat[][], properties: object, multi = fa
 const point = (coordinates: LonLat, properties: object) => ({ type: 'Feature', geometry: { type: 'Point', coordinates }, properties });
 const SIZE = 1;
 /** Routes that are not selected. Darker than any street of the background, lighter than a selected route without a colour. */
-const OTHERS = '#94a1b2';
+const others = () => token('--map-route-other');
 /** Streets that can be clicked: a hint while no tool is on, clear while one is. */
-const ROADS: any = ['case', ['get', 'odd'], '#cfa58c', '#98a0ab'], ROADS_IDLE = '#c5cad1';
+const roads = (idle = false): any => (idle ? token('--map-road-idle') : ['case', ['get', 'odd'], token('--map-road-odd'), token('--map-road')]);
 /** The colour as it looks when faint on white, but solid. */
 const mix = (hex: string) => '#' + [1, 3, 5].map(i => Math.round(255 - (255 - parseInt(hex.slice(i, i + 2), 16)) * 0.35).toString(16).padStart(2, '0')).join('');
 /** Zoom from which the stops of the open route carry their numbers. Further out they are small dots. */
@@ -39,7 +40,7 @@ export class MapView {
       style: {
         version: 8,
         sources: demo ? {} : { osm: { type: 'raster', tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>' } },
-        layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#eef0ea' } }, ...(demo ? [] : [{ id: 'osm', type: 'raster', source: 'osm', paint: { 'raster-saturation': -0.75, 'raster-opacity': 0.75 } } as any])],
+        layers: [{ id: 'bg', type: 'background', paint: { 'background-color': token('--map-ground') } }, ...(demo ? [] : [{ id: 'osm', type: 'raster', source: 'osm', paint: { 'raster-saturation': -0.75, 'raster-opacity': 0.75 } } as any])],
       },
     });
     this.map.touchZoomRotate.disableRotation();
@@ -56,49 +57,49 @@ export class MapView {
     const m = this.map;
     for (const s of ['base', 'area', 'routes', 'use', 'hover', 'roads', 'range', 'old', 'sel', 'gaps', 'stops', 'selstops', 'offer', 'offerpts', 'drive', 'drivepts', 'drivekeys', 'splitpts']) m.addSource(s, { type: 'geojson', data: fc() });
     const L = (id: string, source: string, type: string, paint: any, layout: any = {}, filter?: any) => m.addLayer({ id, source, type, paint, layout: { ...(type === 'line' ? { 'line-cap': 'round', 'line-join': 'round' } : {}), ...layout }, ...(filter && { filter }) } as any);
-    L('base-case', 'base', 'line', { 'line-color': '#c9cdc2', 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 2, 18, ['*', 22, ['get', 'w']]] });
-    L('base-line', 'base', 'line', { 'line-color': '#ffffff', 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 1, 18, ['*', 18, ['get', 'w']]] });
-    L('area', 'area', 'line', { 'line-color': '#303240', 'line-width': 2, 'line-dasharray': [3, 2] });
+    L('base-case', 'base', 'line', { 'line-color': token('--map-street-edge'), 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 2, 18, ['*', 22, ['get', 'w']]] });
+    L('base-line', 'base', 'line', { 'line-color': token('--map-street'), 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 1, 18, ['*', 18, ['get', 'w']]] });
+    L('area', 'area', 'line', { 'line-color': token('--map-area'), 'line-width': 2, 'line-dasharray': [3, 2] });
     // Everything is drawn in solid colours: see-through lines blend where they cross or lie over each other.
-    L('roads', 'roads', 'line', { 'line-color': ROADS, 'line-width': byZoom(1, 3) });
-    L('routes', 'routes', 'line', { 'line-color': OTHERS, 'line-width': byZoom(1.5, 4) });
+    L('roads', 'roads', 'line', { 'line-color': roads(), 'line-width': byZoom(1, 3) });
+    L('routes', 'routes', 'line', { 'line-color': others(), 'line-width': byZoom(1.5, 4) });
     L('use', 'use', 'line', { 'line-color': NEUTRAL, 'line-width': byZoom(2.5, 5) });
     L('hover', 'hover', 'line', { 'line-color': ['get', 'color'], 'line-width': byZoom(4, 8) });
-    L('range', 'range', 'line', { 'line-color': '#ffc93c', 'line-width': byZoom(9, 18) });
+    L('range', 'range', 'line', { 'line-color': token('--app-selected'), 'line-width': byZoom(9, 18) });
     // Each leg is drawn beside the road on the side traffic uses; repeats move further out.
     const offset = ['interpolate', ['linear'], ['zoom'], 11, 0, 14, ['*', ['get', 'off'], 3], 18, ['*', ['get', 'off'], 7]];
     L('old', 'old', 'line', { 'line-color': ['get', 'color'], 'line-width': byZoom(3, 5.5), 'line-offset': offset });
-    L('sel-case', 'sel', 'line', { 'line-color': '#fff', 'line-width': byZoom(5, 10), 'line-offset': offset });
+    L('sel-case', 'sel', 'line', { 'line-color': token('--map-edge'), 'line-width': byZoom(5, 10), 'line-offset': offset });
     L('sel', 'sel', 'line', { 'line-color': ['get', 'color'], 'line-width': byZoom(3, 6.5), 'line-offset': offset });
     L('sel-arrow', 'sel', 'symbol', {}, { 'icon-image': ['get', 'arrow'], 'symbol-placement': 'line', 'symbol-spacing': 80, 'icon-size': SIZE, 'icon-offset': ['interpolate', ['linear'], ['zoom'], 11, ['literal', [0, 0]], 14, ['array', 'number', 2, ['get', 's14']], 18, ['array', 'number', 2, ['get', 's18']]], 'icon-allow-overlap': true, 'icon-rotation-alignment': 'map' }, ['has', 'arrow']);
     m.setLayerZoomRange('sel-arrow', 14, 24);
-    L('gaps', 'gaps', 'line', { 'line-color': '#d00000', 'line-width': 3, 'line-dasharray': [1, 2] });
+    L('gaps', 'gaps', 'line', { 'line-color': token('--map-gap'), 'line-width': 3, 'line-dasharray': [1, 2] });
     // What is suggested: green comes, red goes.
-    L('offer-case', 'offer', 'line', { 'line-color': '#fff', 'line-width': byZoom(6, 11) }, {}, ['!=', ['get', 'part'], 'gone']);
-    L('offer-add', 'offer', 'line', { 'line-color': '#528500', 'line-width': byZoom(3, 6), 'line-dasharray': [1.2, 1.6] }, {}, ['!=', ['get', 'part'], 'gone']);
-    L('offer-gone', 'offer', 'line', { 'line-color': '#c03316', 'line-width': byZoom(2, 4), 'line-dasharray': [0.1, 2] }, {}, ['==', ['get', 'part'], 'gone']);
-    L('stops', 'stops', 'circle', { 'circle-radius': byZoom(2, 6), 'circle-color': ['case', ['get', 'platform'], '#fff', '#303240'], 'circle-stroke-color': '#303240', 'circle-stroke-width': 1.8 });
+    L('offer-case', 'offer', 'line', { 'line-color': token('--map-edge'), 'line-width': byZoom(6, 11) }, {}, ['!=', ['get', 'part'], 'gone']);
+    L('offer-add', 'offer', 'line', { 'line-color': token('--map-suggest-add'), 'line-width': byZoom(3, 6), 'line-dasharray': [1.2, 1.6] }, {}, ['!=', ['get', 'part'], 'gone']);
+    L('offer-gone', 'offer', 'line', { 'line-color': token('--map-suggest-remove'), 'line-width': byZoom(2, 4), 'line-dasharray': [0.1, 2] }, {}, ['==', ['get', 'part'], 'gone']);
+    L('stops', 'stops', 'circle', { 'circle-radius': byZoom(2, 6), 'circle-color': ['case', ['get', 'platform'], token('--map-stop'), token('--map-stop-position')], 'circle-stroke-color': token('--map-stop-border'), 'circle-stroke-width': 1.8 });
     // Circle and number are one picture, so that a stop lying over another one covers its number as well.
     // From afar the same marks as below, without numbers: the picked stop is yellow inside a ring of the route's colour.
-    L('selstops', 'selstops', 'circle', { 'circle-radius': ['case', ['get', 'active'], 8.5, 4.5], 'circle-color': ['get', 'color'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.25 }, { 'circle-sort-key': ['get', 'over'] });
-    L('selstops-on', 'selstops', 'circle', { 'circle-radius': 6, 'circle-color': '#ffc93c' }, {}, ['get', 'active']);
+    L('selstops', 'selstops', 'circle', { 'circle-radius': ['case', ['get', 'active'], 8.5, 4.5], 'circle-color': ['get', 'color'], 'circle-stroke-color': token('--map-edge'), 'circle-stroke-width': 1.25 }, { 'circle-sort-key': ['get', 'over'] });
+    L('selstops-on', 'selstops', 'circle', { 'circle-radius': 6, 'circle-color': token('--app-selected') }, {}, ['get', 'active']);
     for (const l of ['selstops', 'selstops-on']) m.setLayerZoomRange(l, 0, NUMBERS);
     L('selstops-n', 'selstops', 'symbol', {}, { 'icon-image': ['get', 'mark'], 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'symbol-sort-key': ['get', 'over'] });
     m.setLayerZoomRange('selstops-n', NUMBERS, 24);
     // Suggested stops.
     const goes = ['==', ['get', 'part'], 'gone'];
-    L('offer-pts', 'offerpts', 'circle', { 'circle-radius': 9.5, 'circle-color': ['case', goes, '#c03316', '#528500'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5 });
-    L('offer-signs', 'offerpts', 'symbol', { 'text-color': '#fff' }, { 'text-field': ['case', goes, '−', '+'], 'text-size': 17, 'text-font': ['Overpass Variable', 'sans-serif'], 'text-allow-overlap': true, 'text-ignore-placement': true });
+    L('offer-pts', 'offerpts', 'circle', { 'circle-radius': 9.5, 'circle-color': ['case', goes, token('--map-suggest-remove'), token('--map-suggest-add')], 'circle-stroke-color': token('--map-edge'), 'circle-stroke-width': 1.5 });
+    L('offer-signs', 'offerpts', 'symbol', { 'text-color': token('--map-edge') }, { 'text-field': ['case', goes, '−', '+'], 'text-size': 17, 'text-font': ['Overpass Variable', 'sans-serif'], 'text-allow-overlap': true, 'text-ignore-placement': true });
     // Laying a route: what is laid, each direction up to the nearest intersection, dotted on to where routes turn.
     const part = (k: string) => ['==', ['get', 'part'], k];
-    L('drive-far', 'drive', 'line', { 'line-color': '#303240', 'line-width': byZoom(3, 5), 'line-dasharray': [0.1, 2] }, {}, part('far'));
-    L('drive-near-case', 'drive', 'line', { 'line-color': '#fff', 'line-width': byZoom(6, 10) }, {}, part('near'));
-    L('drive-near', 'drive', 'line', { 'line-color': '#303240', 'line-width': byZoom(3.5, 6) }, {}, part('near'));
-    L('drive-pts', 'drivepts', 'circle', { 'circle-radius': ['match', ['get', 'kind'], 'minor', 4, 'pass', 5.5, 'near', 7, 'busy', 8, 'far', 14, 'join', 11, 9], 'circle-color': ['match', ['get', 'kind'], 'head', ['get', 'color'], 'busy', '#ffc93c', 'far', '#ffc93c', 'join', '#ffc93c', '#fff'], 'circle-stroke-color': ['match', ['get', 'kind'], 'head', '#fff', '#303240'], 'circle-stroke-width': ['match', ['get', 'kind'], 'minor', 1.5, 2.5] });
-    L('drive-turns', 'drivepts', 'symbol', { 'text-color': '#303240' }, { 'text-field': ['concat', '⇧', ['get', 'key']], 'text-size': 14, 'text-font': ['Overpass Variable', 'sans-serif'], 'text-allow-overlap': true }, ['==', ['get', 'kind'], 'far']);
-    L('drive-keys', 'drivekeys', 'circle', { 'circle-radius': 14, 'circle-color': '#303240', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 });
-    L('drive-keys-n', 'drivekeys', 'symbol', { 'text-color': '#ffc93c' }, { 'text-field': ['get', 'key'], 'text-size': 16, 'text-font': ['Overpass Variable', 'sans-serif'], 'text-allow-overlap': true });
-    L('splitpts', 'splitpts', 'circle', { 'circle-radius': ['case', ['get', 'junction'], 9, 5], 'circle-color': ['case', ['get', 'junction'], '#ffc93c', '#fff'], 'circle-stroke-color': '#303240', 'circle-stroke-width': 2 });
+    L('drive-far', 'drive', 'line', { 'line-color': token('--map-direction'), 'line-width': byZoom(3, 5), 'line-dasharray': [0.1, 2] }, {}, part('far'));
+    L('drive-near-case', 'drive', 'line', { 'line-color': token('--map-edge'), 'line-width': byZoom(6, 10) }, {}, part('near'));
+    L('drive-near', 'drive', 'line', { 'line-color': token('--map-direction'), 'line-width': byZoom(3.5, 6) }, {}, part('near'));
+    L('drive-pts', 'drivepts', 'circle', { 'circle-radius': ['match', ['get', 'kind'], 'minor', 4, 'pass', 5.5, 'near', 7, 'busy', 8, 'far', 14, 'join', 11, 9], 'circle-color': ['match', ['get', 'kind'], 'head', ['get', 'color'], 'busy', token('--app-selected'), 'far', token('--app-selected'), 'join', token('--app-selected'), token('--map-point')], 'circle-stroke-color': ['match', ['get', 'kind'], 'head', token('--map-edge'), token('--map-direction')], 'circle-stroke-width': ['match', ['get', 'kind'], 'minor', 1.5, 2.5] });
+    L('drive-turns', 'drivepts', 'symbol', { 'text-color': token('--map-direction') }, { 'text-field': ['concat', '⇧', ['get', 'key']], 'text-size': 14, 'text-font': ['Overpass Variable', 'sans-serif'], 'text-allow-overlap': true }, ['==', ['get', 'kind'], 'far']);
+    L('drive-keys', 'drivekeys', 'circle', { 'circle-radius': 14, 'circle-color': token('--map-direction'), 'circle-stroke-color': token('--map-edge'), 'circle-stroke-width': 2 });
+    L('drive-keys-n', 'drivekeys', 'symbol', { 'text-color': token('--app-selected') }, { 'text-field': ['get', 'key'], 'text-size': 16, 'text-font': ['Overpass Variable', 'sans-serif'], 'text-allow-overlap': true });
+    L('splitpts', 'splitpts', 'circle', { 'circle-radius': ['case', ['get', 'junction'], 9, 5], 'circle-color': ['case', ['get', 'junction'], token('--app-selected'), token('--map-point')], 'circle-stroke-color': token('--map-direction'), 'circle-stroke-width': 2 });
     this.ready = true;
     // Marks drawn before the font has arrived are drawn again.
     document.fonts.load(FONT, '0123456789').then(() => { for (const id of this.marks) { const [, n, color, on] = id.split(' '); m.updateImage(id, stopMark(n, color, !!on)); } }, () => {});
@@ -203,7 +204,7 @@ export class MapView {
     if (this.last.area !== app.area) { this.last.area = app.area; this.put('area', app.area?.outline ? [{ type: 'Feature', geometry: app.area.outline, properties: {} }] : []); }
 
     const mode = modeOf({ route: app.toolMode }), idle = this.free && app.closeUp, any = (idle && !app.editing) || app.tool === 'pick', rk = app.tool === 'pick' || idle ? `${ds.rev}|${any ? '*' : mode.id}` : '';
-    m.setPaintProperty('roads', 'line-color', idle ? ROADS_IDLE : ROADS);
+    m.setPaintProperty('roads', 'line-color', roads(idle));
     if (rk !== this.last.roads) {
       this.last.roads = rk;
       this.put('roads', !rk ? [] : ([...ds.all('way')] as OsmWay[]).flatMap(w => { const k = wayCost(w.tags, mode) || (any && ANY_RAIL.has(w.tags?.railway ?? '') ? 1 : 0), c = k ? wayCoords(ds, w.id) : []; return c.length > 1 ? [line(c, { way: w.id, odd: k > 20 })] : []; }));
@@ -312,8 +313,8 @@ function stopMark(n: string, color: string, on: boolean) {
   const radius = on ? 14.5 : 12.5, s = radius * 2 * MARK, c = document.createElement('canvas'); c.width = c.height = s;
   const x = c.getContext('2d')!, gap = 0.4; x.scale(MARK, MARK);
   const disc = (r: number, c: string) => { x.fillStyle = c; x.beginPath(); x.arc(radius, radius, r, 0, Math.PI * 2); x.fill(); };
-  disc(radius, '#fff'); disc(radius - 1.5, color); if (on) disc(radius - 4.5, '#ffc93c');
-  x.font = `${FONT}, sans-serif`; x.fillStyle = inkOn(on ? '#ffc93c' : color); x.textBaseline = 'alphabetic';
+  disc(radius, token('--map-edge')); disc(radius - 1.5, color); if (on) disc(radius - 4.5, token('--app-selected'));
+  x.font = `${FONT}, sans-serif`; x.fillStyle = inkOn(on ? token('--app-selected') : color); x.textBaseline = 'alphabetic';
   // Digit by digit, because not every browser can space letters on a canvas.
   const w = [...n].map(d => x.measureText(d).width), box = x.measureText('0');
   let at = radius - (w.reduce((a, b) => a + b, 0) + gap * (n.length - 1)) / 2;

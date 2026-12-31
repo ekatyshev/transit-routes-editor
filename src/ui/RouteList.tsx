@@ -51,7 +51,7 @@ const List = memo(function List({ app, covered }: ListProps) {
           <button ref={menu.button} className={'icon' + (picked ? ' set' : '')} aria-expanded={menu.open} aria-label="Route types" data-tip={`Route types\n${picked ? `Shown: ${picked}` : 'Choose which routes to show'}`} onClick={menu.toggle}>{FUNNEL}</button>
         </div>
         {menu.open && <div className="more modes" ref={menu.menu}>
-          {types.map(m => <label key={m.id}><input type="checkbox" checked={app.modes.has(m.id)} onChange={() => app.toggleMode(m.id)} /><span className="kind" style={{ background: m.color }}><ModeIcon mode={m.id} /></span>{m.label}<small>{m.routes}</small></label>)}
+          {types.map(m => <label key={m.id}><input type="checkbox" checked={app.modes.has(m.id)} onChange={() => app.toggleMode(m.id)} /><span className="kind" style={{ background: `var(--route-${m.id.replace('_', '-')})` }}><ModeIcon mode={m.id} /></span>{m.label}<small>{m.routes}</small></label>)}
           {types.length > 0 && <hr />}
           <label><input type="checkbox" checked={app.onlyIssues} onChange={e => app.set({ onlyIssues: e.target.checked })} />Only with problems</label>
         </div>}
