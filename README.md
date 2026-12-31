@@ -42,6 +42,7 @@ Add `?demo` to the address to use an invented sample town; nothing leaves the br
 npm test                               # logic
 npm run build && npm run preview &     # then, in the same place:
 npm run e2e                            # the whole app in Chrome, on the sample town
+ONLY="laid by keyboard" npm run e2e     # one step of it, by a part of its name
 ```
 
 ## Clicking on the map

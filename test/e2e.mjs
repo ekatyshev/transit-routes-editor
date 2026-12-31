@@ -1,6 +1,7 @@
 // Drives the built app on the sample town in a real browser: npm run build && npm run preview & npm run e2e
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 const url = process.env.URL ?? 'http://127.0.0.1:4173/?demo', shots = process.env.SHOTS;
 const b = await chromium.launch({ executablePath: process.env.CHROME ?? '/usr/bin/google-chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const p = await b.newPage({ viewport: { width: 1440, height: 900 } });
@@ -9,7 +10,15 @@ p.on('pageerror', e => errors.push(e.message)); p.on('console', m => m.type() ==
 const shot = async n => shots && p.screenshot({ path: `${shots}/${n}.png` });
 const idle = () => p.waitForFunction(() => !window.app.busy && window.app.settling === null && window.app.filling === null);
 const st = f => p.evaluate(f);
-const step = async (name, f) => { await f(); console.log('ok', name); };
+// ONLY="part of a name" runs just that step. Steps without a page of their own go on from the ones before, so those run too.
+const ONLY = process.env.ONLY, OWN = /b\.new(Page|Context)\(/, wanted = ONLY && readFileSync(new URL(import.meta.url), 'utf8').split(/^  await step\('/m).slice(1).find(s => s.split("'")[0].includes(ONLY));
+if (ONLY && !wanted) { console.error(`No step is called "${ONLY}"`); process.exit(1); }
+let done = false;
+const step = async (name, f) => {
+  const it = ONLY && !done && name.includes(ONLY);
+  if (ONLY && !it && (done || OWN.test(wanted) || OWN.test(f))) return;
+  await f(); console.log('ok', name); done ||= !!it;
+};
 const lines = () => st(() => { const m = new Set(), a = window.app; let n = 0; for (const i of a.listed) { const p = a.ds.parents('relation', i).find(p => p.tags?.type === 'route_master'); p ? m.add(p.id) : n++; } return [m.size, m.size + n]; });
 let clicked;
 const row = t => p.locator('.rows .item > button', { hasText: t }).first();
