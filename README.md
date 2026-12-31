@@ -132,7 +132,8 @@ A private repository needs a paid GitHub plan for this, and the variable `PUBLIS
 ## How it works
 
 - **Finding** uses Overpass. It can lag, so **editing** always starts from the current version in the OSM API, and
-  versions are compared again just before saving. Changes by others are merged; you are asked only when both sides changed the same thing.
+  versions are compared again just before saving. Changes by others are merged; you are asked only when both sides changed the same thing. A road split here follows its new shape.
+- **When OSM does not answer an upload**, the next save first looks whether it has arrived, so nothing is added twice.
 - **Checks advise, they do not block.** Only what the OSM API refuses (empty tags, values over 255 characters) stops a save.
 - **Splitting a road** downloads every relation that uses it first and keeps their member order and turn restrictions intact.
 - **Unsaved changes** are kept in the browser and restored on the next visit.
