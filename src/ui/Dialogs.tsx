@@ -13,7 +13,8 @@ import { mustUnsplit } from '../osm/merge';
 import { summarise } from '../osm/osc';
 import { elKey, type OsmElement, type Tags } from '../osm/types';
 import { label } from './lang';
-import { count, Modal, routeTitle } from './parts';
+import { Alert, count, Modal, routeTitle } from './parts';
+import { Field, Picker, Suggest } from './Picker';
 import { RouteLabel } from './RouteItem';
 import { SettingsForm } from './Settings';
 
@@ -32,7 +33,7 @@ export function Dialogs({ app }: { app: App }) {
       // Beside the map, not over it: the roads are marked there.
       <Modal side title={`Split ${count(d.roads.length, 'road')}?`} onClose={() => d.answer(false)} foot={<><button onClick={() => d.answer(false)}>Cancel</button>{/* Enter goes on; Space does not, as it is pressed over and over while drawing. */}<button className="main" data-first="" onKeyUp={e => { if (e.key === ' ') e.preventDefault(); }} onClick={() => d.answer(true)}>Split and continue</button></>}>
         <ul className="plain">{d.roads.map(r => <li key={r.way}><b>{r.name}</b>{r.cuts.some(c => c.cross) && <span>at {[...new Set(r.cuts.map(c => c.cross).filter(Boolean))].join(' and ')}</span>}<small>{r.uses ? `used by ${r.uses}` : 'not used by any relation'}</small></li>)}</ul>
-        {d.roads.some(r => r.unsure.length) && <div className="note bad"><b>Check afterwards</b><span>The split goes through a junction where nothing tells which part of the road a turn rule is for. It stays on one of them: {[...new Map(d.roads.flatMap(r => r.unsure).map(u => [u.id, u])).values()].map((u, i) => <span key={u.id}>{i > 0 && ', '}{u.rule} (relation {u.id})</span>)}.</span></div>}
+        {d.roads.some(r => r.unsure.length) && <Alert of="error"><b>Check afterwards</b><span>The split goes through a junction where nothing tells which part of the road a turn rule is for. It stays on one of them: {[...new Map(d.roads.flatMap(r => r.unsure).map(u => [u.id, u])).values()].map((u, i) => <span key={u.id}>{i > 0 && ', '}{u.rule} (relation {u.id})</span>)}.</span></Alert>}
         <p>{d.turns ? `The route turns on to or off ${d.roads.length === 1 ? 'this road' : 'these roads'} partway, at the yellow ${d.roads.flatMap(r => r.cuts).length === 1 ? 'point' : 'points'} on the map. Splitting there lets it use only the part it needs. ` : 'It is split at the yellow point on the map. '}Routes, areas and boundaries on the road keep both parts, and a turn restriction keeps the part at its junction.</p>
       </Modal>
     );
@@ -62,17 +63,17 @@ function Save({ app, close }: { app: App; close: () => void }) {
       {!app.canSave ? null : ready ? <button className="main go" disabled={!!bad.length || !comment.trim() || !!app.busy} onClick={() => app.save(comment.trim(), source.trim())}>{app.busy ?? (demo ? 'Save to the sample' : app.backend.name === 'sandbox' ? 'Save to practice server' : 'Save to OpenStreetMap')}</button>
         : <button className="main" onClick={() => (app.canSignIn ? app.login() : app.set({ dialog: { kind: 'settings' } }))}>Sign in to save</button>}
     </>}>
-      {!app.canSave && <div className="note">Your changes are kept in this browser. Download them as a change file to open them in JOSM.</div>}
-      {bad.length > 0 && <div className="note bad"><b>OSM would refuse this:</b><ul>{bad.map((b, i) => <li key={i}>{b.name}: {b.text}</li>)}</ul></div>}
+      {!app.canSave && <Alert of="info">Your changes are kept in this browser. Download them as a change file to open them in JOSM.</Alert>}
+      {bad.length > 0 && <Alert of="error"><b>OSM would refuse this:</b><ul>{bad.map((b, i) => <li key={i}>{b.name}: {b.text}</li>)}</ul></Alert>}
       {([['Added', s.created], ['Changed', s.modified], ['Deleted', s.deleted]] as const).map(([t, els]) => els.length > 0 && (
         <details key={t} open><summary>{t} <b>{els.length}</b></summary><ul className="changes">{els.slice(0, 200).map(e => { const b = app.ds.base.get(elKey(e)); return <li key={elKey(e)}>{title(e)}{t === 'Changed' && <ul>{diffTags(b?.tags, e.tags)}{members(e)}{e.type === 'way' && b?.type === 'way' && b.nodes.length !== e.nodes.length && <li>shortened by a split</li>}</ul>}</li>; })}</ul></details>
       ))}
       {osc && <pre>{osc.replace(/></g, '>\n<').slice(0, 20000)}</pre>}
-      {app.canSave && <><label htmlFor="comment">What did you change, and why?</label>
+      {app.canSave && <><Field id="comment" label="What did you change, and why?">
       <textarea id="comment" rows={3} maxLength={255} value={comment} onChange={e => setTyped(e.target.value)} placeholder="Update route 21 after the detour on Mill Lane" />
-      {typed !== null && typed !== auto ? <button className="link" onClick={() => setTyped(null)}>Use the automatic description</button> : <small>Written from your changes. Add the reason if it is not obvious.</small>}
-      <label htmlFor="source">Source</label>
-      <input id="source" maxLength={255} value={source} onChange={e => setSource(e.target.value)} placeholder="survey, operator website, local knowledge" /></>}
+      {typed !== null && typed !== auto ? <button className="link" onClick={() => setTyped(null)}>Use the automatic description</button> : <small>Written from your changes. Add the reason if it is not obvious.</small>}</Field>
+      <Field id="source" label="Source">
+      <input id="source" maxLength={255} value={source} onChange={e => setSource(e.target.value)} placeholder="survey, operator website, local knowledge" /></Field></>}
     </Modal>
   );
 }
@@ -98,9 +99,8 @@ function Opposite({ app, d, close }: { app: App; d: Extract<Dialog, { kind: 'opp
       <ol className="match">{ms.map((m, i) => {
         const at = m.stop.at, own = m.stop.entries[0].member, cur = m.platform ? m.platform.type[0] + m.platform.ref : '';
         const opts = at ? nodes.map(n => ({ n, d: dist(at, [n.lon, n.lat]) })).filter(x => x.d < 300 && x.n.id !== own.ref).sort((a, b) => a.d - b.d).slice(0, 8) : [];
-        return <li key={i} className={m.platform ? '' : 'none'}><span>{m.stop.name || 'Unnamed stop'}</span><select aria-label={`Platform for ${m.stop.name}`} value={cur} onChange={e => set(i, e.target.value)}>
-          <option value="">Skip</option><option value={own.type[0] + own.ref}>Same platform</option>{opts.map(o => <option key={o.n.id} value={'n' + o.n.id}>{label(o.n.tags) ?? 'Unnamed'}, {Math.round(o.d)} m</option>)}
-        </select></li>;
+        return <li key={i} className={m.platform ? '' : 'none'}><span>{m.stop.name || 'Unnamed stop'}</span><Picker label={`Platform for ${m.stop.name}`} value={cur} onChange={v => set(i, v)}
+          options={[{ value: '', label: 'Skip' }, { value: own.type[0] + own.ref, label: 'Same platform' }, ...opts.map(o => ({ value: 'n' + o.n.id, label: `${label(o.n.tags) ?? 'Unnamed'}, ${Math.round(o.d)} m` }))]} /></li>;
       })}</ol>
     </Modal>
   );
@@ -158,23 +158,28 @@ function Bulk({ app, close }: { app: App; close: () => void }) {
   const fixes = app.bulkFixes(), [on, setOn] = useState(() => new Set<string>()), ids = [...app.checked];
   const values = [...new Set(ids.map(i => app.ds.relation(i)?.tags?.[key]).filter(Boolean))].slice(0, 30) as string[];
   const alone = ids.filter(i => !app.ds.parents('relation', i).some(p => p.tags?.type === 'route_master'));
+  const canLine = ids.length > 1 && alone.length === ids.length, [tab, setTab] = useState<'tags' | 'fixes' | 'line'>('tags'), now = tab === 'line' && !canLine ? 'tags' : tab;
   return (
-    <Modal wide title={`Edit ${count(ids.length, 'route')}`} onClose={close}>
-      <h3>Tags</h3>
-      <div className="fields">
-        <div><label htmlFor="op">Do this</label><select id="op" value={kind} onChange={e => { setKind(e.target.value as any); setFlag(false); }}><option value="set">Set a value</option><option value="replace">Find and replace in a value</option><option value="rename">Rename a key</option><option value="remove">Remove a tag</option><option value="name">Generate the name from other fields</option></select></div>
-        {kind !== 'name' && <div><label htmlFor="bk">Key</label><input id="bk" list="keys-all" value={key} onChange={e => setKey(e.target.value)} /><datalist id="keys-all">{[...new Set(ids.flatMap(i => Object.keys(app.ds.relation(i)?.tags ?? {})))].sort().map(k => <option key={k} value={k} />)}</datalist></div>}
-        {kind !== 'remove' && kind !== 'name' && <div><label htmlFor="ba">{kind === 'set' ? 'New value' : kind === 'rename' ? 'New key' : 'Find'}</label><input id="ba" list="vals" value={a} onChange={e => setA(e.target.value)} />{kind !== 'rename' && <datalist id="vals">{values.map(v => <option key={v} value={v} />)}</datalist>}</div>}
-        {kind === 'replace' && <div><label htmlFor="bb">Replace with</label><input id="bb" value={b} onChange={e => setB(e.target.value)} /></div>}
+    <Modal wide title={`Edit ${count(ids.length, 'route')}`} onClose={close} foot={<><button onClick={close}>Cancel</button>
+      {now === 'tags' ? <button className="main" disabled={!prev.length} onClick={() => app.bulkTags(op)}>Change {count(prev.length, 'route')}</button>
+        : now === 'fixes' ? <button className="main" disabled={![...on].some(c => fixes.has(c))} onClick={() => app.applyBulkFixes(on)}>Apply fixes</button>
+          : <button className="main" onClick={() => { app.newMaster(ids); close(); }}>Create route_master</button>}</>}>
+      <div className="tabs" role="tablist">{([['tags', 'Tags'], ['fixes', 'Safe fixes', fixes.size], ...(canLine ? [['line', 'Line']] : [])] as ['tags' | 'fixes' | 'line', string, number?][]).map(([k, t, n]) => <button key={k} role="tab" aria-selected={now === k} onClick={() => setTab(k)}>{t}{!!n && <> <span className="count">{n}</span></>}</button>)}</div>
+      <div className="tab-body" role="tabpanel">
+        {now === 'tags' && <>
+          <div className="fields">
+            <Field id="op" label="Do this"><Picker id="op" value={kind} onChange={v => { setKind(v as TagOp['kind']); setFlag(false); }} options={[{ value: 'set', label: 'Set a value' }, { value: 'replace', label: 'Find and replace in a value' }, { value: 'rename', label: 'Rename a key' }, { value: 'remove', label: 'Remove a tag' }, { value: 'name', label: 'Generate the name from other fields' }]} /></Field>
+            {kind !== 'name' && <Field id="bk" label="Key"><Suggest id="bk" options={[...new Set(ids.flatMap(i => Object.keys(app.ds.relation(i)?.tags ?? {})))].sort()} value={key} onChange={setKey} /></Field>}
+            {kind !== 'remove' && kind !== 'name' && <Field id="ba" label={kind === 'set' ? 'New value' : kind === 'rename' ? 'New key' : 'Find'}><Suggest id="ba" options={kind === 'rename' ? [] : values} value={a} onChange={setA} /></Field>}
+            {kind === 'replace' && <Field id="bb" label="Replace with"><input id="bb" value={b} onChange={e => setB(e.target.value)} /></Field>}
+          </div>
+          {kind === 'name' && <small>The wording is set under Settings, Routes. Routes without From and To are left as they are.</small>}
+          {(kind === 'set' || kind === 'replace' || kind === 'name') && <label className="check"><input type="checkbox" checked={flag} onChange={e => setFlag(e.target.checked)} />{kind === 'set' ? 'Only where the tag is missing' : kind === 'name' ? 'Only where the name is missing' : 'Use a regular expression'}</label>}
+          <div className="preview">{err || (prev.length ? <table><tbody>{prev.slice(0, 100).map(p => { const r = app.ds.relation(p.id)!; return <tr key={p.id}><td><div className="item"><RouteLabel r={r} /></div></td><td><ul>{diffTags(p.before, p.after)}</ul></td></tr>; })}</tbody></table> : 'Nothing would change yet')}</div>
+        </>}
+        {now === 'fixes' && (fixes.size ? <ul className="plain">{[...fixes].map(([c, f]) => <li key={c}><label><input type="checkbox" checked={on.has(c)} onChange={() => { const s = new Set(on); s.has(c) ? s.delete(c) : s.add(c); setOn(s); }} />{f.title}<small>{count(f.routes, 'route')}</small></label></li>)}</ul> : <p>Nothing to fix automatically in these routes.</p>)}
+        {now === 'line' && <p>Puts these routes in one new route_master, as variants of one line.</p>}
       </div>
-      {kind === 'name' && <small>The wording is set under Settings, Routes. Routes without From and To are left as they are.</small>}
-      {(kind === 'set' || kind === 'replace' || kind === 'name') && <label className="check"><input type="checkbox" checked={flag} onChange={e => setFlag(e.target.checked)} />{kind === 'set' ? 'Only where the tag is missing' : kind === 'name' ? 'Only where the name is missing' : 'Use a regular expression'}</label>}
-      <div className="preview">{err || (prev.length ? <table><tbody>{prev.slice(0, 100).map(p => { const r = app.ds.relation(p.id)!; return <tr key={p.id}><td><div className="item"><RouteLabel r={r} /></div></td><td><ul>{diffTags(p.before, p.after)}</ul></td></tr>; })}</tbody></table> : 'Nothing would change yet')}</div>
-      <button className="main" disabled={!prev.length} onClick={() => app.bulkTags(op)}>Change {count(prev.length, 'route')}</button>
-      <h3>Safe fixes</h3>
-      {fixes.size ? <><ul className="plain">{[...fixes].map(([c, f]) => <li key={c}><label><input type="checkbox" checked={on.has(c)} onChange={() => { const s = new Set(on); s.has(c) ? s.delete(c) : s.add(c); setOn(s); }} />{f.title}<small>{count(f.routes, 'route')}</small></label></li>)}</ul><button className="main" disabled={![...on].some(c => fixes.has(c))} onClick={() => app.applyBulkFixes(on)}>Apply fixes</button></> : <p>Nothing to fix automatically in these routes.</p>}
-      {ids.length > 1 && alone.length === ids.length && <><h3>Line</h3><button onClick={() => { app.newMaster(ids); close(); }}>Put these routes in one new route_master</button></>}
     </Modal>
   );
 }
-

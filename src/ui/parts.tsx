@@ -27,7 +27,7 @@ export function Modal({ title, onClose, children, foot, wide, side }: { side?: b
   useEffect(() => { const d = ref.current!; d.showModal(); d.querySelector<HTMLElement>('[data-first]')?.focus(); return () => d.close(); }, []);
   return (
     <dialog ref={ref} className={wide ? 'wide' : side ? 'side' : ''} onCancel={e => { e.preventDefault(); onClose(); }}>
-      <header><h2>{title}</h2><button className="quiet" onClick={onClose} aria-label="Close">✕</button></header>
+      <header><h2>{title}</h2><button className="quiet icon" onClick={onClose} aria-label="Close">{CROSS}</button></header>
       <div className="modal-body">{children}</div>
       {foot && <footer>{foot}</footer>}
     </dialog>
@@ -48,4 +48,13 @@ export function useMenu() {
 export const Spinner = () => <i className="spinner" aria-hidden="true" />;
 export const Chevron = ({ up }: { up: boolean }) => <svg className="chev" viewBox="0 0 12 12" aria-hidden="true"><path d={up ? 'M3 7.500l3-3 3 3' : 'M3 4.500l3 3 3-3'} /></svg>;
 export const icon = (d: string, size = 20) => <svg viewBox={`0 0 ${size} ${size}`} width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
+export const CROSS = icon('M5.500 5.500l9 9M14.500 5.500l-9 9'), UP = icon('M10 16V4.500M5.500 9L10 4.500 14.500 9'), DOWN = icon('M10 4v11.500M5.500 11l4.500 4.500 4.500-4.500');
+const BACKSPACE = icon('M7 5h9.500v10H7L2.500 10zM9.500 8l4 4M13.500 8l-4 4'), SHIFT = icon('M10 3.500l-6.500 7H7V16h6v-5.500h3.500z');
+/** A key to press. */
+export const Key = ({ name, children }: { name?: 'Backspace' | 'Shift'; children?: ReactNode }) => <kbd aria-label={name && !children ? name : undefined}>{name === 'Backspace' ? BACKSPACE : name === 'Shift' && SHIFT}{children}</kbd>;
+const INFO = icon('M17.500 10a7.500 7.500 0 1 1-15 0 7.500 7.500 0 0 1 15 0ZM10 9.500V14M10 6.300v.01'), WRONG = icon('M17.500 10a7.500 7.500 0 1 1-15 0 7.500 7.500 0 0 1 15 0ZM10 6v4.500M10 13.700v.01'), MAYBE = icon('M10 3l7.800 13.500H2.200zM10 8.200v3.800M10 14.200v.01');
+/** The sign at the start of a message. */
+export const Sign = ({ of }: { of: 'info' | 'maybe' | 'error' }) => <span className={'sign of-' + of} aria-hidden="true">{of === 'info' ? INFO : of === 'maybe' ? MAYBE : WRONG}</span>;
+/** Something that stays true until it is dealt with, inside a window. */
+export const Alert = ({ of, children }: { of: 'info' | 'error'; children: ReactNode }) => <div className={'note alert' + (of === 'error' ? ' bad' : '')}><Sign of={of} /><div>{children}</div></div>;
 export const count = (n: number, one: string, many = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : many}`;

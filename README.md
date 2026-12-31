@@ -147,6 +147,7 @@ A private repository needs a paid GitHub plan for this, and the variable `PUBLIS
 | `src/ui/tokens.css` | Every colour by its name, listed in [docs/colours.md](docs/colours.md) |
 | `src/sandbox` | Copying data to the practice server |
 | `src/demo` | The sample town |
+| `docs/uui.md` | Index of the UUI design system, whose look the editor follows |
 
 ## Not there yet
 

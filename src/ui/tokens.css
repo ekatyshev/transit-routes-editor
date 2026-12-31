@@ -6,31 +6,31 @@
 :root{
 /* Palette: the colours themselves. Use the names further down, which say what a colour is for. */
 --white:#fff;
---sky-5:#f5fdff;--sky-10:#e1f4fa;--sky-50:#009ecc;--sky-60:#0086ad;--sky-70:#006b8a;
+--sky-5:#f5fdff;--sky-10:#e1f4fa;--sky-20:#a0ddee;--sky-50:#009ecc;--sky-60:#0086ad;--sky-70:#006b8a;
 --grass-50:#67a300;--grass-60:#528500;--grass-70:#396f1f;
---fire-10:#fde1e1;--fire-50:#ff4242;--fire-60:#e22a2a;--fire-70:#ad0000;
---sun-10:#ffedc9;--sun-20:#ffd785;--sun-50:#fcaa00;
---uui-neutral-0:var(--white);--uui-neutral-10:#f5f6fa;--uui-neutral-20:#ebedf5;--uui-neutral-30:#e1e3eb;--uui-neutral-40:#ced0db;--uui-neutral-50:#acafbf;--uui-neutral-60:#6c6f80;--uui-neutral-70:#474a59;--uui-neutral-80:#303240;
+--fire-10:#fde1e1;--fire-20:#fbb6b6;--fire-50:#ff4242;--fire-60:#e22a2a;--fire-70:#ad0000;
+--sun-10:#ffedc9;--sun-50:#fcaa00;
+--uui-neutral-0:var(--white);--uui-neutral-5:#fafafc;--uui-neutral-10:#f5f6fa;--uui-neutral-20:#ebedf5;--uui-neutral-30:#e1e3eb;--uui-neutral-40:#ced0db;--uui-neutral-50:#acafbf;--uui-neutral-60:#6c6f80;--uui-neutral-70:#474a59;--uui-neutral-80:#303240;
 /* Meaning */
---uui-primary-5:var(--sky-5);--uui-primary-10:var(--sky-10);--uui-primary-50:var(--sky-50);--uui-primary-60:var(--sky-60);--uui-primary-70:var(--sky-70);--uui-primary-contrast:var(--white);
+--uui-primary-5:var(--sky-5);--uui-primary-10:var(--sky-10);--uui-primary-20:var(--sky-20);--uui-primary-50:var(--sky-50);--uui-primary-60:var(--sky-60);--uui-primary-70:var(--sky-70);--uui-primary-contrast:var(--white);
 --uui-accent-50:var(--grass-50);--uui-accent-60:var(--grass-60);--uui-accent-70:var(--grass-70);--uui-accent-contrast:var(--white);
 --uui-success-60:var(--grass-60);
---uui-critical-10:var(--fire-10);--uui-critical-50:var(--fire-50);--uui-critical-60:var(--fire-60);--uui-critical-70:var(--fire-70);--uui-critical-contrast:var(--white);
---uui-warning-10:var(--sun-10);--uui-warning-20:var(--sun-20);--uui-warning-50:var(--sun-50);
+--uui-critical-10:var(--fire-10);--uui-critical-20:var(--fire-20);--uui-critical-50:var(--fire-50);--uui-critical-60:var(--fire-60);--uui-critical-70:var(--fire-70);--uui-critical-contrast:var(--white);
+--uui-warning-10:var(--sun-10);--uui-warning-50:var(--sun-50);--uui-warning-contrast:var(--uui-neutral-80);
 /* Text */
 --uui-text-primary:var(--uui-neutral-80);--uui-text-secondary:var(--uui-neutral-70);--uui-text-tertiary:var(--uui-neutral-60);--uui-text-disabled:var(--uui-neutral-50);--uui-text-critical:var(--uui-critical-70);
---uui-link:var(--uui-primary-50);--uui-link-hover:var(--uui-primary-70);
+--uui-link:var(--uui-primary-50);--uui-link-hover:var(--uui-primary-60);
 /* Surfaces, lines, fields */
 --uui-surface-main:var(--uui-neutral-0);--uui-surface-higher:var(--uui-neutral-10);--uui-surface-highest:var(--uui-neutral-20);
---uui-divider-light:var(--uui-neutral-30);
---uui-control-bg:var(--uui-surface-main);--uui-control-bg-disabled:var(--uui-neutral-10);--uui-control-border:var(--uui-neutral-40);--uui-control-border-disabled:var(--uui-neutral-30);--uui-control-border-hover:var(--uui-neutral-60);--uui-control-border-focus:var(--uui-primary-50);--uui-control-placeholder:var(--uui-neutral-60);
---uui-outline-focus:#009ecc7f;--uui-overlay:#1d1e2699;
---uui-shadow-level-2:0 6px 12px #1d1e260d,0 3px 12px #1d1e261a,0 0 6px #1d1e260d;--uui-shadow-level-3:0 0 10px #1d1e260d,0 6px 36px #1d1e261f,0 9px 15px #1d1e260d;
+--uui-divider:var(--uui-neutral-40);--uui-divider-light:var(--uui-neutral-30);
+--uui-control-bg:var(--uui-surface-main);--uui-control-bg-disabled:var(--uui-neutral-5);--uui-control-border:var(--uui-neutral-40);--uui-control-border-disabled:var(--uui-neutral-30);--uui-control-border-hover:var(--uui-neutral-60);--uui-control-border-focus:var(--uui-primary-50);--uui-control-placeholder:var(--uui-neutral-50);
+--uui-outline-focus:#009ecc7f;--uui-overlay:#1d1e26cc;
+--uui-shadow-level-1:0 0 3px #1d1e260d,0 3px 6px #1d1e261a;--uui-shadow-level-2:0 6px 12px #1d1e260d,0 3px 12px #1d1e261a,0 0 6px #1d1e260d;--uui-shadow-level-3:0 0 10px #1d1e260d,0 6px 36px #1d1e261f,0 9px 15px #1d1e260d;
 /* The editor's own. Yellow stands for what is selected or edited, in the panels and on the map. */
 --app-selected:#ffc93c;--app-selected-row:#fff3cf;
---app-inverted:var(--uui-neutral-80);--app-inverted-text:var(--white);--app-inverted-faint:#303240f2;--app-inverted-key:#ffffff24;
---app-primary-key:#ffffff2b;--app-critical-hover:#ffffff88;--app-floating:#ffffffe6;
---app-warning-text:#6b4703;--app-added-text:#12612f;
+--app-inverted:var(--uui-neutral-80);--app-inverted-text:var(--white);--app-inverted-faint:#303240f2;
+--app-floating:#ffffffe6;
+--app-added-text:#12612f;
 --app-spinner:#8a93a1;--app-spinner-track:#dfe3e8;
 --app-badge-border:#b9c0cc;
 /* Routes. The types are the squares in the filter. A route is drawn in its own colour, or else in the neutral one. */

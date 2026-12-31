@@ -11,7 +11,8 @@ import type { Issue } from '../model/validate';
 import { editorLinks } from '../osm/backend';
 import { keyOf, type OsmRelation, type Tags } from '../osm/types';
 import { label, languageName, shown } from './lang';
-import { Badge, count, icon, routeTitle, Spinner, useMenu } from './parts';
+import { Badge, count, CROSS, DOWN, icon, routeTitle, Sign, Spinner, UP, useMenu } from './parts';
+import { Picker, Suggest } from './Picker';
 import { Edited, onHold, PEN, RouteItem } from './RouteItem';
 
 const lineTitle = (m: OsmRelation) => shown(m.tags, 'name') ?? `Line ${m.tags?.ref ?? ''}`;
@@ -60,12 +61,12 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
     </nav>
   );
   const uneven = master ? unevenTags(app.ds, master) : [], notable = uneven.filter(t => t.notable).map(t => t.key === 'route' ? 'type' : t.key);
-  const differ = notable.length > 0 && <div className="lack"><span data-tip={notable.join(', ')}>{notable.length > 2 ? `${notable.length} tags differ` : `${notable.join(' and ')} ${notable.length > 1 ? 'differ' : 'differs'}`} within this line</span>{app.editMode && <button onClick={() => app.set({ dialog: { kind: 'sync', master: master!.id } })}>Sync…</button>}</div>;
+  const differ = notable.length > 0 && <div className="lack"><Sign of="info" /><span data-tip={notable.join(', ')}>{notable.length > 2 ? `${notable.length} tags differ` : `${notable.join(' and ')} ${notable.length > 1 ? 'differ' : 'differs'}`} within this line</span>{app.editMode && <button onClick={() => app.set({ dialog: { kind: 'sync', master: master!.id } })}>Sync…</button>}</div>;
   const mode = app.editMode ? <div className="editing"><b>Editing</b><span className="grow" /><button className="main" data-tip="Done" data-key="Ctrl + S" aria-keyshortcuts="Control+S Meta+S" onClick={() => finish(app)}>Done</button></div> : null;
   const start = <button className="main" data-tip="Edit" data-key="Ctrl + E" aria-keyshortcuts="Control+E Meta+E" onClick={() => app.setEditing(true)}>{PEN}Edit</button>;
   // The title stands for the whole line, so it stays the same whichever variant is open.
   const first = siblings[0] ?? r, whole = master && { ...badgeOf(master, first), tags: { ...(first.tags?.ref && { ref: first.tags.ref }), ...(first.tags?.colour && { colour: first.tags.colour }), ...badgeOf(master, first).tags } };
-  const top = <div className="row"><Badge r={whole ?? r} /><h2>{master ? lineTitle(master) : routeTitle(r)}</h2><button className="quiet" onClick={() => app.open(null)} aria-label="Close route" data-tip="Close route">✕</button></div>;
+  const top = <div className="row"><Badge r={whole ?? r} /><h2>{master ? lineTitle(master) : routeTitle(r)}</h2><button className="quiet icon" onClick={() => app.open(null)} aria-label="Close route" data-tip="Close route">{CROSS}</button></div>;
   const look = { '--c': colorOf((whole ?? r).tags) } as any;
   if (app.onLine && master) return (
     <aside className="panel" style={look}>
@@ -108,7 +109,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
           <button className="danger" onClick={act(() => app.deleteRoute())}>Delete this route</button>
         </div>}
       </div>}
-      {lack > 0 && <div className="lack"><span>{count(lack, 'member')} not downloaded</span><button onClick={() => app.downloadMembers()}>Download</button></div>}
+      {lack > 0 && <div className="lack"><Sign of="info" /><span>{count(lack, 'member')} not downloaded</span><button onClick={() => app.downloadMembers()}>Download</button></div>}
       {differ}
       <Issues app={app} list={issues} />
       <div className="tabs" role="tablist">
@@ -132,6 +133,7 @@ function Issues({ app, list }: { app: App; list: Issue[] }) {
     <ul className="issues">
       {shown.map(i => (
         <li key={i.code + i.title} className={i.severity}>
+          <Sign of={i.severity === 'maybe' ? 'maybe' : 'error'} />
           <button className="text" disabled={!i.members?.length} onClick={() => { const at = i.members![0]; app.set({ member: at, chosen: new Set() }); const p = memberPoint(app.ds, app.route!.members[at]); if (p) app.flyTo(p); }}><b>{i.title}</b>{i.detail && <small>{i.detail}</small>}</button>
           {app.editing && i.code === 'gaps' && !i.bulk && <button onClick={() => app.fillGap(i.members![0])}>Fill{i.members!.length > 1 ? ' first' : ''}</button>}
           {app.editing && i.fix && <button onClick={() => app.fix(i)}>{i.fix.label}</button>}
@@ -158,8 +160,8 @@ function Stops({ app, r, stops }: { app: App; r: OsmRelation; stops: StopEntry[]
             {shown(app.ds.get(keyOf(s.member.type, s.member.ref))?.tags, 'name') || s.name || (app.ds.get(keyOf(s.member.type, s.member.ref)) ? 'Unnamed stop' : app.ds.isDeleted(keyOf(s.member.type, s.member.ref)) ? 'Deleted in OSM' : 'Not downloaded')}
           </button>
           {app.editing && app.member === s.index && <span className="acts">
-            <button data-tip="Move up" disabled={!k} onClick={() => app.move(s.index, stops[k - 1].index)}>↑</button>
-            <button data-tip="Move down" disabled={k === stops.length - 1} onClick={() => app.move(s.index, stops[k + 1].index)}>↓</button>
+            <button className="icon" aria-label="Move up" data-tip="Move up" disabled={!k} onClick={() => app.move(s.index, stops[k - 1].index)}>{UP}</button>
+            <button className="icon" aria-label="Move down" data-tip="Move down" disabled={k === stops.length - 1} onClick={() => app.move(s.index, stops[k + 1].index)}>{DOWN}</button>
             <Role value={s.member.role} options={['platform', 'platform_entry_only', 'platform_exit_only', 'stop', 'stop_entry_only', 'stop_exit_only']} onChange={v => app.setRole(s.index, v)} />
             <button data-tip="Take it out of this route" onClick={() => app.remove([s.index])}>Remove</button>
             {app.ds.get(keyOf(s.member.type, s.member.ref)) && <button data-tip="Rename or delete the stop itself" onClick={() => app.editStop(s.member.type, s.member.ref)}>Edit stop…</button>}
@@ -170,7 +172,7 @@ function Stops({ app, r, stops }: { app: App; r: OsmRelation; stops: StopEntry[]
   );
 }
 function Role({ value, options, onChange }: { value: string; options: string[]; onChange: (v: string) => void }) {
-  return <select aria-label="Role" value={value} onChange={e => onChange(e.target.value)}>{[...new Set([value, ...options])].map(o => <option key={o} value={o}>{o || 'no role'}</option>)}</select>;
+  return <Picker label="Role" value={value} onChange={onChange} options={[...new Set([value, ...options])].map(o => ({ value: o, label: o || 'no role' }))} />;
 }
 
 function Ways({ app, r }: { app: App; r: OsmRelation }) {
@@ -215,7 +217,7 @@ function Ways({ app, r }: { app: App; r: OsmRelation }) {
         {old.length > 0 && <li className="was">Old route from here. Click a road to use it again</li>}
         {old.map(l => {
           const name = label(app.ds.way(l.way)?.tags) ?? 'Unnamed', c = legCoords(app.ds, l);
-          return <li key={'old' + l.index} className="old"><span className="rail" style={{ left: 15 }} /><button className="text" data-tip="Add this road to the new part" disabled={l.missing || app.drive?.busy} onClick={() => app.addRoad(l.way, c[c.length >> 1])}><span>{name}</span></button></li>;
+          return <li key={'old' + l.index} className="old"><span className="rail" style={{ left: 13 }} /><button className="text" data-tip="Add this road to the new part" disabled={l.missing || app.drive?.busy} onClick={() => app.addRoad(l.way, c[c.length >> 1])}><span>{name}</span></button></li>;
         })}
       </ol>
     </>
@@ -235,9 +237,9 @@ function Gap({ app, r, at, leg }: { app: App; r: OsmRelation; at: number; leg: n
 function Rail({ k, two, warn, end }: { k: Link; two: boolean; warn: boolean; end?: 'first' | 'last' }) {
   const text = [end && `${end} way of the route`, two && (k.rail ? 'Backward line' : 'Forward line'), k.missing ? 'not downloaded' : k.ring ? 'roundabout' : k.dir === 1 ? 'along the direction of the road' : 'against the direction of the road', k.against && 'against one-way', k.gap && 'gap before this road'].filter(Boolean).join(', ');
   return (
-    <span className={['rail', k.first && 'first', k.last && 'last', k.gap && 'brk', k.missing && 'missing', warn && k.against && 'against'].filter(Boolean).join(' ')} style={{ left: k.rail ? 35 : 15 }} role="img" aria-label={text} data-tip={end && !k.missing ? (end === 'first' ? 'The route starts here' : 'The route ends here') : undefined}>
+    <span className={['rail', k.first && 'first', k.last && 'last', k.gap && 'brk', k.missing && 'missing', warn && k.against && 'against'].filter(Boolean).join(' ')} style={{ left: k.rail ? 33 : 13 }} role="img" aria-label={text} data-tip={end && !k.missing ? (end === 'first' ? 'The route starts here' : 'The route ends here') : undefined}>
       {end && !k.missing ? <svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" fill="var(--uui-text-tertiary)" />{end === 'first' ? <path d="M6.500 7.500h7L10 13.800z" fill="var(--uui-neutral-0)" stroke="var(--uui-neutral-0)" strokeLinejoin="round" /> : <rect x="6.800" y="6.800" width="6.400" height="6.400" rx="1" fill="var(--uui-neutral-0)" />}</svg>
-        : (k.missing || k.ring) && <svg viewBox="0 0 20 20">{k.missing ? <text x="10" y="15" textAnchor="middle" fontWeight="800">?</text> : <circle cx="10" cy="10" r="6" fill="var(--uui-neutral-0)" stroke={warn && k.against ? 'var(--route-against-oneway)' : 'var(--route-way-line)'} strokeWidth="3" />}</svg>}
+        : (k.missing || k.ring) && <svg viewBox="0 0 20 20">{k.missing ? <text x="10" y="15" textAnchor="middle" fontWeight="600">?</text> : <circle cx="10" cy="10" r="6" fill="var(--uui-neutral-0)" stroke={warn && k.against ? 'var(--route-against-oneway)' : 'var(--route-way-line)'} strokeWidth="3" />}</svg>}
     </span>
   );
 }
@@ -273,7 +275,7 @@ export function TagEditor({ tags, lang, onSave, suggest, whole }: { whole?: bool
   const set = (id: number, p: { k?: string; v?: string }) => setRows(rows.map(x => (x.id === id ? { ...x, ...p } : x)));
   const field = (k: string, text: string, id = 'tag-' + k) => (
     <div key={k}><label htmlFor={id} data-tip={k}>{text}</label>
-      {k === type ? <select id={id} value={main[type] ?? ''} onChange={e => setMain({ ...main, [type]: e.target.value })}>{[...new Set([main[type] ?? '', ...MODES.map(m => m.id)])].map(m => <option key={m} value={m}>{MODES.find(x => x.id === m)?.label ?? (m || 'not set')}</option>)}</select>
+      {k === type ? <Picker id={id} value={main[type] ?? ''} onChange={v => setMain({ ...main, [type]: v })} options={[...new Set([main[type] ?? '', ...MODES.map(m => m.id)])].map(m => ({ value: m, label: MODES.find(x => x.id === m)?.label ?? (m || 'not set') }))} />
         : <input id={id} value={main[k] ?? ''} onChange={e => setMain({ ...main, [k]: e.target.value })} />}
       {k === 'colour' && <input type="color" aria-label="Choose the colour" value={hexOf(main.colour) ?? '#888888'} onChange={e => setMain({ ...main, colour: e.target.value })} />}
       {k === 'name' && <button type="button" disabled={!made || made === main.name} data-tip={!made ? (whole ? 'Needs a number' : 'Needs From and To') : made === main.name ? 'The name already is what the other fields give' : `Make it from the other fields: ${made}`} onClick={() => setMain({ ...main, name: made })}>Generate</button>}</div>
@@ -285,8 +287,7 @@ export function TagEditor({ tags, lang, onSave, suggest, whole }: { whole?: bool
         {shownFirst.flatMap(([k, text]) => [field(k, text), ...(lang && TRANSLATED.includes(k) ? [field(`${k}:${lang}`, `${text}, ${languageName(lang)}`)] : [])])}
       </div>
       <h3>Other tags</h3>
-      <datalist id="keys">{SUGGESTED.map(k => <option key={k} value={k} />)}</datalist>
-      {others.map(({ id, k, v }) => <div key={id}><input aria-label="Key" list="keys" value={k} onChange={e => set(id, { k: e.target.value })} /><input aria-label={`Value of ${k}`} value={v} onChange={e => set(id, { v: e.target.value })} /><button type="button" className="quiet" aria-label={`Remove ${k}`} onClick={() => setRows(rows.filter(x => x.id !== id))}>✕</button></div>)}
+      {others.map(({ id, k, v }) => <div key={id}><Suggest label="Key" options={SUGGESTED} value={k} onChange={k => set(id, { k })} /><input aria-label={`Value of ${k}`} value={v} onChange={e => set(id, { v: e.target.value })} /><button type="button" className="quiet icon" aria-label={`Remove ${k}`} onClick={() => setRows(rows.filter(x => x.id !== id))}>{CROSS}</button></div>)}
       <div className="row"><button type="button" onClick={() => setRows([...rows, { id: Math.max(0, ...rows.map(x => x.id)) + 1, k: '', v: '', was: '' }])}>Add tag</button><span className="grow" />{dup && <small className="bad">“{dup}” appears twice</small>}<button className="main" disabled={same || !!dup}>Apply</button></div>
     </form>
   );

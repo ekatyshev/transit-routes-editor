@@ -7,7 +7,7 @@ import type { Area } from '../osm/backend';
 import type { OsmRelation } from '../osm/types';
 import { shown } from './lang';
 import { ModeIcon } from './ModeIcon';
-import { Badge, count, icon, useMenu } from './parts';
+import { Badge, count, CROSS, icon, useMenu } from './parts';
 import { Actions, Edited, onHold, RouteItem } from './RouteItem';
 
 /** `covered`: another panel lies over it, so it must not take the keyboard. It stays in place to keep its scroll position. */
@@ -15,7 +15,7 @@ export function RouteList({ app, covered }: { app: App; covered: boolean }) {
   // With hundreds of routes this takes a while, so it is drawn again only when something it shows has changed, not each time the map moves.
   return <List app={app} covered={covered} of={[app.backend, app.routes(), app.checked, app.selected, app.onLine, app.modes, app.query, app.onlyIssues, app.showMaybe, app.judged, app.lang, app.area, app.loadedView]} />;
 }
-const FUNNEL = icon('M3 5h14M5.500 10h9M8 15h4');
+const SEARCH = icon('M13.500 8.500a5 5 0 1 1-10 0 5 5 0 0 1 10 0ZM12.200 12.200l4.300 4.300'), FUNNEL = icon('M3 5h14M5.500 10h9M8 15h4');
 type ListProps = { app: App; covered: boolean; of: unknown[] };
 const List = memo(function List({ app, covered }: ListProps) {
   const [q, setQ] = useState(''), [found, setFound] = useState<Area[] | null>(null), menu = useMenu();
@@ -47,7 +47,7 @@ const List = memo(function List({ app, covered }: ListProps) {
       </section>}
       <section className="filter">
         <div className="row">
-          <input aria-label="Filter routes" placeholder="Filter by number or name" value={app.query} onChange={e => app.set({ query: e.target.value })} />
+          <span className="search">{SEARCH}<input aria-label="Filter routes" placeholder="Filter by number or name" value={app.query} onChange={e => app.set({ query: e.target.value })} />{app.query && <button className="quiet icon" aria-label="Clear the filter" onClick={e => { app.set({ query: '' }); (e.currentTarget.previousElementSibling as HTMLElement).focus(); }}>{CROSS}</button>}</span>
           <button ref={menu.button} className={'icon' + (picked ? ' set' : '')} aria-expanded={menu.open} aria-label="Route types" data-tip={`Route types\n${picked ? `Shown: ${picked}` : 'Choose which routes to show'}`} onClick={menu.toggle}>{FUNNEL}</button>
         </div>
         {menu.open && <div className="more modes" ref={menu.menu}>
