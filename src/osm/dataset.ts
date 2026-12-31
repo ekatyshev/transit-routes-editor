@@ -135,6 +135,8 @@ export class Dataset {
 }
 
 export class Tx {
+  /** Collects turn rules that a split could not place for certain. */
+  unsure?: Set<number>;
   constructor(public ds: Dataset) {}
   put(el: OsmElement) { this.ds.edits.set(elKey(el), el); this.ds.touch(); }
   create(el: { type: 'node'; lat: number; lon: number; tags: Tags } | { type: 'way'; nodes: number[]; tags: Tags } | { type: 'relation'; members: OsmRelation['members']; tags: Tags }): number {

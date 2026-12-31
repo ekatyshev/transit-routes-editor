@@ -56,7 +56,8 @@ Issues are red when something in the relation is certainly wrong, such as a gap 
 
 Where a route turns off partway along a road, the Ways tab offers "Split there", which keeps only the part that is driven.
 "Split…" on any way lets you choose the point yourself. Routes, areas and boundaries keep all parts in order;
-turn restrictions and similar relations keep the part at their junction.
+turn restrictions, destination signs and similar relations keep the part at their junction, also when the junction itself is not a member.
+If a rule sits in the middle of the road and nothing tells which part it is for, you are told before splitting.
 
 ## Drawing a route from the keyboard
 
