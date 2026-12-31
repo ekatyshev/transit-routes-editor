@@ -7,7 +7,8 @@ import { masterOf } from '../model/create';
 import { redirectUri } from '../osm/auth';
 import { canSave, DEFAULT_OVERPASS, type Settings } from '../osm/backend';
 import type { Tags } from '../osm/types';
-import { count, Modal } from './parts';
+import { count, CROSS, Modal } from './parts';
+import { Field, MultiSwitch, Picker } from './Picker';
 
 type Set = (s: Settings) => void;
 export function SettingsForm({ app, close }: { app: App; close: () => void }) {
@@ -30,13 +31,10 @@ function General({ app, s, set }: { app: App; s: Settings; set: Set }) {
   if (app.backend.name === 'demo') return <p>The sample town works without a server. In the full editor, the OpenStreetMap and Overpass servers are chosen here.</p>;
   const web = s.server === 'live' ? 'https://www.openstreetmap.org' : 'https://master.apis.dev.openstreetmap.org';
   return <>
-    <label htmlFor="server">Server</label>
-    <select id="server" value={s.server} onChange={e => set({ ...s, server: e.target.value as any })}><option value="live">OpenStreetMap</option><option value="sandbox">Practice server (separate test data)</option></select>
-    {canSave(s.server) && <><label htmlFor="cid">OAuth client ID for this server</label>
-    <input id="cid" value={s.clientId[s.server]} onChange={e => set({ ...s, clientId: { ...s.clientId, [s.server]: e.target.value.trim() } })} />
+    <Field id="server" label="Server"><Picker id="server" value={s.server} onChange={v => set({ ...s, server: v as Settings['server'] })} options={[{ value: 'live', label: 'OpenStreetMap' }, { value: 'sandbox', label: 'Practice server (separate test data)' }]} /></Field>
+    {canSave(s.server) && <><Field id="cid" label="OAuth client ID for this server"><input id="cid" value={s.clientId[s.server]} onChange={e => set({ ...s, clientId: { ...s.clientId, [s.server]: e.target.value.trim() } })} /></Field>
     <p><small>Register an application at <a href={`${web}/oauth2/applications/new`} target="_blank" rel="noreferrer">{web.replace('https://', '')}</a> with redirect address <code>{redirectUri()}</code>, the permissions “Read user preferences” and “Modify the map”, and “Confidential application” unticked. Without it you can still edit and download the change file.</small></p></>}
-    <label htmlFor="ovp">Overpass servers, tried in order</label>
-    <textarea id="ovp" rows={3} value={s.overpass.join('\n')} onChange={e => set({ ...s, overpass: e.target.value.split('\n') })} />
+    <Field id="ovp" label="Overpass servers, tried in order"><textarea id="ovp" rows={3} value={s.overpass.join('\n')} onChange={e => set({ ...s, overpass: e.target.value.split('\n') })} /></Field>
     <p><button className="link" onClick={() => set({ ...s, overpass: DEFAULT_OVERPASS })}>Use the default servers</button></p>
   </>;
 }
@@ -69,19 +67,19 @@ function Routes({ app, s, set, left, setLeft }: { app: App; s: Settings; set: Se
   };
   return <>
     <h3 id="side">Traffic drives on the</h3>
-    <div className="seg" role="group" aria-labelledby="side"><button aria-pressed={!left} onClick={() => setLeft(false)}>Right</button><button aria-pressed={left} onClick={() => setLeft(true)}>Left</button></div>
+    <MultiSwitch labelledby="side" value={left ? 'left' : 'right'} onChange={v => setLeft(v === 'left')} options={[{ value: 'right', label: 'Right' }, { value: 'left', label: 'Left' }]} />
     <h3>Names of routes</h3>
     <small>{own ? 'These are your templates. They stay as they are when you load another area.' : area.from ? `Worked out from the names of ${count(area.from, 'route')} in the list. They follow the area you load until you change them.` : 'No routes are loaded yet, so these are general ones. They will follow the area you load until you change them.'}</small>
     <ol className="rules">{rules.map((r, i) => (
       <li key={i}>
-        <select aria-label="Route type" value={r.route} onChange={e => edit(i, { route: e.target.value })}><option value="">Any type</option>{MODES.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</select>
+        <Picker label="Route type" value={r.route} onChange={route => edit(i, { route })} options={[{ value: '', label: 'Any type' }, ...MODES.map(m => ({ value: m.id, label: m.label }))]} />
         <input aria-label="Only with this tag" value={r.tag} placeholder="any tags" data-tip="Only for routes with this tag, such as colour=blue" onChange={e => edit(i, { tag: e.target.value })} />
         <input aria-label="Template" value={r.template} placeholder="Bus {ref}: {from} => {to}" onFocus={e => { at.current = { i, el: e.currentTarget }; }} onChange={e => edit(i, { template: e.target.value })} />
-        <button className="quiet" aria-label="Remove this line" onClick={() => put(rules.filter((_, k) => k !== i))}>✕</button>
+        <button className="quiet icon" aria-label="Remove this line" onClick={() => put(rules.filter((_, k) => k !== i))}>{CROSS}</button>
         <small>{r.template.trim() ? preview(r) : 'Not used while empty'}</small>
       </li>
     ))}</ol>
-    <div className="fields-in"><button onClick={() => put([...rules, { route: '', tag: '', template: '{ref}: {from} => {to}' }])}>+ Add a template</button><span className="grow" /><span>Insert</span>{FIELDS.map(([k, t]) => <button key={k} data-tip={`{${k}}`} onMouseDown={e => e.preventDefault()} onClick={() => insert(k)}>{t}</button>)}</div>
+    <div className="fields-in"><button onClick={() => put([...rules, { route: '', tag: '', template: '{ref}: {from} => {to}' }])}>Add a template</button><span className="grow" /><span>Insert</span>{FIELDS.map(([k, t]) => <button key={k} data-tip={`{${k}}`} onMouseDown={e => e.preventDefault()} onClick={() => insert(k)}>{t}</button>)}</div>
     <div className="fields-in"><span>Fill in from</span><button disabled={!own} onClick={() => fill(null, SAMPLE)}>Routes in the list</button>{STYLES.map(x => <button key={x.id} onClick={() => fill(x.rules, x.example)}>{x.label}</button>)}{before && <button className="link" onClick={() => put(before)}>Put my templates back</button>}</div>
     <small>The first template that fits a route is used. An empty field disappears together with the text before it.</small>
   </>;

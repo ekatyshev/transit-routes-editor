@@ -1,0 +1,10 @@
+/* The page that copies data to the practice server. Everything else it takes from style.css. */
+.copy{height:auto;min-height:100%;padding:36px 12px;background:var(--uui-surface-higher)}
+.copy main{max-width:600px;margin:0 auto;background:var(--uui-surface-main);border-radius:6px;box-shadow:var(--uui-shadow-level-1)}
+.copy header{padding:18px 24px;border-bottom:1px solid var(--uui-divider)}.copy h1{font-size:18px;line-height:24px;font-weight:600;padding-top:2px}
+.copy main>div{display:grid;gap:18px;padding:24px}.copy footer{display:flex;align-items:center;gap:12px;padding:12px 24px;border-top:1px solid var(--uui-divider)}.copy footer button{min-height:36px}.copy footer .link{color:var(--uui-link);font-weight:600;text-decoration:none}.copy footer .link:hover{color:var(--uui-link-hover)}
+.drop{position:relative;display:grid;place-items:center;min-height:72px;padding:12px;border:1px dashed var(--uui-primary-50);border-radius:3px;color:var(--uui-text-secondary);text-align:center;overflow-wrap:anywhere}.drop b{color:var(--uui-link)}.drop:hover,.drop.over{background:var(--uui-primary-5)}.drop:has(:disabled){border-color:var(--uui-control-border-disabled);color:var(--uui-text-disabled);background:none}.drop:has(:focus-visible){outline:2px solid var(--uui-outline-focus);outline-offset:2px}
+.drop input:not([type=checkbox],[type=radio]){position:absolute;inset:0;height:100%;opacity:0;cursor:pointer}.drop input:disabled{cursor:default!important}
+.copy ol{display:grid;gap:12px}.copy ol:empty,.copy #status:empty{display:none}.copy li{display:grid;grid-template-columns:1fr auto;gap:6px}.copy li small{align-self:center}
+progress{appearance:none;grid-column:1/-1;display:block;width:100%;height:12px;border:0;border-radius:3px;overflow:hidden;background:var(--uui-surface-highest)}::-webkit-progress-bar{background:var(--uui-surface-highest)}::-webkit-progress-value{background:var(--uui-primary-50)}::-moz-progress-bar{background:var(--uui-primary-50)}
+.copy #status{overflow-wrap:anywhere}

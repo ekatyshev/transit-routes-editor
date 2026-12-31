@@ -1,4 +1,7 @@
 import '@fontsource-variable/overpass';
+import '../ui/tokens.css';
+import '../ui/style.css';
+import '../ui/copy.css';
 import { signedFetch, signIn, whoAmI } from '../osm/auth';
 import { SERVERS, type Settings } from '../osm/backend';
 import { plan, run, type CopyFile, type Part } from './copy';
@@ -22,9 +25,10 @@ function show() {
   $('stages').replaceChildren(...(file?.stages ?? []).map((s, i) => {
     const mine = parts.filter(p => p.stage === i), all = mine.reduce((a, p) => a + p.items.length, 0);
     const got = parts.slice(0, done).filter(p => p.stage === i).reduce((a, p) => a + p.items.length, 0);
-    const li = document.createElement('li'), bar = document.createElement('progress');
+    const li = document.createElement('li'), bar = document.createElement('progress'), much = document.createElement('small');
     bar.max = all; bar.value = got; bar.setAttribute('aria-label', s.name);
-    li.append(s.name, bar, `${num(got)} of ${num(all)} objects`);
+    much.textContent = `${num(got)} of ${num(all)} objects`;
+    li.append(s.name, much, bar);
     return li;
   }));
 }
@@ -36,6 +40,7 @@ $('signin').onclick = guard(async () => { user = (await signIn(settings))?.name 
 $('file').onchange = guard(async () => {
   file = null; parts = []; done = 0; show();
   const f = $<HTMLInputElement>('file').files?.[0];
+  if (f) $('picked').textContent = f.name;
   if (!f) return;
   const raw = await f.arrayBuffer(), h = new Uint8Array(raw, 0, Math.min(2, raw.byteLength));
   // Some browsers unpack .gz downloads by themselves.
@@ -47,6 +52,8 @@ $('file').onchange = guard(async () => {
   await refresh();
   say(done === parts.length ? 'This file has already been uploaded.' : done ? 'Part of this file has already been uploaded. It will continue from there.' : '');
 });
+
+for (const n of ['dragenter', 'dragover', 'dragleave', 'drop']) $('drop').addEventListener(n, () => $('drop').classList.toggle('over', n === 'dragenter' || n === 'dragover'));
 
 class Paused extends Error {}
 $('go').onclick = guard(async () => {

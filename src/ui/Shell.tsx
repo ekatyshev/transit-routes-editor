@@ -4,7 +4,7 @@ import { traceRoute } from '../model/trace';
 import { keyOf, type LonLat } from '../osm/types';
 import { Dialogs } from './Dialogs';
 import { MapView, type Pick } from './map';
-import { count, icon, Spinner, useApp } from './parts';
+import { count, CROSS, icon, Sign, Spinner, useApp } from './parts';
 import { RouteItem } from './RouteItem';
 import { label, languageName } from './lang';
 import { RouteList } from './RouteList';
@@ -91,7 +91,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
     const click = (e: MouseEvent) => { keys.current = { alt: e.altKey, shift: e.shiftKey }; };
     el.current!.addEventListener('mousedown', click, true);
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && document.querySelector('.menu:popover-open, .more')) return; // closes the menu only
+      if (e.key === 'Escape' && document.querySelector('.menu:popover-open, .more, .options')) return; // closes the menu only
       const mod = e.ctrlKey || e.metaKey;
       // Ctrl + S is Done. The page itself is nothing to save, so the browser's own dialog never opens.
       if (e.code === 'KeyS' && mod && !e.shiftKey && !e.altKey) { e.preventDefault(); if (app.editMode && !app.dialog) finish(app); return; }
@@ -99,7 +99,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
       // By the place of the key, so that it works with any keyboard layout. In a text field on a Mac, Ctrl + E goes to the end of the line.
       const typing = (e.target as HTMLElement).closest?.('input:not([type=checkbox]),textarea');
       if (e.code === 'KeyE' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && app.route && !app.dialog && !(typing && /Mac|iP/.test(navigator.platform) && e.ctrlKey)) { e.preventDefault(); if (!app.editMode) app.setEditing(true); return; }
-      if ((e.target as HTMLElement).closest?.('input,textarea,select,dialog')) return;
+      if ((e.target as HTMLElement).closest?.('input,textarea,[role=combobox],dialog')) return;
       const k = e.key.toLowerCase();
       if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? app.redo() : app.undo(); }
       else if (mod && k === 'y') { e.preventDefault(); app.redo(); }
@@ -151,7 +151,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
           const m = view.current!.map; m.once('moveend', () => addStop(menu.lonlat)); m.easeTo({ center: menu.lonlat, zoom: 16.5, duration: 400 });
         }} />}
         {place && view.current && app.ds.get(keyOf(place.type, place.id)) && <StopEditor key={place.type + place.id} app={app} stop={place} at={view.current.map.project(place.at)} />}
-        <div className="toasts" aria-live="polite">{app.toasts.map(t => <div key={t.id} className={t.tone}>{t.text}<button className="quiet" onClick={() => app.dismiss(t.id)} aria-label="Dismiss">✕</button></div>)}</div>
+        <div className="toasts" aria-live="polite">{app.toasts.map(t => <div key={t.id} className={t.tone}><Sign of={t.tone} /><span>{t.text}</span><button className="quiet icon" onClick={() => app.dismiss(t.id)} aria-label="Dismiss">{CROSS}</button></div>)}</div>
       </main>
       {app.route && <RoutePanel app={app} r={app.route} />}
       <Dialogs app={app} />
@@ -164,7 +164,7 @@ function Fetch({ app }: { app: App }) {
   if (app.busy || app.waiting || app.reading) return (
     <div className="fetch" role="status">
       <Spinner />{app.busy ?? (app.waiting ? 'Fetching routes' : 'Fetching streets')}
-      <button className="quiet" onClick={() => app.cancel()} aria-label="Cancel" data-tip="Cancel">✕</button>
+      <button className="quiet icon" onClick={() => app.cancel()} aria-label="Cancel" data-tip="Cancel">{CROSS}</button>
     </div>
   );
   if (app.tool !== 'none' || can === 'have' || can === 'soon') return null;
@@ -189,7 +189,7 @@ function ContextMenu({ app, p, close, onStop }: { app: App; p: Pick; close: () =
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]?.focus(); }
   };
   return (
-    <div className="pop context" role="menu" ref={el} style={{ left: `min(${p.at.x + 2}px, calc(100% - 214px))`, top: `min(${p.at.y + 2}px, calc(100% - 150px))` }} onKeyDown={e => walk(e.nativeEvent)} onContextMenu={e => e.preventDefault()}>
+    <div className="pop context" role="menu" ref={el} style={{ left: `min(${p.at.x + 2}px, calc(100% - 250px))`, top: `min(${p.at.y + 2}px, calc(100% - 210px))` }} onKeyDown={e => walk(e.nativeEvent)} onContextMenu={e => e.preventDefault()}>
       {on && <p className="what">{label(app.ds.get(keyOf(on.type, on.id))?.tags) ?? (p.stop ? 'Unnamed stop' : 'Unnamed road')}</p>}
       {on && item('New route from here', () => { const n = on.type === 'node' ? app.ds.node(on.id) : undefined; app.newRoute({ type: on.type, id: on.id, at: n ? [n.lon, n.lat] : p.lonlat }); })}
       {p.stop && item('Edit stop', () => app.editStop(p.stop!.type, p.stop!.id))}
@@ -214,7 +214,7 @@ function StopEditor({ app, stop: { type, id, made }, at }: { app: App; stop: Non
   };
   return (
     <form className="pop stop-edit" style={popAt(at)} onSubmit={e => { e.preventDefault(); save(); close(); }}>
-      {keys.map((k, i) => <div key={k}><label htmlFor={'stop-' + k}>{i ? `Name, ${languageName(app.lang)}` : made ? 'Name of the new stop' : 'Name of the stop'}</label>
+      {keys.map((k, i) => <div key={k} className="field"><label htmlFor={'stop-' + k}>{i ? `Name, ${languageName(app.lang)}` : made ? 'Name of the new stop' : 'Name of the stop'}</label>
         <input id={'stop-' + k} autoFocus={!i} autoComplete="off" value={names[k]} onChange={e => setNames({ ...names, [k]: e.target.value })} onBlur={save} placeholder="Leave empty if unknown" /></div>)}
       {ask && ask !== 'checking' ? <>
         <p role="alert">Also used by {ask.others}. Deleting takes it out of {/^1 [^,]*$/.test(ask.others) ? 'it' : 'all of them'} too.</p>

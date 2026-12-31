@@ -2,7 +2,7 @@
 
 An index of the [EPAM UUI](https://uui.epam.com/) design system for work on the look of this editor. It covers version 6.5.6, all 71 component pages of its documentation.
 
-The editor does not use the UUI library. It follows its look in `src/ui/style.css`, with its own components.
+The editor does not use the UUI library. It follows its look in `src/ui/style.css`, with its own components in `src/ui/parts.tsx` and `src/ui/Picker.tsx`.
 
 **The theme is Loveship**, chosen by Evgeny on 31 December 2026. Where themes differ, take Loveship's value. Promo is listed because the editor followed it in part before.
 
@@ -42,6 +42,11 @@ The editor does not use the UUI library. It follows its look in `src/ui/style.cs
 - Route numbers have the colour of their route.
 - There is one spinner, a ring.
 
+UUI has nothing for these, so the editor has its own look for them:
+
+- A key to press is `Key` in `parts.tsx`: light grey, with a border, the same everywhere.
+- Colours are chosen in the browser's own window, behind a field that looks like UUI's.
+
 ## Measures
 
 Measured in a browser from the real components. Loveship and Promo have the same sizes; only corners and colours differ. Everything stands on a grid of 6 px.
@@ -78,7 +83,7 @@ Shadows: level 1 for panels, 2 for menus, tooltips and lists, 3 for windows (`--
 
 ## Colours
 
-The names are tokens of UUI themes, and the editor uses the same names. Its values are set in `src/ui/tokens.css`, and `docs/colours.md` lists all of them, with the editor's own `--app-`, `--route-` and `--map-` colours. In code, write the name and not the value. Below are the main ones. The editor differs from Loveship in four others: placeholder text, a link pointed at, the ground of a field that is off, and the shade behind windows. `docs/colours.md` has their values.
+The names are tokens of UUI themes, and the editor uses the same names. Its values are set in `src/ui/tokens.css`, and `docs/colours.md` lists all of them, with the editor's own `--app-`, `--route-` and `--map-` colours. In code, write the name and not the value. All of them have Loveship's values. Below are the main ones.
 
 | Use | Token | Loveship, as in the editor | Promo |
 | --- | --- | --- | --- |
@@ -112,10 +117,10 @@ Bold in "Options" is the default. An empty last column means that the editor has
 | Element | What for | Options | In the editor |
 | --- | --- | --- | --- |
 | [Button](https://uui.epam.com/documents?id=button&mode=doc&category=components&theme=loveship) | Use buttons to trigger actions or make a redirects. | color critical neutral **primary** secondary accent white; fill **solid** outline ghost none; size 18 24 30 **36** 42 48 60 | `button`, `.main`, `.go`, `.quiet`, `.ghost`, `.danger` |
-| [Icon Button](https://uui.epam.com/documents?id=iconButton&mode=doc&category=components&theme=loveship) | An icon alone that can be clicked, without a box around it. For an icon in a box, a Button with an icon and no caption. | color info success warning error critical **neutral** primary secondary accent white; size 18 24 30 36 | `.hover-acts`, and ✕ as text |
+| [Icon Button](https://uui.epam.com/documents?id=iconButton&mode=doc&category=components&theme=loveship) | An icon alone that can be clicked, without a box around it. For an icon in a box, a Button with an icon and no caption. | color info success warning error critical **neutral** primary secondary accent white; size 18 24 30 36 | `button.quiet.icon`, `.hover-acts`. Icons are drawn with `icon()` in `parts.tsx`, such as `CROSS`; do not write ✕ or arrows as text |
 | [Link Button](https://uui.epam.com/documents?id=linkButton&mode=doc&category=components&theme=loveship) | A button that looks like a link. For secondary actions in a row of text. | color critical **primary** secondary accent white contrast; size 24 30 **36** 42 48 | `button.link` |
 | [Anchor](https://uui.epam.com/documents?id=anchor&mode=doc&category=components&theme=loveship) | A link, also to a place inside the app without loading the page again. |  | `a.link` |
-| [MultiSwitch](https://uui.epam.com/documents?id=multiSwitch&mode=doc&category=components&theme=loveship) | MultiSwitch is a UI element allowing users to choose one value from a predefined list of values. | color **primary** secondary; size 24 30 **36** 42 48 60 | **Not followed:** `.seg` in Settings has separate buttons |
+| [MultiSwitch](https://uui.epam.com/documents?id=multiSwitch&mode=doc&category=components&theme=loveship) | MultiSwitch is a UI element allowing users to choose one value from a predefined list of values. | color **primary** secondary; size 24 30 **36** 42 48 60 | `MultiSwitch` in `Picker.tsx` |
 | [Tab Button](https://uui.epam.com/documents?id=tabButton&mode=doc&category=components&theme=loveship) | TabButton is an stand-alone component of one tab item. | size 36 **48** 60 | `.tabs button` |
 | [Tabs](https://uui.epam.com/documents?id=tabs&mode=doc&category=components&theme=loveship) | A wrapper around TabButton, that implements accessible navigation according to the tabs pattern. | size 24 30 **36** 42 48 | `.tabs`, `role="tablist"` |
 | [Vertical Tab Button](https://uui.epam.com/documents?id=verticalTabButton&mode=doc&category=components&theme=loveship) | A tab in a vertical list, such as a side menu. | size 30 36 **48** |  |
@@ -126,10 +131,10 @@ Bold in "Options" is the default. An empty last column means that the editor has
 | Element | What for | Options | In the editor |
 | --- | --- | --- | --- |
 | [Text Input](https://uui.epam.com/documents?id=textInput&mode=doc&category=components&theme=loveship) | Allow to input a single line of text. | mode inline form cell; size 24 30 **36** 42 48 60 | `input` |
-| [Search Input](https://uui.epam.com/documents?id=searchInput&mode=doc&category=components&theme=loveship) | A text field designed for the user to enter search queries. | mode inline form cell; size 24 30 **36** 42 48 60 | **Not followed:** the filter is a plain input, no search icon |
+| [Search Input](https://uui.epam.com/documents?id=searchInput&mode=doc&category=components&theme=loveship) | A text field designed for the user to enter search queries. | mode inline form cell; size 24 30 **36** 42 48 60 | `.search` in the route list |
 | [Text Area](https://uui.epam.com/documents?id=textArea&mode=doc&category=components&theme=loveship) | Allows users to input a multi-line text. | mode inline form cell; size 24 30 **36** 42 48 | `textarea` |
 | [Numeric Input](https://uui.epam.com/documents?id=numericInput&mode=doc&category=components&theme=loveship) | Lets the user enter a number. | mode inline form cell; size 24 30 **36** 42 48 |  |
-| [Labeled Input](https://uui.epam.com/documents?id=labeledInput&mode=doc&category=components&theme=loveship) | LabeledInput wraps input components to add label, validation messages, info-tips, footnotes, char counters. | size 24 30 **36** 42 48 | `label` with a field, no component |
+| [Labeled Input](https://uui.epam.com/documents?id=labeledInput&mode=doc&category=components&theme=loveship) | LabeledInput wraps input components to add label, validation messages, info-tips, footnotes, char counters. | size 24 30 **36** 42 48 | `Field` in `Picker.tsx`; in the tag form the label is on the left |
 | [Checkbox](https://uui.epam.com/documents?id=checkbox&mode=doc&category=components&theme=loveship) | Yes or no for one item, or ticking rows. For a setting that acts at once, a Switch. | mode **form** cell; size 12 **18** | `input[type=checkbox]` |
 | [Checkbox Group](https://uui.epam.com/documents?id=checkboxGroup&mode=doc&category=components&theme=loveship) | Several checkboxes with one value, a list of ids. | size 12 18 |  |
 | [Radio Input](https://uui.epam.com/documents?id=radioInput&mode=doc&category=components&theme=loveship) | One option out of a few, all in view. | size 12 **18** | `input[type=radio]` in the tag sync window |
@@ -141,14 +146,14 @@ Bold in "Options" is the default. An empty last column means that the editor has
 | [Date Picker](https://uui.epam.com/documents?id=datePicker&mode=doc&category=components&theme=loveship) | Allows user to select or input a date. | mode inline form cell; size 24 30 **36** 42 48 |  |
 | [Range Date Picker](https://uui.epam.com/documents?id=rangeDatePicker&mode=doc&category=components&theme=loveship) | A period: two dates in one field. | size 24 30 36 42 48 |  |
 | [Time Picker](https://uui.epam.com/documents?id=timePicker&mode=doc&category=components&theme=loveship) | Timepicker is a UI widget that allows users to select time from a time range. | size 24 30 **36** 42 48; mode inline form cell |  |
-| [File Upload](https://uui.epam.com/documents?id=fileUpload&mode=doc&category=components&theme=loveship) | File Upload is a set of utilities and components for file uploading. |  | Native file field on the copy page |
+| [File Upload](https://uui.epam.com/documents?id=fileUpload&mode=doc&category=components&theme=loveship) | File Upload is a set of utilities and components for file uploading. |  | `.drop` on the copy page |
 | [Form](https://uui.epam.com/documents?id=form&mode=doc&category=components&theme=loveship) | Keeps the state of a form: validation, unsaved changes, undo and saving. |  |  |
 
 ### Choosing from a list
 
 | Element | What for | Options | In the editor |
 | --- | --- | --- | --- |
-| [Picker Input](https://uui.epam.com/documents?id=pickerInput&mode=doc&category=components&theme=loveship) | Picker Input is used when you need to select some value(s) from a list. | size 24 30 **36** 42 48; mode inline form cell | **Not followed:** native `select` in 6 places, native `datalist` in 3 |
+| [Picker Input](https://uui.epam.com/documents?id=pickerInput&mode=doc&category=components&theme=loveship) | Picker Input is used when you need to select some value(s) from a list. | size 24 30 **36** 42 48; mode inline form cell | `Picker` for one of many, `Suggest` for text with suggestions, both in `Picker.tsx`. No native `select` or `datalist` |
 | [Picker List](https://uui.epam.com/documents?id=pickerList&mode=doc&category=components&theme=loveship) | A short list to choose from, shown in the page. "Show all" opens the rest in a window. | size 24 30 **36** 42 48 |  |
 | [Picker Modal](https://uui.epam.com/documents?id=pickerModal&mode=doc&category=components&theme=loveship) | PickerModal is a selectable list of items opened in modal window. |  |  |
 
@@ -160,9 +165,9 @@ Bold in "Options" is the default. An empty last column means that the editor has
 | [Dropdown Container](https://uui.epam.com/documents?id=dropdownContainer&mode=doc&category=components&theme=loveship) | DropdownContainer component is used as a wrapper over the content in the Dropdown. |  |  |
 | [Dropdown Menu](https://uui.epam.com/documents?id=dropdownMenu&mode=doc&category=components&theme=loveship) | DropdownMenu, and related set of components, allows to create vertical menus with a nested structure that pops up on hover or click (default is on hover). |  | `.more`, `.menu`, `.context` |
 | [Tooltip](https://uui.epam.com/documents?id=tooltip&mode=doc&category=components&theme=loveship) | Tooltips provide contextual information or additional details when "focusing" on or "hovering" over a specific interactive UI element. | color critical neutral **inverted** | `.tip`, `tips.ts` |
-| [Modals](https://uui.epam.com/documents?id=modals&mode=doc&category=components&theme=loveship) | Windows over the page: ModalBlocker, ModalWindow, ModalHeader, ModalFooter. |  | `Modal` in `parts.tsx` |
-| [Alert](https://uui.epam.com/documents?id=alert&mode=doc&category=components&theme=loveship) | A simple interactive informational text message. | size 36 **48**; color info success warning error | `.issues li`, `.lack`, `.note` |
-| [Notification Card](https://uui.epam.com/documents?id=notificationCard&mode=doc&category=components&theme=loveship) | This is a component to notify the user about the result of a particular action. | color info success warning error | `.toasts` |
+| [Modals](https://uui.epam.com/documents?id=modals&mode=doc&category=components&theme=loveship) | Windows over the page: ModalBlocker, ModalWindow, ModalHeader, ModalFooter. |  | `Modal` in `parts.tsx`. Main buttons go in `foot` |
+| [Alert](https://uui.epam.com/documents?id=alert&mode=doc&category=components&theme=loveship) | A simple interactive informational text message. | size 36 **48**; color info success warning error | `Alert` in `parts.tsx` for windows; `.issues li` and `.lack` in the panel |
+| [Notification Card](https://uui.epam.com/documents?id=notificationCard&mode=doc&category=components&theme=loveship) | This is a component to notify the user about the result of a particular action. | color info success warning error | `.toasts` in `Shell.tsx`, with `Sign` for the icon |
 | [Blocker](https://uui.epam.com/documents?id=blocker&mode=doc&category=components&theme=loveship) | Covers a part of the page while it waits for something. |  |  |
 
 ### Status and labels
@@ -173,7 +178,7 @@ Bold in "Options" is the default. An empty last column means that the editor has
 | [Tag](https://uui.epam.com/documents?id=tag&mode=doc&category=components&theme=loveship) | A label for a chosen filter or value, which can have a cross to remove it. | fill **solid** outline; color info success warning critical **neutral**; size 18 24 30 **36** 42 48 | `.tag` in the header |
 | [Count Indicator](https://uui.epam.com/documents?id=countIndicator&mode=doc&category=components&theme=loveship) | A number in a small pill: how many items, or how many are new. | color info success warning critical neutral white; size 12 18 **24** | `.count`, `.flag` |
 | [Status Indicator](https://uui.epam.com/documents?id=statusIndicator&mode=doc&category=components&theme=loveship) | Status indicators are used to identify the status of some entity. | size 12 18 **24**; fill **solid** outline; color info success warning critical **neutral** |  |
-| [Progress Bar](https://uui.epam.com/documents?id=progressBar&mode=doc&category=components&theme=loveship) | A progress bar displays progress by animating an indicator along the length of a fixed, visible track. | size **12** 18 24 | Native `progress` on the copy page |
+| [Progress Bar](https://uui.epam.com/documents?id=progressBar&mode=doc&category=components&theme=loveship) | A progress bar displays progress by animating an indicator along the length of a fixed, visible track. | size **12** 18 24 | `progress` on the copy page, 12 px |
 | [Spinner](https://uui.epam.com/documents?id=spinner&mode=doc&category=components&theme=loveship) | Displays a loading state of a page or a section. |  | `Spinner`: one ring everywhere, asked for |
 | [Loader](https://uui.epam.com/documents?id=loader&mode=doc&category=components&theme=loveship) | Displays a loading state of a page or a section. |  |  |
 | [Text Placeholder](https://uui.epam.com/documents?id=textPlaceholder&mode=doc&category=components&theme=loveship) | This component is a placeholder for text blocks to show while particular data is loading. |  |  |
@@ -184,7 +189,7 @@ Bold in "Options" is the default. An empty last column means that the editor has
 
 | Element | What for | Options | In the editor |
 | --- | --- | --- | --- |
-| [Accordion](https://uui.epam.com/documents?id=accordion&mode=doc&category=components&theme=loveship) | A vertically stacked list of items (labels/titles/thumbnails). | mode **block** inline | Native `details` in Review |
+| [Accordion](https://uui.epam.com/documents?id=accordion&mode=doc&category=components&theme=loveship) | A vertically stacked list of items (labels/titles/thumbnails). | mode **block** inline | `details` in Review, with UUI's arrow |
 | [Panel](https://uui.epam.com/documents?id=panel&mode=doc&category=components&theme=loveship) | A white surface with rounded corners, with or without a shadow. |  | `.card`, `.pop` |
 | [Flex Row](https://uui.epam.com/documents?id=flexRow&mode=doc&category=components&theme=loveship) | A row of elements with standard height, gaps and padding. | size 24 30 **36** 42 48 |  |
 | [Flex Cell](https://uui.epam.com/documents?id=flexCell&mode=doc&category=components&theme=loveship) | A cell of a FlexRow with a width or a share of it. |  |  |
