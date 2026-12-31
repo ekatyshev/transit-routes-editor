@@ -76,7 +76,7 @@ Shadows: level 1 for panels, 2 for menus, tooltips and lists, 3 for windows (`--
 
 ## Colours
 
-The names are tokens of UUI themes. The editor's own variables are at the top of `src/ui/style.css`.
+The names are tokens of UUI themes, and the editor uses the same names. Its values are set in `src/ui/tokens.css`, and `docs/colours.md` lists all of them, with the editor's own `--app-`, `--route-` and `--map-` colours. In code, write the name and not the value. Below are the main ones, to compare the themes.
 
 | Use | Token | Loveship | Promo | Editor now |
 | --- | --- | --- | --- | --- |
