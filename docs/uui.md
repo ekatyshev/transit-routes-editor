@@ -78,30 +78,30 @@ Shadows: level 1 for panels, 2 for menus, tooltips and lists, 3 for windows (`--
 
 ## Colours
 
-The names are tokens of UUI themes, and the editor uses the same names. Its values are set in `src/ui/tokens.css`, and `docs/colours.md` lists all of them, with the editor's own `--app-`, `--route-` and `--map-` colours. In code, write the name and not the value. Below are the main ones. Where "Editor now" says Promo, the value still has to change to Loveship's.
+The names are tokens of UUI themes, and the editor uses the same names. Its values are set in `src/ui/tokens.css`, and `docs/colours.md` lists all of them, with the editor's own `--app-`, `--route-` and `--map-` colours. In code, write the name and not the value. Below are the main ones. The editor differs from Loveship in four others: placeholder text, a link pointed at, the ground of a field that is off, and the shade behind windows. `docs/colours.md` has their values.
 
-| Use | Token | Loveship | Promo | Editor now |
-| --- | --- | --- | --- | --- |
-| Main blue | `--uui-primary-50` | `#009ecc` | `#007bbd` | `#007bbd` (Promo) |
-| Main blue, pointed at | `--uui-primary-60` | `#0086ad` | `#006aa3` | `#006aa3` (Promo) |
-| Main blue, pressed | `--uui-primary-70` | `#006b8a` | `#005685` | `#005685` (Promo) |
-| Light blue | `--uui-primary-10` | `#e1f4fa` | `#d6f2ff` | `#d6f2ff` (Promo) |
-| Selected row | `--uui-primary-5` | `#f5fdff` | `#f5fbff` | `#f5fdff` (Loveship) |
-| Save green | `--uui-accent-50` | `#67a300` | `#65a300` | `#67a300` (Loveship) |
-| Save green, pointed at | `--uui-accent-60` | `#528500` | `#528500` | `#528500` (both) |
-| Save green, pressed | `--uui-accent-70` | `#396f1f` | `#446600` | `#396f1f` (Loveship) |
-| Error | `--uui-critical-50` | `#ff4242` | `#db3a1a` | `#db3a1a` (Promo) |
-| Error text | `--uui-critical-70` | `#ad0000` | `#a02b13` | `#a02b13` (Promo) |
-| Error background | `--uui-critical-10` | `#fde1e1` | `#faded9` | `#faded9` (Promo) |
-| Warning | `--uui-warning-50` | `#fcaa00` | `#ffc000` | `#ffc000` (Promo) |
-| Warning background | `--uui-warning-10` | `#ffedc9` | `#fff2cc` | `#fff2cc` (Promo) |
-| Text | `--uui-text-primary` | `#303240` | `#303240` | `#303240` (both) |
-| Second text | `--uui-text-secondary` | `#474a59` | `#474a59` | `#474a59` (both) |
-| Third text | `--uui-text-tertiary` | `#6c6f80` | `#6c6f80` | `#6c6f80` (both) |
-| Text that is off | `--uui-text-disabled` | `#acafbf` | `#acafbf` | `#acafbf` (both) |
-| Field border | `--uui-control-border` | `#ced0db` | `#ced0db` | `#ced0db` (both) |
-| Light line | `--uui-divider-light` | `#e1e3eb` | `#e1e3eb` | `#e1e3eb` (both) |
-| Row pointed at | `--uui-surface-higher` | `#f5f6fa` | `#f5f6fa` | `#f5f6fa` (both) |
+| Use | Token | Loveship, as in the editor | Promo |
+| --- | --- | --- | --- |
+| Main blue | `--uui-primary-50` | `#009ecc` | `#007bbd` |
+| Main blue, pointed at | `--uui-primary-60` | `#0086ad` | `#006aa3` |
+| Main blue, pressed | `--uui-primary-70` | `#006b8a` | `#005685` |
+| Light blue | `--uui-primary-10` | `#e1f4fa` | `#d6f2ff` |
+| Selected row | `--uui-primary-5` | `#f5fdff` | `#f5fbff` |
+| Save green | `--uui-accent-50` | `#67a300` | `#65a300` |
+| Save green, pointed at | `--uui-accent-60` | `#528500` | `#528500` |
+| Save green, pressed | `--uui-accent-70` | `#396f1f` | `#446600` |
+| Error | `--uui-critical-50` | `#ff4242` | `#db3a1a` |
+| Error text | `--uui-critical-70` | `#ad0000` | `#a02b13` |
+| Error background | `--uui-critical-10` | `#fde1e1` | `#faded9` |
+| Warning | `--uui-warning-50` | `#fcaa00` | `#ffc000` |
+| Warning background | `--uui-warning-10` | `#ffedc9` | `#fff2cc` |
+| Text | `--uui-text-primary` | `#303240` | `#303240` |
+| Second text | `--uui-text-secondary` | `#474a59` | `#474a59` |
+| Third text | `--uui-text-tertiary` | `#6c6f80` | `#6c6f80` |
+| Text that is off | `--uui-text-disabled` | `#acafbf` | `#acafbf` |
+| Field border | `--uui-control-border` | `#ced0db` | `#ced0db` |
+| Light line | `--uui-divider-light` | `#e1e3eb` | `#e1e3eb` |
+| Row pointed at | `--uui-surface-higher` | `#f5f6fa` | `#f5f6fa` |
 
 ## All elements
 
