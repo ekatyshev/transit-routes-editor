@@ -7,7 +7,7 @@ import { masterOf } from '../model/create';
 import { redirectUri } from '../osm/auth';
 import { canSave, DEFAULT_OVERPASS, type Settings } from '../osm/backend';
 import type { Tags } from '../osm/types';
-import { count, CROSS, Modal } from './parts';
+import { Alert, count, CROSS, Modal } from './parts';
 import { Field, MultiSwitch, Picker } from './Picker';
 
 type Set = (s: Settings) => void;
@@ -29,10 +29,15 @@ const Validation = ({ s, set }: { s: Settings; set: Set }) => <>
 
 function General({ app, s, set }: { app: App; s: Settings; set: Set }) {
   if (app.backend.name === 'demo') return <p>The sample town works without a server. In the full editor, the OpenStreetMap and Overpass servers are chosen here.</p>;
+  const mode = s.server === 'sandbox' ? 'test' : s.saving ? 'save' : 'read', able = s.saving || !!app.settings.clientId.live;
   const web = s.server === 'live' ? 'https://www.openstreetmap.org' : 'https://master.apis.dev.openstreetmap.org';
   return <>
-    <Field id="server" label="Server"><Picker id="server" value={s.server} onChange={v => set({ ...s, server: v as Settings['server'] })} options={[{ value: 'live', label: 'OpenStreetMap' }, { value: 'sandbox', label: 'Practice server (separate test data)' }]} /></Field>
-    {canSave(s.server) && <><Field id="cid" label="OAuth client ID for this server"><input id="cid" value={s.clientId[s.server]} onChange={e => set({ ...s, clientId: { ...s.clientId, [s.server]: e.target.value.trim() } })} /></Field>
+    <Field id="server" label="Server"><Picker id="server" value={mode} onChange={v => set({ ...s, server: v === 'test' ? 'sandbox' : 'live', saving: v === 'save' })} options={[
+      { value: 'test', label: 'Test', detail: 'Practice server with data of its own, where nothing can go wrong' }, { value: 'read', label: 'OSM read-only', detail: 'The real map. Changes can be downloaded, but not saved' },
+      ...(able ? [{ value: 'save', label: 'OSM with saving', detail: 'The real map. Changes are saved to it' }] : []),
+    ]} /></Field>
+    {mode === 'save' && <Alert of="maybe">Your changes go to the real map, which everyone uses. Save only what you know to be true on the ground. You need to log in before you can edit.</Alert>}
+    {canSave(s) && <><Field id="cid" label="OAuth client ID for this server"><input id="cid" value={s.clientId[s.server]} onChange={e => set({ ...s, clientId: { ...s.clientId, [s.server]: e.target.value.trim() } })} /></Field>
     <p><small>Register an application at <a href={`${web}/oauth2/applications/new`} target="_blank" rel="noreferrer">{web.replace('https://', '')}</a> with redirect address <code>{redirectUri()}</code>, the permissions “Read user preferences” and “Modify the map”, and “Confidential application” unticked. Without it you can still edit and download the change file.</small></p></>}
     <Field id="ovp" label="Overpass servers, tried in order"><textarea id="ovp" rows={3} value={s.overpass.join('\n')} onChange={e => set({ ...s, overpass: e.target.value.split('\n') })} /></Field>
     <p><button className="link" onClick={() => set({ ...s, overpass: DEFAULT_OVERPASS })}>Use the default servers</button></p>

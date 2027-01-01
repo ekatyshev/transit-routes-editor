@@ -22,7 +22,6 @@ import { canSave, DEFAULT_OVERPASS, OLD_OVERPASS, SERVERS, SMALL, HttpError, Liv
 import { Dataset, type Edits, type Tx } from './osm/dataset';
 import { linkTo, type Link } from './osm/link';
 import { rebase, resolve, type Conflict } from './osm/merge';
-import { toAdiff } from './osm/adiff';
 import { commitUpload, toOsc } from './osm/osc';
 import { keyOf, type BBox, type Key, type LonLat, type Member, type OsmElement, type OsmNode, type OsmRelation, type OsmWay, type Tags } from './osm/types';
 import { label, languages, setLang, searchText } from './ui/lang';
@@ -38,13 +37,14 @@ export interface Loop { route: number; place: LoopPlace; points: number[]; point
 /** `failed`: OSM could not be asked, so there may be more routes. */
 export interface Picked { type: OsmElement['type']; id: number; at: LonLat; routes: number[]; checking: boolean; failed?: boolean }
 /** Zoom up to which routes cannot be fetched for the view, and zoom from which they are fetched without asking. */
-const FAR = { live: 10, demo: 10, sandbox: 12 }, BY_ITSELF = { live: 13, demo: 13, sandbox: 15 }; // the practice server returns everything in the view, not only routes
+const FAR = { live: 10, demo: 10, sandbox: 12 };
+export const BY_ITSELF = { live: 13, demo: 13, sandbox: 15 }; // the practice server returns everything in the view, not only routes
 /** A route being laid from the keyboard. Nothing is written to the route until it is finished. */
 /** One key press: where it led, and the change it made to the data. Going on along the same road makes none. */
 interface Laid { stand: Stand; len: number; step: unknown }
 export interface Drive { route: number; start: { at: LonLat; way?: number; node?: number } | null; laid: Laid[]; undone: Laid[]; choices: Choice[]; busy: boolean; reroute?: boolean }
 export type Dialog =
-  | { kind: 'save' } | { kind: 'settings' } | { kind: 'about' } | { kind: 'help' } | { kind: 'bulk' }
+  | { kind: 'save' } | { kind: 'settings' } | { kind: 'about' } | { kind: 'help'; keys?: boolean } | { kind: 'bulk' }
   | { kind: 'opposite'; route: number; matches: Match[] }
   | { kind: 'segment'; route: number }
   | { kind: 'sync'; master: number }
@@ -68,6 +68,8 @@ const store = {
 
 /** The step that makes a new, empty route. */
 const BLANK = 'New route', REROUTE = 'Reroute';
+/** The names in a value with several, such as “City Bus;Blue Line”. */
+const parts = (v?: string) => (v ?? '').split(';').map(x => x.trim()).filter(Boolean);
 const BY_NUMBER = new Intl.Collator(undefined, { numeric: true });
 const within = (h: BBox, v: BBox) => h[0] <= v[0] + 1e-9 && h[1] <= v[1] + 1e-9 && h[2] >= v[2] - 1e-9 && h[3] >= v[3] - 1e-9;
 /** Stands for roads laid before, which Backspace does not take back. */
@@ -90,6 +92,15 @@ export class App {
   stopEdit: { type: OsmElement['type']; id: number; at: LonLat; made?: boolean } | null = null;
   /** Units chosen in the search. While there are any, only their routes are listed, and those added by hand with the button on the map. */
   areas: Chosen[] = [];
+  /** Units put into the search field, whose routes are not asked for yet. */
+  wanted: Area[] = [];
+  /** Operators whose routes are hidden, or with `only` those whose routes are shown. The empty one stands for routes without an operator. */
+  opFilter: { only: boolean; ids: Set<string> } = { only: false, ids: new Set() };
+  operatorOn(id: string) { return this.opFilter.ids.has(id) === this.opFilter.only; }
+  get fewOperators() { return this.opFilter.only || this.opFilter.ids.size > 0; }
+  /** The list shows only the numbers of the routes. */
+  compact = store.get<boolean>('compact') ?? false;
+  setCompact(on: boolean) { this.compact = on; store.set('compact', on || null); this.emit(); }
   leftHand = false;
   /** What lies under the routes, null for the OSM map. */
   layer: Layer | null = store.get<Layer>('layer') ?? (store.get<boolean>('imagery') ? ESRI_LAYER : null);
@@ -221,7 +232,7 @@ export class App {
   private useBackend(b?: Backend) {
     this.backend = b ?? (this.settings.server === 'sandbox' ? new SandboxBackend(this.settings) : new LiveBackend(this.settings));
     this.ds = new Dataset();
-    this.listed = []; this.selected = null; this.onLine = false; this.member = null; this.chosen = new Set(); this.checked.clear(); this.areas = []; this.viewIds = []; this.emptied = []; this.roadsHave = []; this.stopsHave = []; this.routesHave = []; this.full = null; this.driver = null; this.picked = null; this.drive = null; this.splitting = null; this.quiet?.abort(); this.issues.clear(); this.unjudged.clear(); this.loadedView = null; this.views = []; this.askedUses.clear(); this.finding = null; this.declined = ''; this.tool = 'none'; this.settling = this.filling = this.filled = null;
+    this.listed = []; this.selected = null; this.onLine = false; this.member = null; this.chosen = new Set(); this.checked.clear(); this.areas = []; this.wanted = []; this.opFilter = { only: false, ids: new Set() }; this.viewIds = []; this.emptied = []; this.roadsHave = []; this.stopsHave = []; this.routesHave = []; this.full = null; this.driver = null; this.picked = null; this.drive = null; this.splitting = null; this.quiet?.abort(); this.issues.clear(); this.unjudged.clear(); this.loadedView = null; this.views = []; this.askedUses.clear(); this.finding = null; this.declined = ''; this.tool = 'none'; this.settling = this.filling = this.filled = null;
     if (this.backend.name !== 'demo') {
       this.restoreDraft(); this.readEmptied();
       const back = finishSignIn(this.settings), then = store.get<{ save: boolean }>('back');
@@ -291,11 +302,40 @@ export class App {
     for (const i of this.listed) { const r = this.ds.relation(i); if (r) { const m = modeOf(r.tags).id; n.set(m, (n.get(m) ?? 0) + 1); } }
     return MODES.flatMap(m => (n.has(m.id) ? [{ ...m, routes: n.get(m.id)! }] : []));
   }
-  private shows(r: OsmRelation) { const m = modeOf(r.tags).id; return m === 'other' || this.modes.has(m); }
+  private shows(r: OsmRelation) { const m = modeOf(r.tags).id; return (m === 'other' || this.modes.has(m)) && (!this.fewOperators || this.operatorsOf(r).some(o => this.operatorOn(o))); }
+  /** Who runs a route, as its tag says or that of its line. One empty name when neither does. */
+  private operatorsOf(r: OsmRelation): string[] { const l = parts(r.tags?.operator).length ? parts(r.tags?.operator) : parts(masterOf(this.ds, r.id)?.tags?.operator); return l.length ? l : ['']; }
+  private operators: { of: unknown[]; list: { id: string; name: string; lines: number }[] } | null = null;
+  /** Operators among the listed routes, with the number of lines of each. Those without one come last. */
+  foundOperators() {
+    const of = [this.ds, this.ds.rev, this.listed, this.lang];
+    if (!this.operators || this.operators.of.some((x, i) => x !== of[i])) {
+      const found = new Map<string, { name: string; lines: Set<number> }>();
+      for (const i of this.listed) {
+        const r = this.ds.relation(i);
+        if (!r) continue;
+        const m = masterOf(this.ds, i), t = [r.tags, m?.tags].find(t => parts(t?.operator).length), here = parts(t?.[`operator:${this.lang}`]), ids = this.operatorsOf(r);
+        ids.forEach((id, k) => {
+          const o = found.get(id) ?? { name: '', lines: new Set<number>() };
+          if (here.length === ids.length) o.name ||= here[k];
+          o.lines.add(m?.id ?? i); found.set(id, o);
+        });
+      }
+      this.operators = { of, list: [...found].map(([id, o]) => ({ id, name: o.name || id, lines: o.lines.size })).sort((a, b) => Number(!a.id) - Number(!b.id) || BY_NUMBER.compare(a.name, b.name)) };
+    }
+    return this.operators.list;
+  }
+  toggleOperator(id: string) {
+    const ids = new Set(this.opFilter.ids); ids.has(id) ? ids.delete(id) : ids.add(id);
+    this.opFilter = { ...this.opFilter, ids }; this.emit(); this.drawShown();
+  }
+  /** Without all of them, operators met later stay hidden as well, until they are chosen. */
+  allOperators(on: boolean) { this.opFilter = { only: !on, ids: new Set() }; this.emit(); this.drawShown(); }
+  /** Routes that were hidden by the filter were listed but not drawn. A drawing under way takes them in by itself. */
+  private drawShown() { if (!this.busy && this.undrawn().length) this.job('Drawing routes', s => this.draw(s), 'routes'); }
   toggleMode(id: string) {
     this.modes = new Set(this.modes); this.modes.has(id) ? this.modes.delete(id) : this.modes.add(id); this.emit();
-    // Routes of a type that was off were listed but not drawn. A drawing under way takes them in by itself.
-    if (this.modes.has(id) && !this.busy && this.undrawn().length) this.job('Drawing routes', s => this.draw(s), 'routes');
+    if (this.modes.has(id)) this.drawShown();
   }
   async loadView() {
     await this.readView(this.view().bbox);
@@ -353,10 +393,28 @@ export class App {
     this.listed = [...new Set([...this.areas.flatMap(a => (a.on ? a.ids : [])), ...this.viewIds, ...edited, ...this.checked, ...open])];
   }
   private changeArea(id: number, by: Partial<Chosen>) { this.areas = this.areas.map(a => (a.area.id === id ? { ...a, ...by } : a)); }
+  /** Puts a unit into the search field, and shows the borders of all that are there. */
+  want(a: Area) {
+    if (this.wanted.some(x => x.id === a.id)) return;
+    this.wanted = [...this.wanted, a]; this.emit(); this.seeWanted();
+    if (!a.outline) this.backend.outline(a.id, new AbortController().signal).then(o => {
+      if (!o || !this.wanted.some(x => x.id === a.id)) return;
+      this.wanted = this.wanted.map(x => (x.id === a.id ? { ...x, bbox: o.bbox, outline: o.outline } : x)); this.emit();
+      if (!a.bbox) this.seeWanted();
+    }).catch(() => {});
+  }
+  unwant(id: number) { this.wanted = this.wanted.filter(a => a.id !== id); this.emit(); }
+  private seeWanted() { const b = this.wanted.flatMap(a => (a.bbox ? [a.bbox] : [])); if (b.length) this.flyTo([Math.min(...b.map(x => x[0])), Math.min(...b.map(x => x[1])), Math.max(...b.map(x => x[2])), Math.max(...b.map(x => x[3]))]); }
+  /** Lists the routes of the units in the search field. */
+  loadWanted() {
+    const all = this.wanted;
+    this.seeWanted(); this.wanted = [];
+    for (const a of all) this.addArea(a, false);
+  }
   /** Lists all routes of a unit, until it is switched off or removed. */
-  addArea(a: Area) {
+  addArea(a: Area, go = true) {
     const old = this.areas.find(x => x.area.id === a.id);
-    if (a.bbox) this.flyTo(a.bbox);
+    if (go && a.bbox) this.flyTo(a.bbox);
     if (old) { if (!old.on) this.toggleArea(a.id); if (old.state === 'failed') this.changeArea(a.id, { state: 'waiting' }); }
     else {
       // The list becomes that of the unit, once its routes are here.
@@ -410,9 +468,9 @@ export class App {
     return rings.length > 0 && [0, 1, 2, 3, 4].every(i => [0, 1, 2, 3, 4].every(k => rings.some(r => inOutline([v[0] + (v[2] - v[0]) * i / 4, v[1] + (v[3] - v[1]) * k / 4], r))));
   }
   /** Something in the filter menu hides routes. */
-  get filtered() { return this.onlyIssues || this.modes.size < MODES.length || this.areas.some(a => !a.on); }
+  get filtered() { return this.onlyIssues || this.modes.size < MODES.length || this.fewOperators || this.areas.some(a => !a.on); }
   clearFilters() {
-    this.onlyIssues = false; this.modes = new Set(MODES.map(m => m.id)); this.areas = this.areas.map(a => ({ ...a, on: true }));
+    this.onlyIssues = false; this.modes = new Set(MODES.map(m => m.id)); this.opFilter = { only: false, ids: new Set() }; this.areas = this.areas.map(a => ({ ...a, on: true }));
     this.compose(); this.halfDrawn ||= this.undrawn().length > 0; this.emit(); this.fetchHere();
   }
   private async loadRoutes(t: Target, label: string, quiet = false): Promise<boolean> {
@@ -568,7 +626,7 @@ export class App {
   private rows: { of: unknown[]; list: OsmRelation[] } | null = null;
   /** The routes to show, by number. Worked out again only when something they depend on has changed. */
   routes(): OsmRelation[] {
-    const of = [this.ds, this.ds.rev, this.listed, this.modes, this.query, this.lang, this.onlyIssues && [this.showMaybe, this.judged].join()];
+    const of = [this.ds, this.ds.rev, this.listed, this.modes, this.opFilter, this.query, this.lang, this.onlyIssues && [this.showMaybe, this.judged].join()];
     if (!this.rows || this.rows.of.some((x, i) => x !== of[i])) this.rows = { of, list: this.findRows() };
     return this.rows.list;
   }
@@ -1829,8 +1887,6 @@ export class App {
   discardAll() { this.ds.change('Discard all changes', tx => { tx.ds.edits = new Map(); }); this.clampSelection(); this.suits(); this.saveDraft(); this.dialog = null; this.say('All changes discarded. Undo brings them back'); }
   blockers() { return [...this.ds.edits].flatMap(([k, e]) => (e ? apiBlockers(e).map(text => ({ key: k, text, name: e.tags?.name ?? e.tags?.ref ?? k })) : [])); }
   osc() { return toOsc(this.ds); }
-  /** The changes with both states, for a viewer. */
-  adiff() { return toAdiff(this.ds); }
   async login() {
     this.retry('login');
     try {
@@ -1846,9 +1902,11 @@ export class App {
     this.emit();
   }
   /** The changes stay, and can be worked on again after the next login. */
-  logout() { signOut(this.settings); this.user = null; if (!this.mayEdit) { this.leaveTool(); this.editId = null; this.stopEdit = null; this.offer = null; this.chosen = new Set(); this.checked = new Set(); } this.emit(); }
+  logout() { signOut(this.settings); this.user = null; this.onlyLook(); this.emit(); }
+  /** Ends what only those who may edit can do. */
+  private onlyLook() { if (!this.mayEdit) { this.leaveTool(); this.editId = null; this.stopEdit = null; this.offer = null; this.chosen = new Set(); this.checked = new Set(); } }
   /** False while the server is for viewing only. */
-  get canSave() { return this.backend.name === 'demo' || canSave(this.settings.server); }
+  get canSave() { return this.backend.name === 'demo' || canSave(this.settings); }
   get profile() { return `${SERVERS[this.settings.server].web}/user/${encodeURIComponent(this.user?.name ?? '')}`; }
   get canSignIn() { return !!this.settings.clientId[this.settings.server]; }
   saveSettings(s: Settings) {
@@ -1858,7 +1916,7 @@ export class App {
     if ((s.maybe !== false) !== this.showMaybe) this.inPanel = null;
     this.settings = s; store.set('settings', s); this.issues.clear(); this.dialog = null;
     if (moved || this.backend.name !== 'demo') { if (moved) this.useBackend(); else { this.backend = s.server === 'sandbox' ? new SandboxBackend(s) : new LiveBackend(s); whoAmI(s).then(u => { this.user = u; this.emit(); }).catch(() => {}); } }
-    this.emit();
+    this.onlyLook(); this.emit();
   }
   get lastSaved() { return this.lastChangeset; }
 

@@ -14,11 +14,14 @@ While something is being fetched, its name and a cross to cancel it are shown on
 
 1. Type a name into the field **Find place to preload routes**. Places that fit are offered from the third letter on.
 2. Choose one of them.
-3. Press **Load**.
+3. Add more places in the same way if you need them.
+4. Press **Load**.
 
-If the place is not offered, type its whole name, in any language, and press **Load**. If several places have that name, choose one.
+If a place is not offered, type its whole name, in any language, and press `Enter`. If several places have that name, choose one.
 
-All routes of the place are loaded. Each place you load has a chip with the number of its routes. Click the name to see the place on the map, or the cross to remove it with its routes. If a place could not be loaded, its chip has an exclamation mark; click the name to try again.
+Until you press **Load**, the places stay in the field and the map shows their boundaries with a dashed line. The cross takes a place out again, and so does `Backspace` while nothing is typed.
+
+All routes of the places are loaded. Each place you load has a chip with the number of its routes. Click the name to see the place on the map, or the cross to remove it with its routes. If a place could not be loaded, its chip has an exclamation mark; click the name to try again.
 
 While there are any places, the list holds only their routes. Press **Show routes in this area** to add those in the map view. A route you have open, and routes you have changed, always stay in the list.
 
@@ -34,6 +37,7 @@ The button beside it opens the filters:
 
 - Places you have loaded. Untick one to hide its routes without forgetting them.
 - Types of transport that occur among the routes, each with the number of its routes.
+- Operators of the routes, with the number of lines of each. Untick **All operators** and tick one to see only its routes. **No operator** finds routes where the tag is missing.
 - **Only with problems.** Possible issues count as well, unless they are turned off in the [settings](settings.md).
 
 **Clear filters** shows everything again. The button has a yellow dot while a filter is on.
@@ -43,6 +47,12 @@ The button beside it opens the filters:
 Each row is one line or one route. Its badge has the type of transport, the number and the colour of the route. A [line](lines.md) with several variants is one row. Point at a row to see the route on the map, and to get the buttons **Copy link** and **Edit**.
 
 Numbers at the end of a row tell about [problems](problems.md): red for certain ones, yellow for possible ones. A small dot at the very end means that the route has been changed and not saved yet.
+
+The button above the list on the right, **Show only numbers**, leaves only the badges, so that many more routes fit. Point at a badge to see the name of the route, and click to open it. A red or yellow dot marks problems, a dark one changes that are not saved. To select routes, hold `Shift` and click, or hold a badge on a touch screen. **Show names** brings the list back.
+
+## Your own position
+
+**Find my position**, above the zoom buttons, moves the map to where you are. The circle shows how exact the position is. Your browser asks for permission the first time. The position is not saved, and the map does not follow you. The sample town does not have this button.
 
 ## Routes on a road or at a stop
 
@@ -60,9 +70,9 @@ You can also press `N` first and then click. `Esc` goes back to the list.
 
 A right click, or a long press on a touch screen, opens a menu. It offers only what is possible at that place:
 
-- **New route from here**, on a road or stop. See [creating routes](creating-routes.md).
 - **Edit stop**, on a stop, to [rename or delete it](editing.md#rename-or-delete-a-stop).
 - **Split**, on a road. See [splitting roads](splitting-and-roundabouts.md).
-- **Reroute from here**, on a road of the open route. See [rerouting](rerouting.md).
-- **Add new stop**, at an empty place.
 - **Copy link**, on a road or stop. See [sharing a link](looking-at-a-route.md#share-a-link).
+- **Reroute from here**, on a road of the open route. See [rerouting](rerouting.md).
+- **New route from here**, on a road or stop. See [creating routes](creating-routes.md).
+- **Add new stop**, at an empty place.

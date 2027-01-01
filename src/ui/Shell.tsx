@@ -148,7 +148,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
         <div>
           <button className="quiet icon" onClick={() => app.set({ dialog: { kind: 'settings' } })} aria-label="Settings" data-tip="Settings" data-key="Ctrl + ,">{GEAR}</button>
           <LanguageMenu app={app} />
-          <button className="quiet icon" onClick={() => app.set({ dialog: { kind: 'help' } })} aria-label="Help" data-tip="Help" data-key="?">{HELP}</button>
+          <button className="quiet icon" onClick={() => app.set({ dialog: { kind: 'help' } })} aria-label="Help" data-tip="Help">{HELP}</button>
           <button className="quiet icon" onClick={() => app.set({ dialog: { kind: 'about' } })} aria-label="About TREdi" data-tip="About TREdi">{INFO}</button>
           {!demo && app.canSave && <span className="who">{app.user ? <Account app={app} /> : <button className="quiet" onClick={login}>Log in</button>}</span>}
         </div>
@@ -214,12 +214,13 @@ function ContextMenu({ app, p, close, onStop }: { app: App; p: Pick; close: () =
   return (
     <div className="pop context" role="menu" ref={el} style={{ left: `min(${p.at.x + 2}px, calc(100% - 250px))`, top: `min(${p.at.y + 2}px, calc(100% - 210px))` }} onKeyDown={e => walk(e.nativeEvent)} onContextMenu={e => e.preventDefault()}>
       {on && <p className="what">{label(app.ds.get(keyOf(on.type, on.id))?.tags) ?? (p.stop ? 'Unnamed stop' : 'Unnamed road')}</p>}
-      {may && on && item('New route from here', () => { const n = on.type === 'node' ? app.ds.node(on.id) : undefined; app.newRoute({ type: on.type, id: on.id, at: n ? [n.lon, n.lat] : p.lonlat }); })}
+      {/* First what is done to the road or stop itself, then what is done to a route. Only what can be done here and now. */}
       {may && p.stop && item('Edit stop', () => app.editStop(p.stop!.type, p.stop!.id))}
-      {/* Only what can be done here and now. */}
       {may && n > 2 && !isClosed(road!) && item('Split', () => app.startSplit(p.way!))}
-      {may && road && pass !== undefined && !app.rest && pass !== last && item('Reroute from here', () => app.startReroute(pass))}
       {url && item('Copy link', () => app.copyLink(url))}
+      {may && on && <hr />}
+      {may && road && pass !== undefined && !app.rest && pass !== last && item('Reroute from here', () => app.startReroute(pass))}
+      {may && on && item('New route from here', () => { const n = on.type === 'node' ? app.ds.node(on.id) : undefined; app.newRoute({ type: on.type, id: on.id, at: n ? [n.lon, n.lat] : p.lonlat }); })}
       {!on && item('Add new stop', onStop)}
       {!on && !app.closeUp && <p>Zoom in to choose a single road or stop</p>}
     </div>

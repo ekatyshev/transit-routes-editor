@@ -10,7 +10,7 @@ From top to bottom:
 
 - The name of the line or route, and a cross to close it.
 - **Whole line** and the variants, if the route belongs to a [line](lines.md).
-- **Edit**, and links that open the route in other editors. For JOSM, it has to be running with Remote Control switched on. These editors open the version saved in OpenStreetMap, without your changes.
+- **Edit**. The arrow beside it opens the route in another editor, iD or JOSM. For JOSM, it has to be running with Remote Control switched on. These editors open the version saved in OpenStreetMap, without your changes.
 - The [problems](problems.md) of the route.
 - Three tabs:
   - **Stops**, numbered in travel order, as on the map. Click one to see it on the map.

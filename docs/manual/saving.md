@@ -10,25 +10,25 @@ The review button at the top has the number of your changes. Press it to see eve
 
 **Discard all** drops every change. Undo brings them back.
 
-To see the changes on a map, press **View in achavi**. It downloads a file and opens achavi, a website that compares versions of the map. Drag the file on to it. The file is only for looking at, and cannot be uploaded to OpenStreetMap. The sample town does not have this link.
-
 If something would be refused by OpenStreetMap, it is named at the top and has to be fixed first. A route that is still [being rerouted](rerouting.md) has to be finished before you can review.
 
-## On the real map: download the changes
+## Download the changes
 
-TREdi cannot save to the real map yet.
+With **OSM read-only** chosen as the server, this is the way to get your changes on to the map.
 
 1. Press **Download .osc**.
 2. Open the file in [JOSM](https://josm.openstreetmap.de/), check it, and upload it from there.
 
 The file holds the version of each object as it was when you edited it, so do this soon.
 
-## On the practice server: save
+## Save
+
+This needs **Test** or **OSM with saving** as the server, see [first steps](first-steps.md#choose-where-the-data-comes-from). On the real map everyone sees and uses what you save, so save only what you know to be true.
 
 1. Press **Sign in to save** if you are not logged in.
 2. Check the text under **What did you change, and why?** It is written from your changes. Add the reason if it is not obvious.
 3. Fill in the **Source**, such as a survey or the website of the operator.
-4. Press **Save to practice server**.
+4. Press **Save to practice server** or **Save to OpenStreetMap**.
 
 It can take a few minutes until new routes are found when the area is fetched again.
 

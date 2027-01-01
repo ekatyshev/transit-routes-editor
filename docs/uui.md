@@ -21,11 +21,13 @@ The editor does not use the UUI library. It follows its look in `src/ui/style.cs
 | One of two to about four short options, all in view | MultiSwitch |
 | One of a few options that need a line each | RadioGroup |
 | One of many options | PickerInput |
-| Text with suggestions, also the search for a place | PickerInput with search |
+| Text with suggestions | PickerInput with search |
+| Several of many, such as places to load | PickerInput with its values as Tags in the field (`.tokens`) |
 | On or off, acts at once | Switch |
 | On or off, saved with a form; ticking rows | Checkbox |
 | Main action of a window or panel | Button, solid, one per place |
 | Other actions beside it | Button, outline, secondary |
+| An action and other ways to do the same | ControlGroup: Button and a second one with an arrow that opens a DropdownMenu (`.joined`) |
 | Action inside a message or a row of text | LinkButton |
 | Action that destroys something | Button, outline, critical |
 | Actions behind a "More" button or a right click | DropdownMenu |
@@ -104,7 +106,7 @@ The names are tokens of UUI themes, and the editor uses the same names. Its valu
 | Error background | `--uui-critical-10` | `#fde1e1` | `#faded9` |
 | Warning | `--uui-warning-50` | `#fcaa00` | `#ffc000` |
 | Warning background | `--uui-warning-10` | `#ffedc9` | `#fff2cc` |
-| Text | `--uui-text-primary` | `#303240` | `#303240` |
+| Text | `--uui-text-primary` | `#1d1e26` | `#303240` in Loveship. Darker here on purpose, see `colours.md` |
 | Second text | `--uui-text-secondary` | `#474a59` | `#474a59` |
 | Third text | `--uui-text-tertiary` | `#6c6f80` | `#6c6f80` |
 | Text that is off | `--uui-text-disabled` | `#acafbf` | `#acafbf` |

@@ -12,7 +12,7 @@ import type { Issue } from '../model/validate';
 import { editorLinks } from '../osm/backend';
 import { keyOf, type OsmRelation, type Tags } from '../osm/types';
 import { label, languageName, shown } from './lang';
-import { Badge, count, CROSS, DOWN, icon, routeTitle, Sign, Spinner, UP, useMenu } from './parts';
+import { Badge, Chevron, count, CROSS, DOWN, icon, routeTitle, Sign, Spinner, UP, useMenu } from './parts';
 import { keyText, leaveField } from './keys';
 import { Picker, Suggest } from './Picker';
 import { Actions, CopyLink, Edited, onHold, PEN, RouteItem } from './RouteItem';
@@ -53,7 +53,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
   const menuOf = useRef(closeMore); menuOf.current = closeMore;
   const rerouting = !!app.rest;
   const act = (f: () => unknown) => () => { closeMore(); f(); };
-  const others = (id: number, text = app.mayEdit ? 'in' : 'Open in', link = true) => editorLinks(id, app.backend.name).map(l => <a key={l.name} className={link ? 'link' : undefined} onClick={() => closeMore()} href={l.url} target="_blank" rel="noreferrer" data-tip={`Open the version saved in OSM${l.name === 'JOSM' ? '. JOSM has to be running with Remote Control on' : ''}`}>{text} {l.name}</a>);
+  const others = (id: number, text: string) => editorLinks(id, app.backend.name).map(l => <a key={l.name} onClick={() => closeMore()} href={l.url} target="_blank" rel="noreferrer" data-tip={`Open the version saved in OSM${l.name === 'JOSM' ? '. JOSM has to be running with Remote Control on' : ''}`}>{text} {l.name}</a>);
   const nav = master && (
     <nav aria-label="This line">
       <div className={'item whole' + (app.onLine ? ' on' : '')} onMouseEnter={() => app.set({ hover: siblings.map(s => s.id) })} onMouseLeave={() => app.set({ hover: null })}>
@@ -71,7 +71,14 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
   const uneven = master ? unevenTags(app.ds, master) : [], notable = uneven.filter(t => t.notable).map(t => t.key === 'route' ? 'type' : t.key);
   const differ = notable.length > 0 && <div className="lack"><Sign of="info" /><span data-tip={notable.join(', ')}>{notable.length > 2 ? `${notable.length} tags differ` : `${notable.join(' and ')} ${notable.length > 1 ? 'differ' : 'differs'}`} within this line</span>{app.editMode && <button onClick={() => app.set({ dialog: { kind: 'sync', master: master!.id } })}>Sync…</button>}</div>;
   const mode = app.editMode ? <div className="editing"><b>Editing</b><span className="grow" /><button className="main" data-tip="Done" data-key="Ctrl + S" aria-keyshortcuts="Control+S Meta+S" onClick={() => finish(app)}>Done</button></div> : null;
-  const start = app.mayEdit && <button className="main" data-tip="Edit" data-key="Ctrl + E" aria-keyshortcuts="Control+E Meta+E" onClick={() => app.setEditing(true)}>{PEN}Edit</button>;
+  // Editing starts here or in another editor: two buttons joined into one, as UUI's ControlGroup.
+  const start = (id: number) => {
+    const there = others(id, app.mayEdit ? 'Edit in' : 'Open in');
+    return (app.mayEdit || there.length > 0) && <div className="tools"><span className="joined">
+      {app.mayEdit && <button className="main" data-tip="Edit" data-key="Ctrl + E" aria-keyshortcuts="Control+E Meta+E" onClick={() => app.setEditing(true)}>{PEN}Edit</button>}
+      {there.length > 0 && <button className={app.mayEdit ? 'main arrow' : 'open-in'} ref={menu.button} aria-label={app.mayEdit ? 'Edit in another editor' : undefined} data-tip={app.mayEdit ? 'Edit in another editor' : undefined} data-name="" aria-expanded={more} onClick={menu.toggle}>{!app.mayEdit && 'Open in…'}<Chevron up={more} /></button>}
+    </span>{more && there.length > 0 && <div className="more editors" ref={menu.menu}>{there}</div>}</div>;
+  };
   // The title stands for the whole line, so it stays the same whichever variant is open.
   const first = siblings[0] ?? r, whole = master && { ...badgeOf(master, first), tags: { ...(first.tags?.ref && { ref: first.tags.ref }), ...(first.tags?.colour && { colour: first.tags.colour }), ...badgeOf(master, first).tags } };
   const top = <div className="row"><Badge r={whole ?? r} /><h2>{master ? lineTitle(master) : routeTitle(r)}</h2><button className="quiet icon" onClick={() => app.open(null)} aria-label="Close route" data-tip="Close route">{CROSS}</button></div>;
@@ -83,7 +90,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
         {nav}
         {another}
       </header>
-      {mode ?? <div className="tools">{start}{others(master.id)}</div>}
+      {mode ?? start(master.id)}
       {app.editMode && !differ && !isEmptyLine(master) && <div className="tools"><button disabled={!uneven.length} data-tip={uneven.length ? 'Compare the tags of the line with those of its variants' : 'The shared tags are the same on the whole line'} onClick={() => app.set({ dialog: { kind: 'sync', master: master.id } })}>Sync tags with variants</button></div>}
       {differ}
       {isEmptyLine(master) && <ul className="issues"><li className="problem"><Sign of="error" /><span className="text"><b>Line without routes</b></span>{app.editMode && <button onClick={() => app.deleteLine(master.id)}>Delete the line</button>}</li></ul>}
@@ -99,10 +106,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
         {nav}
         {another}
       </header>
-      {!edit && <div className="tools">
-        {start}
-        {others(r.id)}
-      </div>}
+      {!edit && start(r.id)}
       {mode}
       {edit && <div className="tools">
         <Tool name="New platform" hotkey="P" about="Click the map where the platform is" on={app.tool === 'newstop'} f={() => app.setTool('newstop')}>{PLATFORM}</Tool>
@@ -115,7 +119,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
           <button data-key="O" onClick={act(() => app.planOpposite())}>Create the opposite direction<Hint k="O" /></button>
           <button data-key="D" onClick={act(() => app.duplicate())}>Duplicate as a new variant<Hint k="D" /></button>
           <button data-key="Z" onClick={act(() => app.zoomTo(r.id))}>Zoom to the route<Hint k="Z" /></button>
-          {others(r.id, 'Open in', false)}
+          {others(r.id, 'Open in')}
           <hr />
           <button className="danger" onClick={act(() => app.deleteRoute())}>Delete this route</button>
         </div>}

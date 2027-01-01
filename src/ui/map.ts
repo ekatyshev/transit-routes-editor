@@ -1,7 +1,7 @@
 import { seatOf } from '../model/lay';
 import * as maplibregl from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
-import type { App } from '../app';
+import { BY_ITSELF, type App } from '../app';
 import { classify, servedStops, wayCoords } from '../model/members';
 import { colorOf, modeOf, NEUTRAL } from '../model/modes';
 import { RAIL_FOR, wayCost } from '../model/router';
@@ -37,9 +37,10 @@ export class MapView {
   map: maplibregl.Map;
   private ready = false;
   private sat = document.createElement('button');
+  private here = document.createElement('button');
   private drawn: OsmWay[] = [];
   private edges: string[] = [];
-  private last = { layer: null as Layer | null, areas: null as unknown, hover: '', use: '', roads: '', stops: '', sel: '', drive: '', split: '', visible: null as unknown, offer: null as unknown, offerOff: null as unknown, base: false };
+  private last = { layer: null as Layer | null, areas: null as unknown, wanted: null as unknown, hover: '', use: '', roads: '', stops: '', sel: '', drive: '', split: '', visible: null as unknown, offer: null as unknown, offerOff: null as unknown, base: false };
   constructor(el: HTMLElement, private app: App, onPick: (p: Pick) => void, start: { center: LonLat; zoom: number }, private demo: boolean, private onMenu: (p: Pick) => void) {
     maplibregl.setWorkerUrl(workerUrl);
     this.map = new maplibregl.Map({
@@ -55,6 +56,13 @@ export class MapView {
     this.map.addControl(new maplibregl.AttributionControl({ compact: false }), 'bottom-right');
     this.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
     this.map.addControl(new maplibregl.ScaleControl(), 'bottom-left');
+    // The position is asked for only on request, and the map does not follow it, so that nothing moves during editing. The sample town is nowhere.
+    if (!demo) this.map.addControl({ onAdd: () => {
+      const g = document.createElement('div'), b = this.here; g.className = 'maplibregl-ctrl maplibregl-ctrl-group here';
+      b.type = 'button'; b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.500 12a6.500 6.500 0 1 1-13 0 6.500 6.500 0 0 1 13 0ZM14 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM12 2.500v3M12 18.500v3M2.500 12h3M18.500 12h3"/></svg>';
+      b.setAttribute('aria-label', 'Find my position'); b.dataset.tip = 'Find my position'; b.dataset.name = ''; b.onclick = () => this.locate();
+      g.append(b); return g;
+    }, onRemove: () => {} }, 'bottom-right');
     if (!demo) this.map.addControl({ onAdd: () => {
       const g = document.createElement('div'), b = this.sat; g.className = 'maplibregl-ctrl maplibregl-ctrl-group sat';
       b.type = 'button'; b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.500 21 8.500 12 13.500 3 8.500zM3.500 12.500 12 17l8.500-4.500M3.500 16.500 12 21l8.500-4.500"/></svg>';
@@ -66,16 +74,34 @@ export class MapView {
     this.map.on('load', () => this.setup(onPick));
   }
 
+  /** Shows where the person is, with a circle that tells how exact that is, close enough for routes to be fetched. */
+  private locate() {
+    const { app, here: b } = this, say = (why: string) => app.say(`Your position could not be found. ${why}`, 'error', 'here'), done = () => { b.removeAttribute('aria-busy'); };
+    if (b.ariaBusy === 'true') return;
+    app.retry('here');
+    if (!navigator.geolocation) return say('This browser does not offer it');
+    b.setAttribute('aria-busy', 'true');
+    navigator.geolocation.getCurrentPosition(({ coords: { longitude: x, latitude: y, accuracy: r } }) => {
+      done();
+      const dy = r / 111320, dx = dy / Math.cos(y * Math.PI / 180), ring = Array.from({ length: 65 }, (_, i): LonLat => [x + dx * Math.cos(i * Math.PI / 32), y + dy * Math.sin(i * Math.PI / 32)]);
+      this.put('me', [{ type: 'Feature', geometry: { type: 'Polygon', coordinates: [ring] }, properties: {} }, point([x, y], {})]);
+      const fit = this.map.cameraForBounds([x - dx, y - dy, x + dx, y + dy], { padding: 60 })?.zoom ?? 16;
+      this.map.easeTo({ center: [x, y], zoom: Math.max(BY_ITSELF[app.backend.name] + 0.2, Math.min(16, fit)), duration: 500 });
+    }, e => { done(); say(e.code === 1 ? 'Allow this site to use your location in the browser, and try again' : e.code === 3 ? 'It took too long' : 'The device does not know it at the moment'); }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+  }
+
   private setup(onPick: (p: Pick) => void) {
     const m = this.map;
-    for (const s of ['base', 'area', 'routes', 'use', 'hover', 'roads', 'range', 'old', 'sel', 'flow', 'gaps', 'stops', 'selstops', 'offer', 'offerpts', 'drive', 'drivepts', 'drivekeys', 'splitpts']) m.addSource(s, { type: 'geojson', data: fc() });
+    for (const s of ['base', 'area', 'wanted', 'me', 'routes', 'use', 'hover', 'roads', 'range', 'old', 'sel', 'flow', 'gaps', 'stops', 'selstops', 'offer', 'offerpts', 'drive', 'drivepts', 'drivekeys', 'splitpts']) m.addSource(s, { type: 'geojson', data: fc() });
     const L = (id: string, source: string, type: string, paint: any, layout: any = {}, filter?: any) => m.addLayer({ id, source, type, paint, layout: { ...(type === 'line' ? { 'line-cap': 'round', 'line-join': 'round' } : {}), ...layout }, ...(filter && { filter }) } as any);
     L('base-case', 'base', 'line', { 'line-color': token('--map-street-edge'), 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 2, 18, ['*', 22, ['get', 'w']]] });
     L('base-line', 'base', 'line', { 'line-color': token('--map-street'), 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 1, 18, ['*', 18, ['get', 'w']]] });
-    L('area', 'area', 'line', { 'line-color': token('--map-area'), 'line-width': 2, 'line-dasharray': [3, 2] });
+    L('area', 'area', 'line', { 'line-color': token('--map-area'), 'line-width': 2 });
+    // Units whose routes are not loaded yet.
+    L('wanted', 'wanted', 'line', { 'line-color': token('--map-area'), 'line-width': 2, 'line-dasharray': [2, 2] }, { 'line-cap': 'butt' });
     // On imagery thin lines get a light edge. On the map, which is light itself, they need none.
     const edge = (id: string, source: string, a: number, b: number, filter?: any) => { L(id + '-edge', source, 'line', { 'line-color': token('--map-edge'), 'line-width': byZoom(a, b) }, { visibility: 'none' }, filter); this.edges.push(id + '-edge'); };
-    edge('area', 'area', 4, 4); edge('roads', 'roads', 2, 5); edge('routes', 'routes', 3.5, 7); edge('use', 'use', 4.5, 8);
+    edge('area', 'area', 4, 4); edge('wanted', 'wanted', 4, 4); edge('roads', 'roads', 2, 5); edge('routes', 'routes', 3.5, 7); edge('use', 'use', 4.5, 8);
     // Everything is drawn in solid colours: see-through lines blend where they cross or lie over each other.
     L('roads', 'roads', 'line', { 'line-color': roads(), 'line-width': byZoom(1, 3) });
     L('routes', 'routes', 'line', { 'line-color': others(), 'line-width': byZoom(1.5, 4) });
@@ -118,6 +144,8 @@ export class MapView {
     L('drive-pts', 'drivepts', 'circle', { 'circle-radius': ['match', ['get', 'kind'], 'minor', 4, 'pass', 5.5, 'near', 7, 'busy', 8, 'join', 11, 9], 'circle-color': ['match', ['get', 'kind'], 'head', ['get', 'color'], 'busy', token('--app-selected'), 'join', token('--app-selected'), token('--map-point')], 'circle-stroke-color': ['match', ['get', 'kind'], 'head', token('--map-edge'), token('--map-direction')], 'circle-stroke-width': ['match', ['get', 'kind'], 'minor', 1.5, 2.5] });
     // As with the stops, a key and its circle are one picture, so that one lying over another covers it whole.
     L('drive-keys', 'drivekeys', 'symbol', {}, { 'icon-image': ['get', 'mark'], 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'symbol-sort-key': ['get', 'over'] });
+    L('me-round', 'me', 'fill', { 'fill-color': token('--map-me'), 'fill-opacity': 0.12 }, {}, ['==', ['geometry-type'], 'Polygon']);
+    L('me', 'me', 'circle', { 'circle-radius': 6, 'circle-color': token('--map-me'), 'circle-stroke-color': token('--map-edge'), 'circle-stroke-width': 2.5 }, {}, ['==', ['geometry-type'], 'Point']);
     L('splitpts', 'splitpts', 'circle', { 'circle-radius': ['case', ['get', 'junction'], 9, 5], 'circle-color': ['case', ['get', 'junction'], token('--app-selected'), token('--map-point')], 'circle-stroke-color': token('--map-direction'), 'circle-stroke-width': 2 });
     this.ready = true;
     // Marks drawn before the font has arrived are drawn again.
@@ -231,6 +259,7 @@ export class MapView {
     const use = app.picked?.routes ?? [], uk = use.length ? `${ds.rev}|${use}` : '';
     if (uk !== this.last.use) { this.last.use = uk; this.put('use', use.flatMap(i => this.whole(i))); }
 
+    if (this.last.wanted !== app.wanted) { this.last.wanted = app.wanted; this.put('wanted', app.wanted.flatMap(a => (a.outline ? [{ type: 'Feature', geometry: a.outline, properties: {} }] : []))); }
     if (this.last.areas !== app.areas) { this.last.areas = app.areas; this.put('area', app.areas.flatMap(a => (a.on && a.area.outline ? [{ type: 'Feature', geometry: a.area.outline, properties: {} }] : []))); }
 
     const mode = modeOf({ route: app.toolMode }), idle = this.free && app.closeUp, any = (idle && !app.editing) || app.tool === 'pick', rk = app.tool === 'pick' || idle ? `${ds.rev}|${any ? '*' : mode.id}` : '';

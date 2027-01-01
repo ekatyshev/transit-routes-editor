@@ -19,6 +19,12 @@ function start() {
 const soon = () => new Promise(f => setTimeout(f, 20));
 
 describe('administrative units', () => {
+  it('waits in the field until their routes are loaded', async () => {
+    const { a, list } = start(), seen: unknown[] = []; a.flyTo = b => { seen.push(b); };
+    a.want(A); a.want(B); a.want(A); expect(a.wanted.map(x => x.id)).toEqual([10, 20]); expect(a.areas).toEqual([]); expect(seen.at(-1)).toEqual([0, -1, 2, 1]);
+    a.unwant(20); a.want(B); a.loadWanted(); await soon(); expect(a.wanted).toEqual([]); expect(a.areas.map(x => x.state)).toEqual(['done', 'done']); expect(list()).toEqual([1, 2, 3]);
+    expect(seen.at(-1)).toEqual([0, -1, 2, 1]); // all of them, not only the last
+  });
   it('lists only their routes, each once, until they are removed', async () => {
     const { a, list } = start(); await a.loadView(); expect(list()).toEqual([1, 2, 3, 4]);
     await a.addArea(A); expect(list()).toEqual([1, 2]); await a.addArea(B); expect(list()).toEqual([1, 2, 3]);
@@ -57,4 +63,18 @@ it('suggestions from the search have a border and come once', () => {
   expect(photonAreas({ features: [p({}), p({ osm_key: 'place' }), p({ osm_type: 'N', osm_id: 2 }), p({ osm_id: 3, name: 'Vake', state: 'Tbilisi', extent: undefined })] })).toEqual([
     { id: 1, name: 'Tbilisi', detail: 'Georgia', bbox: [44.6, 41.6, 45, 41.8] }, { id: 3, name: 'Vake', detail: 'Tbilisi, Georgia' }]);
   expect(photonAreas({})).toEqual([]);
+});
+
+describe('the filter by operator', () => {
+  const bus = (id: number, t = {}) => Rel(id, 'w1', { type: 'route', route: 'bus', ref: String(id), ...t });
+  const open = async () => { const a = new App(new DemoBackend([N(1, 0, 0), N(2, 1, 0), W(1, [1, 2]), bus(1, { operator: 'Red' }), bus(2, { operator: 'Red;Blue', 'operator:de': 'Rot;Blau' }), bus(3), bus(4), bus(5, { operator: 'Red' }), Rel(9, 'r3 r5', { type: 'route_master', route_master: 'bus', ref: '3', operator: 'Green' })], { name: 'x', id: 1 })); a.view = () => ({ bbox: [-1, -1, 1, 1], zoom: 14 }); await a.loadView(); return { a, list: () => a.routes().map(r => r.id) }; };
+  it('offers those that run a line here, and takes the operator of the line where a variant has none', async () => {
+    const { a } = await open(); expect(a.foundOperators()).toEqual([{ id: 'Blue', name: 'Blue', lines: 1 }, { id: 'Green', name: 'Green', lines: 1 }, { id: 'Red', name: 'Red', lines: 3 }, { id: '', name: '', lines: 1 }]);
+    a.setLanguage('de'); expect(a.foundOperators().map(o => o.name)).toEqual(['Blau', 'Green', 'Rot', '']);
+  });
+  it('hides what is switched off, and with all off shows only what is chosen', async () => {
+    const { a, list } = await open(); a.toggleOperator('Red'); expect(list()).toEqual([2, 3, 4]); a.toggleOperator('Blue'); expect(list()).toEqual([3, 4]); expect(a.filtered).toBe(true);
+    a.allOperators(false); expect(list()).toEqual([]); a.toggleOperator(''); expect(list()).toEqual([4]); a.toggleOperator('Green'); expect(list()).toEqual([3, 4]);
+    a.clearFilters(); expect(list()).toEqual([1, 2, 3, 4, 5]); expect(a.filtered).toBe(false);
+  });
 });

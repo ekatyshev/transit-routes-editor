@@ -14,9 +14,10 @@ const lum = (hex: string) => {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 };
 export const inkOn = (hex: string) => token(lum(hex) > 0.3 ? '--uui-neutral-80' : '--uui-neutral-0');
-export function Badge({ r }: { r: OsmRelation }) {
+/** `plain` leaves out the tip, where the whole button has one. */
+export function Badge({ r, plain }: { r: OsmRelation; plain?: boolean }) {
   const c = colorOf(r.tags);
-  return <span className="badge" style={{ background: c, color: inkOn(c), boxShadow: lum(c) > 0.85 ? 'inset 0 0 0 1px var(--app-badge-border)' : undefined }} data-tip={modeOf(r.tags).label} data-mode={modeOf(r.tags).id}><ModeIcon mode={modeOf(r.tags).id} /><span>{r.tags?.ref || '–'}</span></span>;
+  return <span className="badge" style={{ background: c, color: inkOn(c), boxShadow: lum(c) > 0.85 ? 'inset 0 0 0 1px var(--app-badge-border)' : undefined }} data-tip={plain ? undefined : modeOf(r.tags).label} data-mode={modeOf(r.tags).id}><ModeIcon mode={modeOf(r.tags).id} /><span>{r.tags?.ref || '–'}</span></span>;
 }
 export const routeTitle = (r: OsmRelation) => {
   const t = r.tags ?? {};
@@ -59,5 +60,5 @@ export const INFO = icon('M17.500 10a7.500 7.500 0 1 1-15 0 7.500 7.500 0 0 1 15
 /** The sign at the start of a message. */
 export const Sign = ({ of }: { of: 'info' | 'maybe' | 'error' }) => <span className={'sign of-' + of} aria-hidden="true">{of === 'info' ? INFO : of === 'maybe' ? MAYBE : WRONG}</span>;
 /** Something that stays true until it is dealt with, inside a window. */
-export const Alert = ({ of, children }: { of: 'info' | 'error'; children: ReactNode }) => <div className={'note alert' + (of === 'error' ? ' bad' : '')}><Sign of={of} /><div>{children}</div></div>;
+export const Alert = ({ of, children }: { of: 'info' | 'maybe' | 'error'; children: ReactNode }) => <div className={'note alert' + (of === 'error' ? ' bad' : of === 'maybe' ? ' warn' : '')}><Sign of={of} /><div>{children}</div></div>;
 export const count = (n: number, one: string, many = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : many}`;

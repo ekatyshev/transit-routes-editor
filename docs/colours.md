@@ -13,7 +13,7 @@ What is written, on a light ground.
 
 | Name | Value | Used for | Loveship |
 | --- | --- | --- | --- |
-| `--uui-text-primary` | `#303240` | Text |  |
+| `--uui-text-primary` | `#1d1e26` | Text. Darker than in Loveship, so that it differs more from secondary text. Agreed by Evgeny on 1 January 2027 |  |
 | `--uui-text-secondary` | `#474a59` | Text of buttons and counters |  |
 | `--uui-text-tertiary` | `#6c6f80` | Second text: hints, small notes |  |
 | `--uui-text-disabled` | `#acafbf` | What is off, roads set aside while rerouting |  |
@@ -104,7 +104,8 @@ The scale that the names above are made of.
 | `--uui-neutral-50` | `#acafbf` | Also edge of notes |  |
 | `--uui-neutral-60` | `#6c6f80` | Also edge of buttons |  |
 | `--uui-neutral-70` | `#474a59` |  |  |
-| `--uui-neutral-80` | `#303240` | Darkest |  |
+| `--uui-neutral-80` | `#303240` | Dark backgrounds and signs |  |
+| `--uui-neutral-90` | `#1d1e26` | Darkest |  |
 
 ## Selection and dark parts
 
@@ -164,7 +165,8 @@ A route is drawn in its own colour from OSM.
 | `--map-suggest-remove` | `#e22a2a` | Road or stop suggested to go |
 | `--map-direction` | `#303240` | Directions offered while drawing, points to split at |
 | `--map-point` | `#fff` | Ordinary point to click |
-| `--map-area` | `#303240` | Edge of the chosen area |
+| `--map-area` | `#303240` | Edge of a chosen area, dashed until its routes are loaded |
+| `--map-me` | `#009ecc` | Your own position, and the circle that tells how exact it is |
 | `--map-ground` | `#eef0ea` | Ground without the background map |
 | `--map-street` | `#fff` | Street of the sample town |
 | `--map-street-edge` | `#c9cdc2` | Edge of it |

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { Component, lazy, Suspense, useMemo, useState, type ReactNode } from 'react';
 import type { App, Dialog } from '../app';
 import type { TagOp } from '../model/bulk';
 import type { Match } from '../model/create';
@@ -14,7 +14,7 @@ import { summarise } from '../osm/osc';
 import { elKey, type OsmElement, type Tags } from '../osm/types';
 import { label } from './lang';
 import { HOTKEYS, keyText } from './keys';
-import { Alert, count, Key, Modal, routeTitle } from './parts';
+import { Alert, count, Key, Modal, routeTitle, Spinner } from './parts';
 import { Field, Picker, Suggest } from './Picker';
 import { RouteLabel } from './RouteItem';
 import { About } from './About';
@@ -27,7 +27,7 @@ export function Dialogs({ app }: { app: App }) {
     case 'save': return <Save app={app} close={close} />;
     case 'settings': return <SettingsForm app={app} close={close} />;
     case 'about': return <About close={close} />;
-    case 'help': return <Help close={close} />;
+    case 'help': return <Help keys={d.keys} close={close} />;
     case 'bulk': return <Bulk app={app} close={close} />;
     case 'opposite': return <Opposite app={app} d={d} close={close} />;
     case 'sync': return <Sync app={app} master={d.master} close={close} />;
@@ -37,21 +37,27 @@ export function Dialogs({ app }: { app: App }) {
   }
 }
 
-/** More sections can follow the hotkeys. */
-const Help = ({ close }: { close: () => void }) => (
-  <Modal wide title="Help" onClose={close}>
-    <h3>Hotkeys</h3>
-    <div className="hotkeys">{HOTKEYS.map(([group, keys]) => <section key={group}><h4>{group}</h4><dl>{keys.map(([k, name]) => <div key={k}><dt>{name}</dt><dd><Key>{keyText(k)}</Key></dd></div>)}</dl></section>)}</div>
-  </Modal>
-);
+const Manual = lazy(() => import('./Manual'));
+const Help = ({ close, keys }: { close: () => void; keys?: boolean }) => {
+  const [tab, setTab] = useState<'manual' | 'keys'>(keys ? 'keys' : 'manual');
+  return <Modal wide title="Help" onClose={close}>
+    <div className="tabs" role="tablist">{([['manual', 'User manual'], ['keys', 'Hotkeys']] as const).map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{t}</button>)}</div>
+    <div className="tab-body" role="tabpanel">{tab === 'manual' ? <Offline><Suspense fallback={<p className="wait" role="status"><Spinner />Opening the manual</p>}><Manual toHotkeys={() => setTab('keys')} /></Suspense></Offline> : <Keys />}</div>
+  </Modal>;
+};
+/** The manual is fetched when it is first opened, which can fail. */
+class Offline extends Component<{ children: ReactNode }, { bad: boolean }> {
+  override state = { bad: false };
+  static getDerivedStateFromError() { return { bad: true }; }
+  override render() { return this.state.bad ? <p>The manual could not be loaded. Reload the page, or read it <a href="https://github.com/ekatyshev/tredi/blob/main/docs/manual/README.md" target="_blank" rel="noreferrer">on GitHub</a>.</p> : this.props.children; }
+}
+const Keys = () => <div className="hotkeys">{HOTKEYS.map(([group, keys]) => <section key={group}><h4>{group}</h4><dl>{keys.map(([k, name]) => <div key={k}><dt>{name}</dt><dd><Key>{keyText(k)}</Key></dd></div>)}</dl></section>)}</div>;
 
 function diffTags(a: Tags = {}, b: Tags = {}) {
   return [...new Set([...Object.keys(a), ...Object.keys(b)])].sort().filter(k => a[k] !== b[k]).map(k => <li key={k}><code>{k}</code> {a[k] !== undefined && <del>{a[k]}</del>} {b[k] !== undefined && <ins>{b[k]}</ins>}</li>);
 }
 const title = (e: OsmElement) => (e.type === 'relation' && (e.tags?.type === 'route' || e.tags?.type === 'route_master') ? <div className="item"><RouteLabel r={e} />{e.tags.type === 'route_master' && <small>line</small>}</div> : `${e.type === 'node' ? 'Point' : e.type === 'way' ? 'Road' : 'Relation'} ${label(e.tags) ?? (e.id > 0 ? e.id : '')}`);
 const download = (text: string, name: string) => { const u = URL.createObjectURL(new Blob([text], { type: 'application/xml' })), a = document.createElement('a'); a.href = u; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 1000); };
-/** Draws augmented diffs. It takes a file only when that is dragged on to its map. */
-const VIEWER = 'https://overpass-api.de/achavi/';
 function Save({ app, close }: { app: App; close: () => void }) {
   const [typed, setTyped] = useState<string | null>(null), [source, setSource] = useState(''), [osc, setOsc] = useState<string | null>(null);
   const auto = useMemo(() => describeChanges(app.ds), [app.ds.rev]), comment = typed ?? auto;
@@ -70,12 +76,11 @@ function Save({ app, close }: { app: App; close: () => void }) {
       {!app.canSave ? null : ready ? <button className="main go" disabled={!!bad.length || !comment.trim() || !!app.busy} onClick={() => app.save(comment.trim(), source.trim())}>{app.busy ?? (demo ? 'Save to the sample' : app.backend.name === 'sandbox' ? 'Save to practice server' : 'Save to OpenStreetMap')}</button>
         : <button className="main" onClick={() => (app.canSignIn ? app.login() : app.set({ dialog: { kind: 'settings' } }))}>Sign in to save</button>}
     </>}>
-      {!app.canSave && <Alert of="info">Your changes are kept in this browser. Download them as a change file to open them in JOSM.</Alert>}
+      {!app.canSave && <Alert of="info">Your changes are kept in this browser. Download them as a change file to open them in JOSM{app.settings.clientId.live && ', or choose “OSM with saving” in Settings to save them from here'}.</Alert>}
       {bad.length > 0 && <Alert of="error"><b>OSM would refuse this:</b><ul>{bad.map((b, i) => <li key={i}>{b.name}: {b.text}</li>)}</ul></Alert>}
       {([['Added', s.created], ['Changed', s.modified], ['Deleted', s.deleted]] as const).map(([t, els]) => els.length > 0 && (
         <details key={t} open><summary>{t} <b>{els.length}</b></summary><ul className="changes">{els.slice(0, 200).map(e => { const b = app.ds.base.get(elKey(e)); return <li key={elKey(e)}>{title(e)}{t === 'Changed' && <ul>{diffTags(b?.tags, e.tags)}{members(e)}{e.type === 'way' && b?.type === 'way' && b.nodes.length !== e.nodes.length && <li>shortened by a split</li>}</ul>}</li>; })}</ul></details>
       ))}
-      {!demo && <p className="viewer"><a className="link" href={VIEWER} target="_blank" rel="noreferrer" onClick={() => download(app.adiff(), 'transit-routes.xml')}>View in achavi</a><small>Shows the changes on a map. Drag the downloaded file on to it.</small></p>}
       {osc && <pre>{osc.replace(/></g, '>\n<').slice(0, 20000)}</pre>}
       {app.canSave && <><Field id="comment" label="What did you change, and why?">
       <textarea id="comment" rows={3} maxLength={255} value={comment} onChange={e => setTyped(e.target.value)} placeholder="Update route 21 after the detour on Mill Lane" />

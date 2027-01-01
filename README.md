@@ -51,7 +51,7 @@ ONLY="laid by keyboard" npm run e2e     # one step of it, by a part of its name
 
 From zoom 13 routes are fetched by themselves a moment after the map stops (15 on the practice server, which returns everything in the view). Where a view holds too much for one answer, the editor asks to zoom in until it is seen from closer up or left. Further out, up to zoom 10 (12), "Show routes in this area" fetches them, and further out nothing is fetched for the view. 
 
-The search field at the top offers cities, districts and regions while typing (from [Photon](https://photon.komoot.io), from three letters on), and "Load" loads all routes of the chosen one. "Load" without a choice looks the name up with Nominatim, which knows more languages. Both work from OpenStreetMap data of the real map, so the field is switched off on the practice server. Several areas can be loaded; each has a chip with the number of its routes. While there are any, the list holds only their routes, until "Show routes in this area" adds those of the view. The filter menu hides an area without forgetting its routes, and the cross on its chip removes it. The open route and edited routes always stay.
+The search field at the top offers cities, districts and regions while typing (from [Photon](https://photon.komoot.io), from three letters on), and a chosen one stays in the field, with its border dashed on the map. "Load" loads the routes of all that are in the field. `Enter` without a choice looks the name up with Nominatim, which knows more languages. Both work from OpenStreetMap data of the real map, so the field is switched off on the practice server. Several areas can be loaded; each has a chip with the number of its routes. While there are any, the list holds only their routes, until "Show routes in this area" adds those of the view. The filter menu hides an area without forgetting its routes, and the cross on its chip removes it. The open route and edited routes always stay.
 
 A click on a road first asks OSM for every route that uses it. They are listed on the left, also when there is only one, and a route opens when it is chosen there.
 
@@ -84,13 +84,11 @@ When the last route of a line is deleted, its `route_master` stays, marked "Line
 
 Tags have no button to apply them: a field counts when it is left or Enter is pressed. A key that is there twice is marked, and counts once it is put right.
 
-On the practice server editing takes a login. Without one the editor only shows what is there; changes made before stay in the browser and can be worked on after the next login. The main OSM data has no login while saving there is switched off, so there everyone can edit and download the change file.
-
-"View in achavi" in Review changes downloads the changes in the format of Overpass augmented diffs (`src/osm/adiff.ts`) and opens [achavi](https://overpass-api.de/achavi/), which shows them on a map once the file is dragged on to it. achavi cannot read an `.osc` file, as that lacks the old state and the coordinates.
+Where changes can be saved, editing takes a login. Without one the editor only shows what is there; changes made before stay in the browser and can be worked on after the next login. With "OSM read-only" there is no login, so there everyone can edit and download the change file.
 
 ## Hotkeys
 
-`?` lists all hotkeys, and so does "Help" in the header. A tooltip shows the key of its button. Letters go by their place on the keyboard, so they work with any layout.
+`?` lists all hotkeys, and so does "Help" in the header, which also has the [user manual](docs/manual/README.md). A tooltip shows the key of its button. Letters go by their place on the keyboard, so they work with any layout.
 Deleting a route, discarding all changes and converting to PTv2 have none on purpose.
 
 A button gets a key with `data-key`, see `src/ui/keys.ts`; add it to the list there too.
@@ -178,8 +176,9 @@ disappears together with the text before it. See `src/model/names.ts`.
 
 ## Sign-in and saving
 
-**Saving to openstreetmap.org is switched off for now** (`LIVE_SAVING` in `src/osm/backend.ts`). Its data can be viewed and
-edited, and the change file downloaded, but only the practice server takes changes. With the main server chosen, nothing in the editor mentions saving or signing in.
+Settings offers three servers: "Test" (the practice server), "OSM read-only" and "OSM with saving". Read-only is the default: the real data can be
+viewed and edited, and the change file downloaded, but nothing is sent. "OSM with saving" appears only where the site has a client ID for openstreetmap.org
+(`VITE_OSM_CLIENT_ID`), and needs a login before editing. `canSave` in `src/osm/backend.ts` is the one place that decides.
 
 Without sign-in you can do everything except save; the change file can be downloaded and uploaded with JOSM.
 To save directly, register an OAuth 2 application on openstreetmap.org (My Settings, OAuth 2 applications):
