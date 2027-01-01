@@ -4,7 +4,7 @@ import type { Choice } from '../model/drive';
 import { pathIndexes } from '../model/members';
 import { keyOf } from '../osm/types';
 import { label } from './lang';
-import { Alert, count, CROSS, Key, Spinner } from './parts';
+import { Alert, count, CROSS, Key, NewRoute, Spinner } from './parts';
 import { RouteItem } from './RouteItem';
 
 /** Keys while laying a route. They go by position on the keyboard, so any layout works. Returns true when the key was used. */
@@ -34,7 +34,7 @@ export function PickPanel({ app }: { app: App }) {
       <div className="row"><h2 className="grow">{p ? label(t ?? undefined) ?? (p.type === 'way' ? 'Unnamed road' : 'Unnamed stop') : 'Pick on map'}</h2><button className="quiet icon" onClick={close} aria-label="Back to all routes" data-tip="Back to all routes" data-key="Esc">{CROSS}</button></div>
       {!p && <p>{app.view().zoom < 13 ? 'Zoom in to load roads and stops.' : 'Click a stop or a road to see its routes' + (app.mayEdit ? ', or to start a new one there.' : '.')}</p>}
       {p && <>
-        {app.mayEdit && <button className="main" autoFocus key={p.type + p.id} onClick={() => app.newRoute(p)}>Create new route</button>}
+        {app.mayEdit && <NewRoute key={p.type + p.id} app={app} from={p} autoFocus />}
         {/* OSM is asked for all of them first, so while that goes on the list may still grow. */}
         <p className="uses" role="status">{p.checking ? <><Spinner />Fetching all routes here</> : n ? `${count(n, 'route')} ${n === 1 ? 'uses' : 'use'} this ${what}` : `No routes use this ${what} yet`}</p>
         <ul>{p.routes.map(id => { const r = app.ds.relation(id); return r && <li key={id}><RouteItem app={app} r={r} onOpen={() => app.open(id)} /></li>; })}</ul>

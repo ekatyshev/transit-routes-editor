@@ -4,10 +4,11 @@ import { isClosed, traceRoute } from '../model/trace';
 import { keyOf, type LonLat } from '../osm/types';
 import { Dialogs } from './Dialogs';
 import { MapView, type Pick } from './map';
-import { count, CROSS, icon, Sign, Spinner, useApp } from './parts';
+import { count, CROSS, icon, INFO, Sign, Spinner, useApp } from './parts';
 import { RouteItem } from './RouteItem';
 import { label, languageName } from './lang';
 import { press } from './keys';
+import { LayersMenu } from './Layers';
 import { RouteList } from './RouteList';
 import { DrivePanel, driveKey, LoopPanel, loopKey, PickPanel, OfferPanel, ReroutePanel, SplitPanel } from './Start';
 import { finish, RoutePanel } from './RoutePanel';
@@ -91,6 +92,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
     };
     const v = (view.current = (window as any).mapView = new MapView(el.current!, app, onPick, demo ? { center: [0, 0], zoom: 14 } : { center: [44.7995, 41.7151], zoom: 12.5 }, demo, p => { app.stopEdit = null; setMenu(!app.asking && app.mayEdit && (app.tool === 'none' || app.tool === 'pick') ? p : null); }));
     v.map.on('movestart', () => setMenu(null));
+    v.map.once('load', () => app.openLink());
     const off = app.subscribe(() => v.render()), noTips = startTips();
     const click = (e: MouseEvent) => { keys.current = { alt: e.altKey, shift: e.shiftKey }; };
     el.current!.addEventListener('mousedown', click, true);
@@ -146,6 +148,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
         <div>
           <button className="quiet icon" onClick={() => app.set({ dialog: { kind: 'settings' } })} aria-label="Settings" data-tip="Settings" data-key="Ctrl + ,">{GEAR}</button>
           <LanguageMenu app={app} />
+          <button className="quiet icon" onClick={() => app.set({ dialog: { kind: 'about' } })} aria-label="About TREdi" data-tip="About TREdi">{INFO}</button>
           {!demo && app.canSave && (app.user ? <Account app={app} /> : <button className="quiet" onClick={login}>Log in</button>)}
         </div>
       </header>
@@ -165,6 +168,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
           const m = view.current!.map; m.once('moveend', () => addStop(menu.lonlat)); m.easeTo({ center: menu.lonlat, zoom: 16.5, duration: 400 });
         }} />}
         {place && view.current && app.ds.get(keyOf(place.type, place.id)) && <StopEditor key={place.type + place.id} app={app} stop={place} at={view.current.map.project(place.at)} />}
+        {app.layersOpen && <LayersMenu app={app} />}
         <div className="toasts" aria-live="polite">{app.toasts.map(t => <div key={t.id} className={t.tone}><Sign of={t.tone} /><span>{t.text}</span><button className="quiet icon" onClick={() => app.dismiss(t.id)} aria-label="Dismiss">{CROSS}</button></div>)}</div>
       </main>
       {app.route && <RoutePanel app={app} r={app.route} />}

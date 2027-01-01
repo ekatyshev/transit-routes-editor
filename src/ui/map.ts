@@ -8,6 +8,7 @@ import { RAIL_FOR, wayCost } from '../model/router';
 import { legCoords, traceRoute } from '../model/trace';
 import { keyOf, type BBox, type LonLat, type OsmRelation, type OsmWay } from '../osm/types';
 import { label } from './lang';
+import type { Layer } from '../model/layers';
 import { inkOn } from './parts';
 import { token } from './tokens';
 
@@ -25,8 +26,11 @@ const mix = (hex: string) => '#' + [1, 3, 5].map(i => Math.round(255 - (255 - pa
 /** Zoom from which the stops of the open route carry their numbers. Further out they are small dots. */
 const NUMBERS = 13;
 const ANY_RAIL = new Set(Object.values(RAIL_FOR).flat());
-/** Esri allows OSM mappers to draw from its imagery; its licence asks for the credit on the map. */
-const IMAGERY = { type: 'raster', tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'], tileSize: 256, maxzoom: 19, attribution: 'Imagery © <a href="https://wiki.openstreetmap.org/wiki/Esri">Esri</a>' };
+const html = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+/** The name of who made the pictures comes from an index that many people edit, so nothing in it counts as HTML. */
+const credit = ({ credit: c, photo }: Layer) => c && `${photo ? 'Imagery ' : ''}${/©|\(c\)|copyright/i.test(c.text) ? '' : '© '}${c.url ? `<a href="${html(c.url)}" target="_blank" rel="noreferrer">${html(c.text)}</a>` : html(c.text)}`;
+/** The OSM map and others like it are toned down, so that the routes stand out. */
+const QUIET = { 'raster-saturation': -0.75, 'raster-opacity': 0.75 };
 const byZoom = (a: number, b: number): any => ['interpolate', ['linear'], ['zoom'], 10, a, 17, b];
 
 export class MapView {
@@ -35,15 +39,15 @@ export class MapView {
   private sat = document.createElement('button');
   private drawn: OsmWay[] = [];
   private edges: string[] = [];
-  private last = { imagery: false, hover: '', use: '', roads: '', stops: '', sel: '', drive: '', split: '', area: null as unknown, visible: null as unknown, offer: null as unknown, offerOff: null as unknown, base: false };
+  private last = { layer: null as Layer | null, areas: null as unknown, hover: '', use: '', roads: '', stops: '', sel: '', drive: '', split: '', visible: null as unknown, offer: null as unknown, offerOff: null as unknown, base: false };
   constructor(el: HTMLElement, private app: App, onPick: (p: Pick) => void, start: { center: LonLat; zoom: number }, private demo: boolean, private onMenu: (p: Pick) => void) {
     maplibregl.setWorkerUrl(workerUrl);
     this.map = new maplibregl.Map({
       container: el, ...start, attributionControl: false, hash: !demo, dragRotate: false, pitchWithRotate: false, maxPitch: 0,
       style: {
         version: 8,
-        sources: demo ? {} : { osm: { type: 'raster', tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>' }, imagery: IMAGERY as any },
-        layers: [{ id: 'bg', type: 'background', paint: { 'background-color': token('--map-ground') } }, ...(demo ? [] : [{ id: 'osm', type: 'raster', source: 'osm', paint: { 'raster-saturation': -0.75, 'raster-opacity': 0.75 } } as any, { id: 'imagery', type: 'raster', source: 'imagery', layout: { visibility: 'none' } } as any])],
+        sources: demo ? {} : { osm: { type: 'raster', tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>' } },
+        layers: [{ id: 'bg', type: 'background', paint: { 'background-color': token('--map-ground') } }, ...(demo ? [] : [{ id: 'osm', type: 'raster', source: 'osm', paint: QUIET } as any])],
       },
     });
     this.map.touchZoomRotate.disableRotation();
@@ -54,7 +58,7 @@ export class MapView {
     if (!demo) this.map.addControl({ onAdd: () => {
       const g = document.createElement('div'), b = this.sat; g.className = 'maplibregl-ctrl maplibregl-ctrl-group sat';
       b.type = 'button'; b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.500 21 8.500 12 13.500 3 8.500zM3.500 12.500 12 17l8.500-4.500M3.500 16.500 12 21l8.500-4.500"/></svg>';
-      b.setAttribute('aria-label', 'Satellite imagery'); b.dataset.key = 'I'; b.onclick = () => app.setImagery(!app.imagery);
+      b.setAttribute('aria-label', 'Background'); b.onclick = () => app.set({ layersOpen: !app.layersOpen });
       g.append(b); return g;
     }, onRemove: () => {} }, 'bottom-right');
     app.view = () => { const b = this.map.getBounds(); return { bbox: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], zoom: this.map.getZoom() }; };
@@ -177,7 +181,8 @@ export class MapView {
       m.getCanvas().style.cursor = t === 'newstop' ? 'crosshair' : hit.length ? 'pointer' : '';
     });
     m.on('movestart', () => { this.app.moving = true; });
-    m.on('moveend', () => { this.app.moving = false; this.app.fetchHere(); this.app.emit(); this.app.loadForTool(); });
+    m.on('moveend', () => { this.app.moving = false; if (!this.demo) this.app.leaveLayer(); this.app.fetchHere(); this.app.emit(); this.app.loadForTool(); });
+    if (!this.demo) this.app.leaveLayer();
     this.render();
     this.app.emit();
     this.app.loadForTool(); this.app.fetchHere();
@@ -202,12 +207,16 @@ export class MapView {
       this.last.base = true;
       app.backend.roads([-1, -1, 1, 1], 'bus', new AbortController().signal).then(els => this.put('base', els.filter(e => e.type === 'way').map(e => line((e as any).geometry.map((g: any) => [g.lon, g.lat]), { w: e.tags?.highway === 'secondary' ? 1.3 : 0.8 }))));
     }
-    if (app.imagery !== this.last.imagery && !this.demo) {
-      this.last.imagery = app.imagery;
-      const show = (id: string, on: boolean) => m.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
-      show('osm', !app.imagery); show('imagery', app.imagery); for (const id of this.edges) show(id, app.imagery);
+    if (app.layer !== this.last.layer && !this.demo) {
+      const l = (this.last.layer = app.layer), show = (id: string, on: boolean) => m.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+      if (m.getLayer('layer')) { m.removeLayer('layer'); m.removeSource('layer'); }
+      if (l) {
+        m.addSource('layer', { type: 'raster', tiles: l.tiles, tileSize: l.size, minzoom: l.min, maxzoom: l.max, ...(l.tms && { scheme: 'tms' }), attribution: credit(l) });
+        m.addLayer({ id: 'layer', type: 'raster', source: 'layer', paint: l.photo ? {} : QUIET } as any, 'base-case');
+      }
+      show('osm', !l); for (const id of this.edges) show(id, !!l?.photo);
     }
-    this.sat.setAttribute('aria-pressed', String(app.imagery)); this.sat.dataset.tip = app.imagery ? 'Satellite imagery\nBack to the map' : 'Satellite imagery\nShow it instead of the map';
+    this.sat.setAttribute('aria-pressed', String(!!app.layer)); this.sat.setAttribute('aria-expanded', String(app.layersOpen)); this.sat.dataset.tip = `Background\n${app.layer?.name ?? 'OpenStreetMap'}`;
     // A road is drawn once however many routes use it, and only sent to the map again when one of them has changed.
     const visible = app.routes();
     if (visible !== this.last.visible) {
@@ -222,7 +231,7 @@ export class MapView {
     const use = app.picked?.routes ?? [], uk = use.length ? `${ds.rev}|${use}` : '';
     if (uk !== this.last.use) { this.last.use = uk; this.put('use', use.flatMap(i => this.whole(i))); }
 
-    if (this.last.area !== app.area) { this.last.area = app.area; this.put('area', app.area?.outline ? [{ type: 'Feature', geometry: app.area.outline, properties: {} }] : []); }
+    if (this.last.areas !== app.areas) { this.last.areas = app.areas; this.put('area', app.areas.flatMap(a => (a.on && a.area.outline ? [{ type: 'Feature', geometry: a.area.outline, properties: {} }] : []))); }
 
     const mode = modeOf({ route: app.toolMode }), idle = this.free && app.closeUp, any = (idle && !app.editing) || app.tool === 'pick', rk = app.tool === 'pick' || idle ? `${ds.rev}|${any ? '*' : mode.id}` : '';
     m.setPaintProperty('roads', 'line-color', roads(idle));

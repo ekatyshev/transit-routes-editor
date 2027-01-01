@@ -49,7 +49,7 @@ export class DemoBackend implements Backend {
     return { ...this.place, detail: 'Sample area', level: '8', bbox: b, outline: { type: 'Polygon', coordinates: [[[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]], [b[0], b[1]]]] } };
   }
   async findAreas() { return [this.area()]; }
-  async areasAt() { return { areas: [this.area()], leftHand: false }; }
+  async leftHandAt() { return false; }
   async outline() { return this.area(); }
   async full(id: number) {
     const r = this.ds.relation(id);

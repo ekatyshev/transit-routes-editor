@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import type { App } from '../app';
-import { masterOf } from '../model/create';
+import { isEmptyLine, masterOf } from '../model/create';
 import { guessSchema, memberPoint, servedStops, stopEntries, type StopEntry } from '../model/members';
 import { hexOf } from '../model/colours';
 import { colorOf, modeOf, MODES } from '../model/modes';
@@ -15,7 +15,7 @@ import { label, languageName, shown } from './lang';
 import { Badge, count, CROSS, DOWN, icon, routeTitle, Sign, Spinner, UP, useMenu } from './parts';
 import { keyText, leaveField } from './keys';
 import { Picker, Suggest } from './Picker';
-import { Edited, onHold, PEN, RouteItem } from './RouteItem';
+import { Actions, Edited, onHold, PEN, RouteItem } from './RouteItem';
 
 const lineTitle = (m: OsmRelation) => shown(m.tags, 'name') ?? `Line ${m.tags?.ref ?? ''}`;
 /** A route_master that does not say its type is drawn like the route it belongs to. */
@@ -42,7 +42,7 @@ const TABS: Tab[] = ['stops', 'ways', 'info'];
 export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
   const [tab, setTab] = useState<Tab>(isBlank(r) ? 'info' : 'stops');
   const stops = stopEntries(app.ds, r), legs = traceRoute(app.ds, r), issues = app.issuesOf(r.id), schema = guessSchema(app.ds, r), edit = app.editing;
-  const master = masterOf(app.ds, r.id), siblings = (master?.members ?? []).filter(m => m.type === 'relation').map(m => app.ds.relation(m.ref)).filter((x): x is OsmRelation => !!x), unread = app.unreadVariants().length;
+  const master = app.onLine ? app.line : masterOf(app.ds, r.id), siblings = (master?.members ?? []).filter(m => m.type === 'relation').map(m => app.ds.relation(m.ref)).filter((x): x is OsmRelation => !!x), unread = app.unreadVariants().length;
   // A route just made opens at its number and type.
   useEffect(() => { menuOf.current(); if (isBlank(r)) setTab('info'); }, [r.id]);
   useEffect(() => { if (app.member !== null) setTab(stops.some(s => s.index === app.member) ? 'stops' : legs.some(l => l.index === app.member) ? 'ways' : tab); }, [app.member]);
@@ -57,6 +57,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
     <nav aria-label="This line">
       <div className={'item whole' + (app.onLine ? ' on' : '')} onMouseEnter={() => app.set({ hover: siblings.map(s => s.id) })} onMouseLeave={() => app.set({ hover: null })}>
         <button aria-current={app.onLine || undefined} data-tip="Properties of the whole line (route_master)" onClick={() => app.showLine()}><span className="t">Whole line</span></button>
+        <Actions app={app} link={master.id} name={lineTitle(master)} />
         <small>{count(siblings.length + unread, 'variant')}</small>
         {app.ds.edits.has('r' + master.id) && <Edited />}
       </div>
@@ -79,8 +80,9 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
         {nav}
       </header>
       {mode ?? <div className="tools">{start}{others(master.id)}</div>}
-      {app.editMode && !differ && <div className="tools"><button disabled={!uneven.length} data-tip={uneven.length ? 'Compare the tags of the line with those of its variants' : 'The shared tags are the same on the whole line'} onClick={() => app.set({ dialog: { kind: 'sync', master: master.id } })}>Sync tags with variants</button></div>}
+      {app.editMode && !differ && !isEmptyLine(master) && <div className="tools"><button disabled={!uneven.length} data-tip={uneven.length ? 'Compare the tags of the line with those of its variants' : 'The shared tags are the same on the whole line'} onClick={() => app.set({ dialog: { kind: 'sync', master: master.id } })}>Sync tags with variants</button></div>}
       {differ}
+      {isEmptyLine(master) && <ul className="issues"><li className="problem"><Sign of="error" /><span className="text"><b>Line without routes</b></span>{app.editMode && <><button onClick={() => app.newRoute(undefined, master.id)}>Add a route</button><button onClick={() => app.deleteLine(master.id)}>Delete the line</button></>}</li></ul>}
       <div className="scroll line-tags">
         {app.editMode ? <TagEditor key={master.id + app.lang} whole lang={app.lang} tags={master.tags ?? {}} onSave={t => app.changeTags(master.id, t)} suggest={t => app.suggestLineName(t)} /> : <TagView whole tags={master.tags ?? {}} />}
       </div>

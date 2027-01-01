@@ -1,10 +1,11 @@
 import { afterPath, isSettled, offerPath, offerStops, shapeOf, whereNew, whereRoads, withStops, type Offer, type PathOffer, type Shape, type StopChange } from './model/suggest';
 import { applyTagOp, type TagOp } from './model/bulk';
 import { lineLength, project } from './model/geo';
+import { covers, ESRI_LAYER, INDEX_URL, readIndex, sampleTile, within as inOutline, type Layer } from './model/layers';
 import { buildFlow, Driver, type Choice } from './model/drive';
 import { applyStep, planStep, seatOf, type Stand, type Step } from './model/lay';
 import { cancelReroute, endReroute, findJoin, isRest, joinCuts, keptStand, joinOld, oldLegs, rerouted, restOf, standOf, startReroute, stepOnto, type Join } from './model/reroute';
-import { applyV2, autoName, createMaster, createOpposite, duplicateRoute, isOneDirection, masterOf, matchOpposite, normaliseV2, planV2, removeRelation, type Match } from './model/create';
+import { applyV2, autoName, createMaster, createOpposite, duplicateRoute, isEmptyLine, isLine, isOneDirection, masterOf, matchOpposite, normaliseV2, planV2, removeRelation, type Match } from './model/create';
 import { classify, pathIndexes, isPlatformTags, isStopTags, memberName, memberPoint, servedStops, stopEntries } from './model/members';
 import { colorOf, isRoute, modeOf, MODES } from './model/modes';
 import { deleteStop, shapeNodes } from './model/stops';
@@ -19,6 +20,7 @@ import { apiBlockers, fixSafe, validateRoute, worst, type Issue } from './model/
 import { finishSignIn, inOwnTab, leaveToSignIn, signedFetch, signIn, signOut, whoAmI, type User } from './osm/auth';
 import { canSave, DEFAULT_OVERPASS, OLD_OVERPASS, SERVERS, SMALL, HttpError, LiveBackend, LostAnswer, loadNeighbours, loadParents, prepareSplit, SandboxBackend, type Area, type Backend, type Settings, type Target, type Wanted } from './osm/backend';
 import { Dataset, type Edits, type Tx } from './osm/dataset';
+import { linkTo, type Link } from './osm/link';
 import { rebase, resolve, type Conflict } from './osm/merge';
 import { commitUpload, toOsc } from './osm/osc';
 import { keyOf, type BBox, type Key, type LonLat, type Member, type OsmElement, type OsmNode, type OsmRelation, type OsmWay, type Tags } from './osm/types';
@@ -41,12 +43,14 @@ const FAR = { live: 10, demo: 10, sandbox: 12 }, BY_ITSELF = { live: 13, demo: 1
 interface Laid { stand: Stand; len: number; step: unknown }
 export interface Drive { route: number; start: { at: LonLat; way?: number; node?: number } | null; laid: Laid[]; undone: Laid[]; choices: Choice[]; busy: boolean; reroute?: boolean }
 export type Dialog =
-  | { kind: 'save' } | { kind: 'settings' } | { kind: 'keys' } | { kind: 'bulk' }
+  | { kind: 'save' } | { kind: 'settings' } | { kind: 'about' } | { kind: 'keys' } | { kind: 'bulk' }
   | { kind: 'opposite'; route: number; matches: Match[] }
   | { kind: 'segment'; route: number }
   | { kind: 'sync'; master: number }
   | { kind: 'split'; roads: { way: number; loop: boolean; name: string; uses: string; unsure: { id: number; rule: string }[]; cuts: { at: LonLat; cross: string }[] }[]; turns: boolean; answer: (ok: boolean) => void }
   | { kind: 'conflicts'; list: Conflict[] };
+/** An administrative unit whose routes are listed. `ids` are those found in it, once it is `done`. Switched off it keeps them, but they are not listed. */
+export interface Chosen { area: Area; on: boolean; state: 'waiting' | 'reading' | 'done' | 'failed'; ids: number[] }
 export interface Toast { id: number; text: string; tone: 'info' | 'error'; about?: string }
 
 const ANY = '*'; // roads of every kind are loaded
@@ -83,11 +87,55 @@ export class App {
   private inPanel: boolean | null = null;
   /** The stop whose name is being edited, and whether it was just made. */
   stopEdit: { type: OsmElement['type']; id: number; at: LonLat; made?: boolean } | null = null;
-  area: Area | null = null;
+  /** Units chosen in the search. While there are any, only their routes are listed, and those added by hand with the button on the map. */
+  areas: Chosen[] = [];
   leftHand = false;
-  /** Satellite imagery under the routes, in place of the OSM map. */
-  imagery = store.get<boolean>('imagery') ?? false;
-  setImagery(on: boolean) { this.imagery = on; store.set('imagery', on); this.emit(); }
+  /** What lies under the routes, null for the OSM map. */
+  layer: Layer | null = store.get<Layer>('layer') ?? (store.get<boolean>('imagery') ? ESRI_LAYER : null);
+  /** The last background that covers the whole world, and the last one that was not the OSM map. */
+  private world: Layer | null = this.layer?.area ? store.get<Layer>('world') : this.layer;
+  private lastLayer = this.layer ?? ESRI_LAYER;
+  /** The menu of backgrounds, and the index it is made from: read when the menu is first opened. */
+  layersOpen = false;
+  layers: Layer[] | 'reading' | 'failed' | null = null;
+  /** The layer whose server is being tried. */
+  trying: string | null = null;
+  get centre(): LonLat { const { bbox: b } = this.view(); return [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]; }
+  async readLayers() {
+    if (this.layers && this.layers !== 'failed') return;
+    this.layers = 'reading'; this.emit();
+    try { const r = await fetch(INDEX_URL); if (!r.ok) throw new Error(); this.layers = readIndex(await r.json()); } catch { this.layers = 'failed'; }
+    this.emit();
+  }
+  private putLayer(l: Layer | null) {
+    this.layer = l; this.trying = null; if (l) this.lastLayer = l;
+    if (!l?.area) { this.world = l; store.set('world', l); }
+    store.set('layer', l); store.set('imagery', null);
+    this.emit();
+  }
+  /** Some servers do not let other websites show their pictures, so one picture is asked for first. */
+  async setLayer(l: Layer | null) {
+    this.retry('layer');
+    if (!l || l.id === ESRI_LAYER.id) return this.putLayer(l);
+    this.trying = l.id; this.emit();
+    let why = '';
+    try {
+      const r = await fetch(sampleTile(l, this.centre, this.view().zoom + 1), { signal: AbortSignal.timeout(15000), referrerPolicy: 'strict-origin-when-cross-origin' });
+      if (!r.ok || !/^image\//.test(r.headers.get('content-type') ?? '')) why = 'Its server sent no picture for this place';
+    } catch (e) { why = (e as Error).name === 'TimeoutError' ? 'Its server did not answer in time' : 'Its server cannot be reached, or does not let other websites show its pictures'; }
+    if (this.trying !== l.id) return; // another one was chosen meanwhile
+    if (why) { this.trying = null; return this.say(`${l.name} cannot be shown. ${why}`, 'error', 'layer'); }
+    this.putLayer(l);
+  }
+  /** The background to switch to with the key: the OSM map, or from there the last other one. */
+  get otherLayer(): Layer | null { return this.layer ? null : covers(this.lastLayer, this.centre) ? this.lastLayer : ESRI_LAYER; }
+  /** A local layer has nothing to show outside its area. */
+  leaveLayer() {
+    if (!this.layer || covers(this.layer, this.centre)) return;
+    const was = this.layer.name;
+    this.putLayer(this.world);
+    this.say(`${was} does not cover this place. Back to ${this.layer?.name ?? 'the OSM map'}`);
+  }
   /** Language of the names shown, '' for the local one. */
   lang = '';
   selected: number | null = null;
@@ -155,11 +203,15 @@ export class App {
   private toastId = 0;
   private lastChangeset: string | null = null;
 
-  constructor(demo?: Backend) {
+  constructor(demo?: Backend, private link: Link = {}) {
     const saved = store.get<Partial<Settings>>('settings');
     const d = defaults().clientId, own = saved?.clientId;
     // An ID left empty in Settings must not hide the one built into the site.
     this.settings = { ...defaults(), ...saved, clientId: { live: own?.live || d.live, sandbox: own?.sandbox || d.sandbox } };
+    if (!demo && link.server && link.server !== this.settings.server) {
+      this.settings.server = link.server; store.set('settings', this.settings);
+      setTimeout(() => this.say(`This link is for ${link.server === 'sandbox' ? 'the practice server' : 'OpenStreetMap'}, so the editor was switched to it. The server can be changed in Settings`));
+    }
     if (OLD_OVERPASS.some(o => o.join() === this.settings.overpass.join())) this.settings.overpass = DEFAULT_OVERPASS;
     setNameRules(() => this.settings.names ?? this.areaRules());
     this.setLanguage(store.get<string>('lang') ?? '');
@@ -168,9 +220,9 @@ export class App {
   private useBackend(b?: Backend) {
     this.backend = b ?? (this.settings.server === 'sandbox' ? new SandboxBackend(this.settings) : new LiveBackend(this.settings));
     this.ds = new Dataset();
-    this.listed = []; this.selected = null; this.onLine = false; this.member = null; this.chosen = new Set(); this.checked.clear(); this.area = null; this.roadsHave = []; this.stopsHave = []; this.routesHave = []; this.full = null; this.driver = null; this.picked = null; this.drive = null; this.splitting = null; this.quiet?.abort(); this.issues.clear(); this.unjudged.clear(); this.loadedView = null; this.views = []; this.askedUses.clear(); this.finding = null; this.declined = ''; this.tool = 'none'; this.settling = this.filling = this.filled = null;
+    this.listed = []; this.selected = null; this.onLine = false; this.member = null; this.chosen = new Set(); this.checked.clear(); this.areas = []; this.viewIds = []; this.emptied = []; this.roadsHave = []; this.stopsHave = []; this.routesHave = []; this.full = null; this.driver = null; this.picked = null; this.drive = null; this.splitting = null; this.quiet?.abort(); this.issues.clear(); this.unjudged.clear(); this.loadedView = null; this.views = []; this.askedUses.clear(); this.finding = null; this.declined = ''; this.tool = 'none'; this.settling = this.filling = this.filled = null;
     if (this.backend.name !== 'demo') {
-      this.restoreDraft();
+      this.restoreDraft(); this.readEmptied();
       const back = finishSignIn(this.settings), then = store.get<{ save: boolean }>('back');
       store.set('back', null);
       if (back) {
@@ -183,7 +235,7 @@ export class App {
   subscribe = (f: () => void) => { this.subs.add(f); return () => { this.subs.delete(f); }; };
   snapshot = () => this.version;
   emit() { this.follow(); this.version++; this.subs.forEach(f => f()); }
-  set(p: Partial<Pick<App, 'query' | 'onlyIssues' | 'leftHand' | 'member' | 'chosen' | 'hover' | 'dialog' | 'stopEdit' | 'picked'>>) { Object.assign(this, p); if (p.member != null) this.onLine = false; this.emit(); }
+  set(p: Partial<Pick<App, 'query' | 'onlyIssues' | 'leftHand' | 'member' | 'chosen' | 'hover' | 'dialog' | 'stopEdit' | 'picked' | 'layersOpen'>>) { Object.assign(this, p); if (p.member != null) this.onLine = false; this.emit(); }
 
   /** `about` names the action that failed, so that the note goes away once that is tried again. */
   say(text: string, tone: Toast['tone'] = 'info', about?: string) {
@@ -214,12 +266,13 @@ export class App {
       }
       return undefined;
     }
-    finally { if (this.abort === a) { this.busy = null; this.drawing = false; this.abort = null; if (this.tool === 'none') setTimeout(() => { if (this.tool === 'none') { this.readStreets(); this.fetchHere(); } }); } this.emit(); }
+    finally { if (this.abort === a) { this.busy = null; this.drawing = false; this.abort = null; if (this.areas.some(x => x.state === 'waiting')) setTimeout(() => { if (!this.busy) this.readAreas(); }); if (this.tool === 'none') setTimeout(() => { if (this.tool === 'none') { this.readStreets(); this.fetchHere(); } }); } this.emit(); }
   }
   /** Stops what the badge on the map is about: work under way, routes about to be fetched, or streets being read. */
   cancel() {
     if (!this.busy && !this.waiting) { this.quiet?.abort(); this.quiet = null; this.reading = false; return this.emit(); }
     clearTimeout(this.still);
+    if (this.areas.some(a => a.state === 'reading')) this.areas = this.areas.map(a => (a.state === 'done' ? a : { ...a, state: 'failed' }));
     this.halfDrawn = false; if (this.finding || this.waiting) this.declined = this.view().bbox.join(); this.waiting = false; this.abort?.abort(); this.busy = null; this.emit();
   }
 
@@ -244,14 +297,12 @@ export class App {
     if (this.modes.has(id) && !this.busy && this.undrawn().length) this.job('Drawing routes', s => this.draw(s), 'routes');
   }
   async loadView() {
-    const { bbox } = this.view();
-    this.area = null;
-    await this.readView(bbox);
+    await this.readView(this.view().bbox);
   }
   /** The last view that held too much to be read at once. */
   private full: { bbox: BBox; zoom: number } | null = null;
   private async readView(bbox: BBox, quiet = false) {
-    this.area = null; this.finding = bbox; this.auto = quiet; const errors = this.errors, { zoom } = this.view();
+    this.finding = bbox; this.auto = quiet; const errors = this.errors, { zoom } = this.view();
     const ok = await this.loadRoutes({ bbox }, 'Fetching routes', quiet);
     if (this.finding === bbox) this.auto = false; // what is started by hand next has to say why it failed
     if (this.finding === bbox) { this.finding = null; if (!ok && this.errors > errors) this.declined = this.view().bbox.join(); }
@@ -263,21 +314,20 @@ export class App {
    * `have`, they are all here already.
    */
   get fetching(): 'far' | 'ask' | 'soon' | 'have' {
-    const { bbox: v, zoom } = this.view(), a = this.area?.bbox;
-    if (!this.area && this.loadedView && within(this.loadedView, v)) return 'have';
+    const { bbox: v, zoom } = this.view();
+    if ((this.loadedView && within(this.loadedView, v)) || this.inAreas(v)) return 'have';
     if (zoom <= FAR[this.backend.name]) return 'far';
     // That much data is no better from the same height or higher. Closer up, or somewhere else, it may be.
     const f = this.full?.bbox, mid = (b: BBox): BBox => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
     if (f && zoom < this.full!.zoom + 0.3 && (within(f, mid(v)) || within(v, mid(f)))) return 'far';
-    // Around a chosen administrative unit the list stays that of the unit until asked otherwise.
-    const inArea = this.area && (!a || (a[0] < v[2] && a[2] > v[0] && a[1] < v[3] && a[3] > v[1]));
-    return zoom < BY_ITSELF[this.backend.name] || inArea || this.declined === v.join() ? 'ask' : 'soon';
+    // With administrative units chosen the list stays that of the units until asked otherwise.
+    return zoom < BY_ITSELF[this.backend.name] || this.areas.length || this.declined === v.join() ? 'ask' : 'soon';
   }
   /** After each move of the map: fetch the routes here if that goes by itself, a moment after the map has stopped. */
   fetchHere() {
     clearTimeout(this.still);
     if (this.asking) return;
-    const was = this.waiting, { bbox: v } = this.view(), known = this.fetching === 'soon' || this.fetching === 'ask' ? !this.area && this.views.find(x => within(x.bbox, v)) : undefined;
+    const was = this.waiting, { bbox: v } = this.view(), known = this.fetching === 'soon' || this.fetching === 'ask' ? !this.areas.length && this.views.find(x => within(x.bbox, v)) : undefined;
     this.waiting = false;
     if (known) { this.loadedView = known.bbox; this.show(known.ids); this.halfDrawn = this.undrawn().length > 0; this.emit(); }
     if (this.halfDrawn && !this.busy && this.tool === 'none') return void this.job('Drawing routes', s => this.draw(s), 'routes');
@@ -293,30 +343,89 @@ export class App {
     }
     if (was !== this.waiting) this.emit();
   }
-  /** List these routes, and keep those that are edited, ticked or open. */
-  private show(ids: number[]) {
-    const edited = [...this.ds.edits].flatMap(([, e]) => (e?.type === 'relation' && isRoute(e.tags) ? [e.id] : []));
-    this.listed = [...new Set([...ids, ...edited, ...this.checked, ...(this.selected === null ? [] : [this.selected])])];
+  /** Routes of the view, or those added to the chosen units with the button on the map. */
+  private viewIds: number[] = [];
+  private show(ids: number[]) { this.viewIds = this.areas.length ? [...new Set([...this.viewIds, ...ids])] : ids; this.compose(); }
+  /** List the routes of the units and of the view, and keep those that are edited, ticked or open. */
+  private compose() {
+    const edited = [...this.ds.edits].flatMap(([, e]) => (e?.type === 'relation' && isRoute(e.tags) ? [e.id] : [])), open = this.selected !== null && !isLine(this.route) ? [this.selected] : [];
+    this.listed = [...new Set([...this.areas.flatMap(a => (a.on ? a.ids : [])), ...this.viewIds, ...edited, ...this.checked, ...open])];
   }
-  async loadArea(a: Area) {
-    this.area = a; this.loadedView = null;
+  private changeArea(id: number, by: Partial<Chosen>) { this.areas = this.areas.map(a => (a.area.id === id ? { ...a, ...by } : a)); }
+  /** Lists all routes of a unit, until it is switched off or removed. */
+  addArea(a: Area) {
+    const old = this.areas.find(x => x.area.id === a.id);
     if (a.bbox) this.flyTo(a.bbox);
+    if (old) { if (!old.on) this.toggleArea(a.id); if (old.state === 'failed') this.changeArea(a.id, { state: 'waiting' }); }
+    else {
+      // The list becomes that of the unit, once its routes are here.
+      if (!this.areas.length) this.viewIds = [];
+      this.loadedView = null;
+      this.areas = [...this.areas, { area: a, on: true, state: 'waiting', ids: [] }];
+      if (!a.outline) this.backend.outline(a.id, new AbortController().signal).then(o => { if (o && this.areas.some(x => x.area.id === a.id)) { this.changeArea(a.id, { area: { ...a, bbox: o.bbox, outline: o.outline } }); this.emit(); } }).catch(() => {});
+      if (a.bbox) this.backend.leftHandAt([(a.bbox[0] + a.bbox[2]) / 2, (a.bbox[1] + a.bbox[3]) / 2], new AbortController().signal).then(l => { if (l !== null && l !== this.leftHand) { this.leftHand = l; this.emit(); } }).catch(() => {});
+    }
+    // Drawing can wait until all units are listed.
+    if (this.drawing) this.abort?.abort();
     this.emit();
-    if (!a.outline) this.backend.outline(a.id, new AbortController().signal).then(o => { if (o && this.area?.id === a.id) { this.area = { ...a, bbox: o.bbox, outline: o.outline }; if (o.bbox) this.flyTo(o.bbox); this.emit(); } }).catch(() => {});
-    await this.loadRoutes({ area: a.id }, `Finding routes in ${a.name}`);
+    return this.readAreas();
   }
-  clearArea() { this.area = null; this.emit(); }
+  private readingAreas = false;
+  /** One unit after the other. What was interrupted by something else goes on after that. */
+  private async readAreas() {
+    if (this.readingAreas) return;
+    this.readingAreas = true;
+    for (let a; (a = this.areas.find(x => x.state === 'waiting')); ) {
+      const { id, name } = a.area, errors = this.errors;
+      this.changeArea(id, { state: 'reading' });
+      await this.loadRoutes({ area: id }, `Finding routes in ${name}`);
+      if (this.areas.find(x => x.area.id === id)?.state !== 'reading') continue;
+      this.changeArea(id, { state: this.errors > errors ? 'failed' : 'waiting' });
+      if (this.errors === errors) break;
+    }
+    this.readingAreas = false; this.emit();
+  }
+  /** Ticks go with the routes that leave the list, so that nothing out of sight is edited. */
+  private relist(was: Chosen) {
+    const stay = new Set([...this.areas.flatMap(a => (a.on ? a.ids : [])), ...this.viewIds]), gone = was.ids.filter(i => !stay.has(i) && !this.ds.edits.has('r' + i));
+    if (gone.some(i => this.checked.has(i))) { const c = new Set(this.checked); gone.forEach(i => c.delete(i)); this.checked = c; }
+    this.compose(); this.halfDrawn ||= this.undrawn().length > 0;
+    this.emit(); this.fetchHere();
+  }
+  toggleArea(id: number) {
+    const a = this.areas.find(x => x.area.id === id);
+    if (a) { this.changeArea(id, { on: !a.on }); this.relist(a); }
+  }
+  removeArea(id: number) {
+    const a = this.areas.find(x => x.area.id === id);
+    if (!a) return;
+    this.areas = this.areas.filter(x => x !== a);
+    if (a.state === 'reading') this.abort?.abort();
+    this.relist(a);
+  }
+  /** Whether the whole view lies in units whose routes are listed. Looked at point by point, which is close enough. */
+  private inAreas(v: BBox): boolean {
+    const rings = this.areas.filter(a => a.on && a.state === 'done' && a.area.outline).map(a => { const g = a.area.outline as { type: string; coordinates: any }; return (g.type === 'Polygon' ? [g.coordinates[0]] : g.coordinates.map((c: any) => c[0])) as LonLat[][]; });
+    return rings.length > 0 && [0, 1, 2, 3, 4].every(i => [0, 1, 2, 3, 4].every(k => rings.some(r => inOutline([v[0] + (v[2] - v[0]) * i / 4, v[1] + (v[3] - v[1]) * k / 4], r))));
+  }
+  /** Something in the filter menu hides routes. */
+  get filtered() { return this.onlyIssues || this.modes.size < MODES.length || this.areas.some(a => !a.on); }
+  clearFilters() {
+    this.onlyIssues = false; this.modes = new Set(MODES.map(m => m.id)); this.areas = this.areas.map(a => ({ ...a, on: true }));
+    this.compose(); this.halfDrawn ||= this.undrawn().length > 0; this.emit(); this.fetchHere();
+  }
   private async loadRoutes(t: Target, label: string, quiet = false): Promise<boolean> {
     return !!(await this.job(label, async signal => {
       // Every type is asked for, so that the filter can offer those that exist here.
       const els = await this.backend.routes(t, MODES.map(m => m.id), signal);
       this.ds.load(els, 'overpass');
       const ids = els.filter(e => e.type === 'relation' && e.tags?.type === 'route').map(e => e.id);
-      this.show(ids);
+      if ('area' in t) { this.changeArea(t.area, { state: 'done', ids }); this.compose(); } else this.show(ids);
       if ('bbox' in t) { this.loadedView = t.bbox; this.views = [{ bbox: t.bbox, ids }, ...this.views].slice(0, 20); }
       this.emit();
-      if (!ids.length) { if (!quiet) this.say('No routes here'); return true; }
-      this.halfDrawn = true;
+      if (!ids.length && !quiet) this.say('area' in t ? `No routes in ${this.areas.find(a => a.area.id === t.area)?.area.name ?? 'this area'}` : 'No routes here');
+      this.halfDrawn = this.undrawn().length > 0;
+      if (!this.halfDrawn || this.areas.some(a => a.state === 'waiting')) return true;
       await this.draw(signal);
       return true;
     }, 'routes'));
@@ -342,13 +451,78 @@ export class App {
       try { await draw; } catch (e) { if (signal.aborted) throw e; this.say('The routes are listed, but not all could be drawn in full. Open a route to read it from OSM', 'error', 'routes'); return; }
     }
   }
-  findAreas(q: string) { return this.job('Searching areas', s => this.backend.findAreas(q, s)); }
-  async areasHere() {
-    const { bbox: b } = this.view();
-    const r = await this.job('Looking up areas here', s => this.backend.areasAt([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], s));
-    if (r?.leftHand !== undefined && r.leftHand !== null) this.leftHand = r.leftHand;
-    this.emit();
-    return r?.areas;
+  /** Units by that name, or undefined when they could not be looked up. Beside everything else, so that units being read go on. */
+  async findAreas(q: string): Promise<Area[] | undefined> {
+    this.retry('areas');
+    try { return await this.backend.findAreas(q, AbortSignal.timeout(30000)); }
+    catch (e) { this.say(`The place could not be looked up. ${(e as Error).name === 'TimeoutError' ? 'The search did not answer' : (e as Error).message}`, 'error', 'areas'); return undefined; }
+  }
+
+  // ---- Lines without routes --------------------------------------------------
+  /** Lines saved without routes from this browser. They have no place on the map, so nothing else would find them again. */
+  private emptied: number[] = [];
+  private putEmptied(ids: number[]) { this.emptied = ids; if (this.backend.name !== 'demo') store.set('empty:' + this.backend.name, ids.length ? ids : null); }
+  private async readEmptied() {
+    const ids = store.get<number[]>('empty:' + this.backend.name) ?? [], ds = this.ds;
+    if (!ids.length) return;
+    try { const got = await this.backend.current({ relations: ids }); if (ds !== this.ds) return; ds.load(got, 'api'); } catch { return; }
+    this.keepEmptied(ids); this.emit();
+  }
+  /** These lines are as saved in OSM now. Those without routes are remembered, the rest forgotten. */
+  private keepEmptied(ids: number[]) { this.putEmptied([...new Set([...this.emptied, ...ids])].filter(i => isEmptyLine(this.ds.base.get('r' + i) as OsmRelation | undefined) && this.ds.base.get('r' + i)!.visible !== false)); }
+  private empties = { rev: -1, ds: null as Dataset | null, of: null as unknown, list: [] as OsmRelation[] };
+  emptyLines(): OsmRelation[] {
+    if (this.empties.rev !== this.ds.rev || this.empties.ds !== this.ds || this.empties.of !== this.emptied) {
+      const ids = new Set([...this.emptied, ...[...this.ds.edits.values()].flatMap(e => (e?.type === 'relation' ? [e.id] : []))]);
+      this.empties = { rev: this.ds.rev, ds: this.ds, of: this.emptied, list: [...ids].map(i => this.ds.relation(i)).filter((r): r is OsmRelation => isEmptyLine(r)) };
+    }
+    return this.empties.list;
+  }
+  /** Those that pass the filter. Being without routes is a problem, so “Only with problems” keeps them. */
+  emptyRows(): OsmRelation[] { return this.emptyLines().filter(r => this.shows(r) && this.matches(r.tags)); }
+
+  // ---- Links -----------------------------------------------------------------
+  /** A link that opens a route or line in the editor. None for what is not in OSM yet, or where the page has no address of its own. */
+  linkTo(id: number): string | null { return id < 0 || env.VITE_DEMO === '1' ? null : linkTo(location.origin + location.pathname, id, this.backend.name); }
+  async copyLink(id: number) {
+    const url = this.linkTo(id);
+    if (!url) return;
+    try { await navigator.clipboard.writeText(url); }
+    catch {
+      // Without https the browser has no clipboard for pages.
+      const t = document.createElement('textarea'); t.value = url; t.style.cssText = 'position:fixed;opacity:0'; document.body.append(t); t.select();
+      const ok = document.execCommand('copy'); t.remove();
+      if (!ok) return this.say(`The link could not be copied: ${url}`, 'error');
+    }
+    this.say('Link copied');
+  }
+  /** Opens what the address of the page asked for, for viewing. Called once the map is there. */
+  async openLink() {
+    const id = this.link.relation, ds = this.ds;
+    this.link = {};
+    if (!id) return;
+    await this.restoring;
+    const found = await this.job('Opening the route of the link', async () => {
+      const where = this.backend.name === 'sandbox' ? 'on the practice server' : 'in OpenStreetMap';
+      let got;
+      try { got = await this.backend.current({ relations: [id] }); } catch (e) { if (!(e instanceof HttpError && e.status === 404)) throw e; }
+      const r = got?.find(e => e.type === 'relation' && e.id === id) as OsmRelation | undefined;
+      if (!r) throw new Error(`There is no relation ${id} ${where}`);
+      if (r.visible === false) throw new Error(`Relation ${id} has been deleted ${where}`);
+      if (r.tags?.type !== 'route' && !isLine(r)) throw new Error(`Relation ${id} is not a route`);
+      ds.load(got!, 'api');
+      const variants = isLine(r) ? r.members.filter(m => m.type === 'relation').map(m => m.ref) : [];
+      if (variants.length) ds.load(await this.backend.current({ relations: variants }), 'api');
+      const first = isLine(r) ? variants.find(i => ds.relation(i)) : id;
+      if (first !== undefined) { ds.load(await this.backend.full(first), 'api'); ds.load(await this.backend.parents('relation', first), 'api'); }
+      return { first, line: isLine(r) };
+    }, 'link');
+    if (!found || ds !== this.ds) return;
+    if (found.first === undefined) { this.keepEmptied([id]); return this.open(id); }
+    this.viewIds = [...this.viewIds, found.first]; this.compose();
+    const opened = this.open(found.first, true);
+    if (found.line) this.showLine();
+    await opened;
   }
 
   private rows: { of: unknown[]; list: OsmRelation[] } | null = null;
@@ -358,11 +532,14 @@ export class App {
     if (!this.rows || this.rows.of.some((x, i) => x !== of[i])) this.rows = { of, list: this.findRows() };
     return this.rows.list;
   }
+  private matches(t?: Tags, line?: Tags) {
+    const words = this.query.trim().toLowerCase().split(/\s+/).filter(Boolean), s = words.length ? searchText(t, line) : '';
+    return words.every(w => s.includes(w));
+  }
   private findRows(): OsmRelation[] {
-    const q = this.query.trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean);
     return this.listed.map(i => this.ds.relation(i)).filter((r): r is OsmRelation => !!r)
       .filter(r => this.shows(r))
-      .filter(r => { if (!words.length) return true; const s = searchText(r.tags, masterOf(this.ds, r.id)?.tags); return words.every(w => s.includes(w)); })
+      .filter(r => this.matches(r.tags, masterOf(this.ds, r.id)?.tags))
       .filter(r => !this.onlyIssues || this.seenIssues(r.id).length > 0)
       .sort((a, b) => BY_NUMBER.compare(a.tags?.ref ?? '\uffff', b.tags?.ref ?? '\uffff') || BY_NUMBER.compare(a.tags?.name ?? '', b.tags?.name ?? ''));
   }
@@ -414,7 +591,8 @@ export class App {
   get editing() { return this.editMode && !this.onLine; }
   /** The panel shows the route_master of the open route. */
   onLine = false;
-  get line(): OsmRelation | undefined { return this.selected === null ? undefined : masterOf(this.ds, this.selected); }
+  /** A line without routes stands for itself. */
+  get line(): OsmRelation | undefined { return this.selected === null ? undefined : isLine(this.route) ? this.route : masterOf(this.ds, this.selected); }
   /** Look at the whole line. View or edit mode stays as it is. */
   async showLine() {
     const m = this.line, ds = this.ds;
@@ -445,7 +623,8 @@ export class App {
     if (!this.mayEdit) edit = false;
     if (id !== this.selected) this.dropBlank();
     if (edit) this.editId = id; else if (this.editId !== id) this.editId = null;
-    this.selected = id; this.member = null; this.chosen = new Set(); this.hover = null; this.onLine = false; this.stopEdit = null;
+    this.selected = id; this.member = null; this.chosen = new Set(); this.hover = null; this.onLine = id !== null && isLine(this.ds.relation(id)); this.stopEdit = null;
+    if (id !== null && !this.onLine && this.areas.length) this.list([id]);
     if (['pick', 'drive', 'split', 'loop'].includes(this.tool) || id === null) this.leaveTool();
     this.picked = null;
     if (id === null) return this.emit();
@@ -478,7 +657,7 @@ export class App {
   }
   /** Members of the line of the open route that are not known yet, such as variants outside the view. */
   unreadVariants(): number[] {
-    const m = this.selected === null ? undefined : masterOf(this.ds, this.selected);
+    const m = this.line;
     return (m?.members ?? []).filter(x => x.type === 'relation' && x.ref > 0 && !this.ds.base.has('r' + x.ref) && !this.ds.edits.has('r' + x.ref)).map(x => x.ref);
   }
   /** Reads their names only, without holding anything up; opening one reads the rest. */
@@ -520,17 +699,10 @@ export class App {
       return true;
     }));
   }
-  /** Everything that contains a route: its line, and lines, networks or collections around that. */
+  /** Everything that contains a route or a line. */
   private async readParents(id: number): Promise<boolean> {
     return !!(await this.job('Checking which relations contain this route', async () => {
-      const seen = new Set<number>(), todo = [id];
-      for (let i; (i = todo.pop()) !== undefined; ) {
-        if (seen.has(i)) continue;
-        seen.add(i);
-        if (i > 0) this.ds.load(await this.backend.parents('relation', i), 'api');
-        // An empty line is deleted along with its last route, so what contains it matters as well.
-        todo.push(...this.ds.parents('relation', i).filter(p => p.tags?.type === 'route_master').map(p => p.id));
-      }
+      if (id > 0) this.ds.load(await this.backend.parents('relation', id), 'api');
       return true;
     }));
   }
@@ -544,12 +716,17 @@ export class App {
     try {
       // While a route is being rerouted, its old shape is still to be decided about.
       const out = this.ds.change(label, tx => { const x = fn(tx); if (!rerouted(tx.ds).length) whole = undoSplits(tx, before); return x; }, join);
-      if (this.imagery) store.set('imagery-used', true);
+      if (this.layer) store.set('imagery-used', [...new Set([...this.layersUsed, this.layer.name])]);
       if (whole.length) { this.member = null; this.say(`${whole.length === 1 ? wholeRoad(whole[0].tags) : `${whole.length} roads are`} whole again, because no route uses only a part`); }
       this.clampSelection(); this.replan(); this.saveDraft(); this.emit(); return out; }
     catch (e) { this.say((e as Error).message, 'error', 'edit'); return undefined; }
   }
+  /** Backgrounds that were shown while something was changed. It was only one before, and kept as true. */
+  private get layersUsed(): string[] { const u = store.get<string[] | true>('imagery-used'); return u === true ? [ESRI_LAYER.name] : u ?? []; }
   private clampSelection() {
+    // Undo gave an empty line its route back.
+    const line = this.route, v = isLine(line) ? line!.members.find(m => m.type === 'relation' && isRoute(this.ds.relation(m.ref)?.tags)) : undefined;
+    if (v) { if (this.editId === this.selected) this.editId = v.ref; this.selected = v.ref; this.onLine = true; }
     if (this.selected !== null && !this.ds.relation(this.selected)) { this.selected = null; this.leaveTool(); }
     if (!this.line) this.onLine = false;
     // Undo went back to before the start of rerouting.
@@ -668,7 +845,8 @@ export class App {
     } catch { if (!a.signal.aborted) this.quietFail = Date.now(); } // the tools report failures; this is only a convenience
     finally { if (this.quiet === a) { this.quiet = null; this.reading = false; this.emit(); } }
   }
-  private list(ids: number[]) { this.listed = [...new Set([...this.listed, ...ids])]; }
+  /** While units are chosen, what else is met on the map stays out of the list, unless it is edited or open. */
+  private list(ids: number[]) { this.listed = [...new Set([...this.listed, ...(this.areas.length ? ids.filter(i => i === this.selected || this.ds.edits.has('r' + i)) : ids)])]; }
 
   // ---- Starting from the map, laying a route from the keyboard --------------
   /** A new route starting here has to suit the road or track that was clicked. */
@@ -920,7 +1098,7 @@ export class App {
   async downloadMembers(quiet = false): Promise<boolean> {
     const r = this.route;
     if (!r) return false;
-    if (quiet && this.allRead(r.id)) return true;
+    if (isEmptyLine(r) || (quiet && this.allRead(r.id))) return true;
     const ok = await this.job(`Downloading ${r.members.length} members`, async () => {
       if (this.filling === r.id) await this.filled?.catch(() => {});
       if (!quiet || !this.allRead(r.id)) await this.readAll(r.id, !quiet);
@@ -954,14 +1132,20 @@ export class App {
   /**
    * Start a new route and open it for editing at once. With a stop or road to start from, its way is laid from
    * there by keyboard. The number, type and the rest are filled in in the panel, whenever that suits.
+   * With `line` it becomes a route of that line, and has its number and type.
    */
-  async newRoute(from?: { type: OsmElement['type']; id: number; at: LonLat }) {
+  async newRoute(from?: { type: OsmElement['type']; id: number; at: LonLat }, line?: number) {
     if (!this.mayEdit) return;
     if (from) this.suit(from.type, from.id); else this.startMode = 'bus';
     const t = from && this.ds.get(keyOf(from.type, from.id))?.tags;
     const stop: Member | null = !from || (from.type === 'way' && !isPlatformTags(t)) ? null : { type: from.type, ref: from.id, role: isStopTags(t) && !isPlatformTags(t) ? 'stop' : 'platform' };
     this.dropBlank();
-    const id = await this.edit([], BLANK, tx => tx.create({ type: 'relation', tags: { type: 'route', route: this.startMode, 'public_transport:version': '2', ...(stop && t?.name && { from: t.name }) }, members: stop ? [stop] : [] }));
+    const id = await this.edit(line === undefined ? [] : [line], BLANK, tx => {
+      const m = line === undefined ? undefined : tx.ds.relation(line)?.tags, same = Object.fromEntries(['ref', 'colour', 'operator', 'network'].flatMap(k => (m?.[k] ? [[k, m[k]]] : [])));
+      const id = tx.create({ type: 'relation', tags: { type: 'route', route: m?.route_master ?? this.startMode, 'public_transport:version': '2', ...same, ...(stop && t?.name && { from: t.name }) }, members: stop ? [stop] : [] });
+      if (line !== undefined) tx.members(line, ms => [...ms, { type: 'relation', ref: id, role: '' }]);
+      return id;
+    });
     if (id === undefined) return;
     this.list([id]);
     await this.open(id, false, true);
@@ -1492,9 +1676,21 @@ export class App {
   async deleteRoute() {
     const id = this.selected!;
     if (!(await this.refresh([id])) || !(await this.readParents(id))) return;
+    const line = masterOf(this.ds, id)?.id;
     if (await this.edit([id], 'Delete route', tx => { removeRelation(tx, id); return true; }) === undefined) return;
-    this.say(`Route marked for deletion${this.canSave ? '. Nothing changes in OSM until you save' : ''}`);
+    const left = line !== undefined && isEmptyLine(this.ds.relation(line));
+    // The old route may be wrong for certain while the new one is not clear yet, so what happens to the line is decided apart.
+    if (left) await this.open(line, false, true);
+    this.say(`Route marked for deletion${left ? '. Its line has no routes now. It stays, unless you delete it too' : this.canSave ? '. Nothing changes in OSM until you save' : ''}`);
   }
+  /** Only for a line without routes. */
+  async deleteLine(id: number) {
+    if (!(await this.refresh([id])) || !(await this.readParents(id)) || !isEmptyLine(this.ds.relation(id))) return;
+    if (await this.edit([id], 'Delete line', tx => { removeRelation(tx, id); return true; }) === undefined) return;
+    this.say(`Line marked for deletion${this.canSave ? '. Nothing changes in OSM until you save' : ''}`);
+  }
+  /** What is ticked, in lines as the list shows them. A route without a line counts as one. */
+  get checkedLines(): number { return new Set([...this.checked].map(i => masterOf(this.ds, i)?.id ?? i)).size; }
   newMaster(ids: number[]) { return this.edit(ids, 'Create route_master', tx => createMaster(tx, ids)); }
 
   // ---- Many routes at once -------------------------------------------------
@@ -1553,6 +1749,8 @@ export class App {
     if (this.backend.name === 'demo') return;
     store.set('draft:' + this.backend.name, this.ds.edits.size ? { edits: [...this.ds.edits], origins: [...this.ds.origins], splits: [...this.ds.splitSeen] } : null);
   }
+  /** Unsaved changes of the last visit are being read. */
+  private restoring: Promise<unknown> | null = null;
   private restoreDraft() {
     const d = store.get<{ edits: [string, OsmElement | null][]; origins: [string, OsmElement][]; splits?: [number, Record<number, number>][] }>('draft:' + this.backend.name);
     if (!d?.edits?.length) return;
@@ -1563,13 +1761,13 @@ export class App {
     this.ds.reserveIds(); this.ds.geoRev++; this.ds.touch();
     const rel = d.edits.flatMap(([, e]) => (e?.type === 'relation' && (isRoute(e.tags) || isRest(e)) ? [e as OsmRelation] : []));
     this.listed = rel.filter(r => !isRest(r)).map(r => r.id);
-    setTimeout(() => this.job('Restoring your unsaved changes', async () => {
+    this.restoring = new Promise(f => setTimeout(f)).then(() => this.job('Restoring your unsaved changes', async () => {
       const ways = [...new Set(rel.flatMap(r => r.members.filter(m => m.type === 'way' && m.ref > 0).map(m => m.ref)))];
       const nodes = rel.flatMap(r => r.members.filter(m => m.type === 'node' && m.ref > 0).map(m => m.ref));
       this.ds.load(await this.backend.current({ ways }), 'api');
       this.ds.load(await this.backend.current({ nodes: [...nodes, ...ways.flatMap(w => this.ds.way(w)?.nodes ?? [])] }), 'api');
       this.say(`Restored ${this.changes} unsaved changes`);
-    }), 0);
+    }));
   }
   discardAll() { this.ds.change('Discard all changes', tx => { tx.ds.edits = new Map(); }); this.clampSelection(); this.suits(); this.saveDraft(); this.dialog = null; this.say('All changes discarded. Undo brings them back'); }
   blockers() { return [...this.ds.edits].flatMap(([k, e]) => (e ? apiBlockers(e).map(text => ({ key: k, text, name: e.tags?.name ?? e.tags?.ref ?? k })) : [])); }
@@ -1620,7 +1818,7 @@ export class App {
     const keys = [...this.ds.edits.keys()], old = (t: string) => keys.filter(k => k[0] === t).map(k => Number(k.slice(1))).filter(i => i > 0);
     this.ds.forgetEdits(); this.askedUses.clear(); this.suited = null; this.leaveTool(); this.saveDraft();
     this.dialog = null; this.lastChangeset = String(u.changeset);
-    try { this.ds.load(await this.backend.current({ nodes: old('n'), ways: old('w'), relations: old('r') }), 'api'); } catch { /* read again when they are opened or fetched */ }
+    try { this.ds.load(await this.backend.current({ nodes: old('n'), ways: old('w'), relations: old('r') }), 'api'); this.keepEmptied(old('r')); } catch { /* read again when they are opened or fetched */ }
     this.listed = this.listed.filter(i => this.ds.relation(i)); this.checked = new Set([...this.checked].filter(i => this.ds.relation(i)));
     this.clampSelection(); if (this.selected === null) this.editId = null;
     this.views = []; this.loadedView = null;
@@ -1651,12 +1849,14 @@ export class App {
       if (!this.changes) { this.dialog = null; this.clampSelection(); this.say('Nothing is left to save: someone else has already made the same changes'); return null; }
       this.busy = 'Saving to OSM'; this.emit();
       if (this.backend instanceof DemoBackend) return this.backend.accept(this.ds.edits);
-      return this.backend.upload(c => toOsc(this.ds, c), { created_by: 'TREdi 0.1', comment, source, imagery_used: store.get('imagery-used') ? 'Esri World Imagery' : '', locale: navigator.language }, signedFetch(this.settings))
+      return this.backend.upload(c => toOsc(this.ds, c), { created_by: 'TREdi 0.1', comment, source, imagery_used: this.layersUsed.join(';'), locale: navigator.language }, signedFetch(this.settings))
         .catch(e => { if (e instanceof LostAnswer) this.unsure = { changeset: e.changeset, mark: this.mark() }; throw e instanceof HttpError && e.status === 401 ? new Error('Your sign-in has expired. Sign in again; your changes are kept') : e instanceof HttpError && e.status === 409 ? new Error('Someone changed the same data just now. Press Save again to merge') : e; });
     });
     if (!result) return;
     for (const [k, e] of this.ds.edits) { this.askedUses.delete(k); for (const x of [e, this.ds.base.get(k)]) if (x?.type === 'relation') for (const m of x.members) this.askedUses.delete(keyOf(m.type, m.ref)); }
+    const mine = [...this.ds.edits.keys()].filter(k => k[0] === 'r').map(k => Number(k.slice(1)));
     const ids = commitUpload(this.ds, result.rows), real = (i: number) => ids.get('r' + i) ?? i;
+    this.keepEmptied(mine.map(real)); this.viewIds = [...new Set([...this.viewIds, ...this.listed.filter(i => i < 0).map(real)])];
     this.listed = this.listed.map(real).filter(i => this.ds.relation(i));
     this.checked = new Set([...this.checked].map(real));
     if (this.editId !== null) this.editId = real(this.editId);

@@ -64,6 +64,9 @@ export function createOpposite(tx: Tx, r: OsmRelation, matches: Match[]): number
   return id;
 }
 
+export const isLine = (r?: OsmRelation) => r?.tags?.type === 'route_master';
+/** A line that no route belongs to. */
+export const isEmptyLine = (r?: OsmRelation) => isLine(r) && !r!.members.some(m => m.type === 'relation');
 export const masterOf = (ds: Dataset, id: number) => ds.parents('relation', id).find(p => p.tags?.type === 'route_master');
 const MASTER_KEYS = ['ref', 'operator', 'network', 'colour', 'network:wikidata', 'operator:wikidata', 'network:short'];
 /** Put a route next to its sibling under one route_master, making the master when there is none. */
@@ -79,15 +82,13 @@ export function createMaster(tx: Tx, ids: number[]): number {
   tags.name = lineName(t);
   return tx.create({ type: 'relation', tags, members: ids.map(ref => ({ type: 'relation', ref, role: '' })) });
 }
-/** Delete a relation and take it out of everything that contains it, as OSM refuses it otherwise. A line left without routes goes too. All parents must be loaded. */
+/** Delete a relation and take it out of everything that contains it, as OSM refuses it otherwise. A line left without routes stays, unless it was never saved. All parents must be loaded. */
 export function removeRelation(tx: Tx, id: number) {
   const parents = tx.ds.parents('relation', id).map(p => p.id);
   tx.remove('relation', id);
   for (const i of parents) {
-    const p = tx.ds.relation(i); // as it is now: deleting a line may just have changed or removed it
-    if (!p) continue;
-    const rest = p.members.filter(m => !(m.type === 'relation' && m.ref === id));
-    if (!rest.length && p.tags?.type === 'route_master') removeRelation(tx, p.id); else tx.members(p.id, () => rest);
+    const p = tx.ds.relation(i)!, rest = p.members.filter(m => !(m.type === 'relation' && m.ref === id));
+    if (!rest.length && i < 0 && isLine(p)) removeRelation(tx, i); else tx.members(i, () => rest);
   }
 }
 export function duplicateRoute(tx: Tx, r: OsmRelation): number {

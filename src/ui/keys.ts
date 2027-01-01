@@ -12,8 +12,8 @@ export const keyText = (key: string) => (MAC ? key.replace('Ctrl', '⌘').replac
 /** What the window with all hotkeys shows. */
 export const HOTKEYS: [group: string, keys: [key: string, name: string][]][] = [
   ['Anywhere', [
-    ['/', 'Filter routes'], ['T', 'Route types'], ['S', 'Show routes in this area'], ['Shift + N', 'Create new route'], ['N', 'Pick a stop or road on the map'], ['Shift + E', 'Edit the ticked routes'],
-    ['Ctrl + Z', 'Undo'], ['Ctrl + Shift + Z', 'Redo'], ['Ctrl + Enter', 'Review changes'], ['L', 'Language of names'], ['I', 'Satellite imagery'], ['Ctrl + ,', 'Settings'], ['Esc', 'One step back, or close'], ['?', 'This list'],
+    ['/', 'Filter routes'], ['T', 'Filters'], ['S', 'Show routes in this area'], ['Shift + N', 'Create new route'], ['N', 'Pick a stop or road on the map'], ['Shift + E', 'Edit the ticked routes'],
+    ['Ctrl + Z', 'Undo'], ['Ctrl + Shift + Z', 'Redo'], ['Ctrl + Enter', 'Review changes'], ['L', 'Language of names'], ['I', 'Switch between the map and imagery'], ['Ctrl + ,', 'Settings'], ['Esc', 'One step back, or close'], ['?', 'This list'],
   ]],
   ['With a route open', [
     ['Ctrl + E', 'Edit'], ['Ctrl + S', 'Done'], ['[', 'Previous tab'], [']', 'Next tab'], ['Z', 'Zoom to the route'], ['O', 'Create the opposite direction'], ['D', 'Duplicate as a new variant'],
@@ -47,12 +47,13 @@ export function press(app: App, e: KeyboardEvent): boolean {
   const el = [...(menu ?? document).querySelectorAll<HTMLButtonElement | HTMLInputElement>('[data-key]')].find(x => x.dataset.key === key && !x.disabled && !x.closest('[inert]') && x.getClientRects().length > 0);
   const open = !menu && app.route && !app.rest && !app.onLine && app.mayEdit;
   const f = el ? () => (el instanceof HTMLInputElement ? (el.focus(), el.select()) : el.click())
-    : menu ? undefined
+    : menu && !(key === 'I' && app.layersOpen) ? undefined
     : key === '?' ? () => app.set({ dialog: { kind: 'keys' } })
     : key === '/' && (app.tool === 'pick' || app.picked) ? () => { // the list lies under what was picked
       app.tool === 'pick' ? app.setTool('none') : app.unpick();
       setTimeout(() => document.querySelector<HTMLInputElement>('.search input')?.focus(), 50);
     }
+    : key === 'I' && app.backend.name !== 'demo' ? () => app.setLayer(app.otherLayer)
     : key === 'Z' && app.route ? () => app.zoomTo(app.selected!)
     : key === 'O' && open ? () => app.planOpposite()
     : key === 'D' && open ? () => app.duplicate()

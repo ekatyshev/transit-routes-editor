@@ -1,6 +1,6 @@
 import type { Dataset, Tx } from '../osm/dataset';
 import { keyOf, type OsmElement, type OsmRelation, type Tags } from '../osm/types';
-import { autoName, createMaster, masterOf } from './create';
+import { autoName, createMaster, isEmptyLine, isLine, masterOf } from './create';
 import { canonicalRole, classify, guessSchema, isCircular, servedStops } from './members';
 import { FALLBACK, modeOf } from './modes';
 import { countGaps, planTurn, repairOrder, stopPositions, stopsFirst } from './paths';
@@ -44,6 +44,8 @@ export function validateRoute(ds: Dataset, r: OsmRelation): Issue[] {
   const cls = r.members.map(m => classify(ds, m));
   const at = (f: (i: number) => boolean) => r.members.flatMap((_, i) => (f(i) ? [i] : []));
   for (const b of apiBlockers(r)) out.push({ code: 'api', severity: 'blocker', title: b });
+  // What is checked below is about the stops and ways of a route. The line is deleted elsewhere, as what contains it has to be read first.
+  if (isLine(r)) { if (isEmptyLine(r)) out.push({ code: 'empty', severity: 'problem', title: 'Line without routes' }); return out; }
 
   // Members
   const gone = at(i => ds.isDeleted(keyOf(r.members[i].type, r.members[i].ref)));

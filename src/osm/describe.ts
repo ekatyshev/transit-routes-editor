@@ -63,6 +63,8 @@ function write(ds: Dataset, room: number): string {
   for (const [w, rs] of [...groups].sort((a, b) => b[1].length - a[1].length || Number(b[0].startsWith('path')) - Number(a[0].startsWith('path')))) out.push(`update ${w} of ${name(rs)}`);
   if (gone.length) out.push(`delete ${name(gone)}`);
   const newMasters = s.created.filter(e => e.tags?.type === 'route_master').length, stops = s.created.filter(e => e.type === 'node').length;
+  const goneMasters = s.deleted.filter(e => e.tags?.type === 'route_master').length;
+  if (goneMasters) out.push(`delete ${many(goneMasters, 'route_master')}`);
   if (newMasters) out.push(`add ${many(newMasters, 'route_master')}`);
   if (masters && !out.length) out.push(`update ${many(masters, 'route_master')}`);
   if (stops) out.push(`add ${many(stops, 'stop')}`);

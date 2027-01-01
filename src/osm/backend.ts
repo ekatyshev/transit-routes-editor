@@ -53,7 +53,8 @@ export interface Backend {
   /** Stops near a line, which may cross a whole city. */
   stopsAlong(line: LonLat[], signal: AbortSignal): Promise<Incoming[]>;
   findAreas(q: string, signal: AbortSignal): Promise<Area[]>;
-  areasAt(p: LonLat, signal: AbortSignal): Promise<{ areas: Area[]; leftHand: boolean | null }>;
+  /** Whether traffic keeps left at a place, or null when that is not known. */
+  leftHandAt(p: LonLat, signal: AbortSignal): Promise<boolean | null>;
   outline(id: number, signal: AbortSignal): Promise<Area | null>;
   /** Current versions straight from the OSM database. */
   full(relation: number): Promise<Incoming[]>;
@@ -227,16 +228,10 @@ export class LiveBackend implements Backend {
     const j = r.ok ? await r.json() : [];
     return j[0] ? toArea(j[0]) : null;
   }
-  async areasAt(p: LonLat, signal: AbortSignal) {
-    const j = await this.overpass(`[out:json][timeout:25];is_in(${p[1].toFixed(6)},${p[0].toFixed(6)})->.a;(area.a["boundary"="administrative"];area.a["driving_side"];);out tags;`, signal);
-    const els = j.elements as { id: number; tags: Record<string, string> }[];
-    const side = els.find(e => e.tags.driving_side)?.tags.driving_side;
-    return {
-      areas: els.filter(e => e.id >= 3600000000 && e.tags.boundary === 'administrative' && Number(e.tags.admin_level) >= 3)
-        .map(e => ({ id: e.id - 3600000000, name: e.tags.name ?? e.tags['name:en'] ?? '?', detail: e.tags['name:en'] ?? '', level: e.tags.admin_level }))
-        .sort((a, b) => Number(a.level) - Number(b.level)),
-      leftHand: side ? side === 'left' : null,
-    };
+  async leftHandAt(p: LonLat, signal: AbortSignal) {
+    const j = await this.overpass(`[out:json][timeout:25];is_in(${p[1].toFixed(6)},${p[0].toFixed(6)})->.a;area.a["driving_side"];out tags;`, signal);
+    const side = (j.elements as { tags: Record<string, string> }[])[0]?.tags.driving_side;
+    return side ? side === 'left' : null;
   }
 
   async full(id: number) { return (await this.get(`/relation/${id}/full.json`)).elements as Incoming[]; }
@@ -290,7 +285,7 @@ export class SandboxBackend extends LiveBackend {
   override async roads(b: BBox, _m: string, signal: AbortSignal) { return this.map(b, signal); }
   override async roadsAlong(line: LonLat[], _m: string, signal: AbortSignal) { return this.mapAlong(line, signal); }
   override async stopsAlong(line: LonLat[], signal: AbortSignal) { return this.mapAlong(line, signal); }
-  override async areasAt() { return { areas: [], leftHand: null }; }
+  override async leftHandAt() { return null; }
 }
 
 /**

@@ -17,6 +17,7 @@ import { HOTKEYS, keyText } from './keys';
 import { Alert, count, Key, Modal, routeTitle } from './parts';
 import { Field, Picker, Suggest } from './Picker';
 import { RouteLabel } from './RouteItem';
+import { About } from './About';
 import { SettingsForm } from './Settings';
 
 export function Dialogs({ app }: { app: App }) {
@@ -25,6 +26,7 @@ export function Dialogs({ app }: { app: App }) {
   switch (d.kind) {
     case 'save': return <Save app={app} close={close} />;
     case 'settings': return <SettingsForm app={app} close={close} />;
+    case 'about': return <About close={close} />;
     case 'keys': return <Keys close={close} />;
     case 'bulk': return <Bulk app={app} close={close} />;
     case 'opposite': return <Opposite app={app} d={d} close={close} />;
@@ -161,7 +163,7 @@ function Bulk({ app, close }: { app: App; close: () => void }) {
   const alone = ids.filter(i => !app.ds.parents('relation', i).some(p => p.tags?.type === 'route_master'));
   const canLine = ids.length > 1 && alone.length === ids.length, [tab, setTab] = useState<'tags' | 'fixes' | 'line'>('tags'), now = tab === 'line' && !canLine ? 'tags' : tab;
   return (
-    <Modal wide title={`Edit ${count(ids.length, 'route')}`} onClose={close} foot={<><button onClick={close}>Cancel</button>
+    <Modal wide title={`Edit ${app.checkedLines === ids.length ? count(ids.length, 'route') : `${count(app.checkedLines, 'line')}, ${count(ids.length, 'variant')}`}`} onClose={close} foot={<><button onClick={close}>Cancel</button>
       {now === 'tags' ? <button className="main" disabled={!prev.length} onClick={() => app.bulkTags(op)}>Change {count(prev.length, 'route')}</button>
         : now === 'fixes' ? <button className="main" disabled={![...on].some(c => fixes.has(c))} onClick={() => app.applyBulkFixes(on)}>Apply fixes</button>
           : <button className="main" onClick={() => { app.newMaster(ids); close(); }}>Create route_master</button>}</>}>

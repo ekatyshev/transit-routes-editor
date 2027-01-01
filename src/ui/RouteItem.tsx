@@ -13,12 +13,15 @@ export const RouteLabel = ({ r, plain }: { r: OsmRelation; plain?: boolean }) =>
 </>;
 
 export const PEN = icon('M4 16l.8-3.400L13.200 4.200a1.700 1.700 0 0 1 2.600 2.600L7.400 15.200zM11.800 5.600l2.600 2.600');
-/** Buttons that show while a row is pointed at. */
-export const Actions = ({ app, id, name }: { app: App; id: number; name: string }) => (
-  app.mayEdit && <span className="hover-acts">
-    <button data-tip="Edit" aria-label={`Edit ${name}`} onClick={() => app.open(id, true, true)}>{PEN}</button>
-  </span>
-);
+const LINK = icon('M8.500 11.500l3-3M9.500 6l1.700-1.700a3.200 3.200 0 0 1 4.500 4.500L14 10.500M10.500 14l-1.700 1.700a3.200 3.200 0 0 1-4.500-4.500L6 9.500');
+/** Buttons that show while a row is pointed at. `link` is the relation a link opens, `edit` the route to change. */
+export const Actions = ({ app, edit, link, name }: { app: App; edit?: number; link: number; name: string }) => {
+  const pen = edit !== undefined && app.mayEdit, chain = app.linkTo(link) !== null;
+  return (pen || chain) && <span className="hover-acts">
+    {chain && <button data-tip="Copy link" aria-label={`Copy link to ${name}`} onClick={() => app.copyLink(link)}>{LINK}</button>}
+    {pen && <button data-tip="Edit" aria-label={`Edit ${name}`} onClick={() => app.open(edit, true, true)}>{PEN}</button>}
+  </span>;
+};
 /** On a touch screen, where nothing can be pointed at, a long press ticks the row. */
 export function onHold(f: () => void) {
   let timer = 0, held = false;
@@ -41,7 +44,7 @@ function Flag({ app, r, inPanel }: { app: App; r: OsmRelation; inPanel?: boolean
   </>;
 }
 
-/** A route to open: one line, highlighted on the map while pointed at. With `check` it can be ticked, with `actions` it has buttons, and `plain` leaves out the badge where the panel already shows it. */
+/** A route to open: one line, highlighted on the map while pointed at. With `check` it can be ticked, with `actions` it can be edited from here, and `plain` leaves out the badge where the panel already shows it. */
 export function RouteItem({ app, r, onOpen, check, actions, plain }: { plain?: boolean; app: App; r: OsmRelation; onOpen: () => void; check?: string; actions?: boolean }) {
   const hold = useRef(onHold(() => app.toggleCheck(r.id)));
   if (!app.mayEdit) check = undefined; // routes are ticked to be edited
@@ -49,7 +52,7 @@ export function RouteItem({ app, r, onOpen, check, actions, plain }: { plain?: b
     <div className={'item' + (app.selected === r.id && !app.onLine ? ' on' : '')} onMouseEnter={() => app.set({ hover: r.id })} onMouseLeave={() => app.set({ hover: null })} {...(check && hold.current)}>
       {check && <input type="checkbox" aria-label={check} checked={app.checked.has(r.id)} onChange={() => app.toggleCheck(r.id)} />}
       <button aria-current={(app.selected === r.id && !app.onLine) || undefined} onClick={onOpen}><RouteLabel r={r} plain={plain} /></button>
-      {actions && <Actions app={app} id={r.id} name={routeTitle(r)} />}
+      <Actions app={app} edit={actions ? r.id : undefined} link={r.id} name={routeTitle(r)} />
       <Flag app={app} r={r} inPanel={plain} />
       {app.ds.edits.has('r' + r.id) && <Edited />}
     </div>

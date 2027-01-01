@@ -93,10 +93,34 @@ describe('deleting and copying a route', () => {
     expect([3, 4, 5, 6].map(i => show(a.ds, i))).toEqual(['r2', 'r2', '', 'r2']);
     expect(a.ds.relation(1)).toBeUndefined(); expect(left(a)).toEqual([]);
   });
-  it('an empty line goes too, and out of what contains it', async () => {
+  it('a line left without routes stays with its problem, and is deleted only on request', async () => {
     const a = await start(Rel(3, 'r1', line), Rel(4, 'r3 r1 r2', { type: 'network' }));
     await bulk(a); await a.deleteRoute();
-    expect(a.ds.relation(3)).toBeUndefined(); expect(show(a.ds, 4)).toBe('r2'); expect(left(a)).toEqual([]);
+    expect(show(a.ds, 3)).toBe(''); expect(show(a.ds, 4)).toBe('r3 r2'); expect(left(a)).toEqual([]);
+    expect(a.selected).toBe(3); expect(a.onLine).toBe(true); expect(a.line?.id).toBe(3); expect(a.editing).toBe(false);
+    expect(a.emptyRows().map(r => r.id)).toEqual([3]); expect(a.listed).not.toContain(3); expect(a.issuesOf(3).map(i => i.code)).toEqual(['empty']);
+    a.undo(); expect(a.emptyRows()).toEqual([]); expect(a.selected).toBe(1); expect(a.onLine).toBe(true); a.redo();
+    expect(a.emptyRows().map(r => r.id)).toEqual([3]);
+    await a.open(3, false, true); await a.deleteLine(3);
+    expect(a.ds.relation(3)).toBeUndefined(); expect(show(a.ds, 4)).toBe('r2'); expect(a.selected).toBeNull(); expect(a.emptyRows()).toEqual([]); expect(left(a)).toEqual([]);
+  });
+  it('an empty line is found after saving, and takes a new route with its number and type', async () => {
+    const a = await start(Rel(3, 'r1', { ...line, route_master: 'tram', ref: '7', operator: 'O' }));
+    await a.open(1, false, true); await a.deleteRoute(); await a.save('c', '');
+    expect(a.ds.edits.size).toBe(0); expect(a.emptyRows().map(r => r.id)).toEqual([3]);
+    await a.newRoute(undefined, 3); const id = a.selected!;
+    expect(a.route!.tags).toMatchObject({ type: 'route', route: 'tram', ref: '7', operator: 'O' }); expect(show(a.ds, 3)).toBe(`r${id}`); expect(a.emptyRows()).toEqual([]);
+    await a.open(null); expect(a.ds.edits.size).toBe(0); expect(a.emptyRows().map(r => r.id)).toEqual([3]); // left blank, so it was never made
+  });
+  it('a line that was never saved goes with its last route, and one with routes cannot be deleted', async () => {
+    const a = await start(Rel(3, 'r2', line));
+    await a.open(1, false, true); const m = (await a.newMaster([1]))!; await a.deleteRoute();
+    expect(a.ds.relation(m)).toBeUndefined(); expect(a.emptyRows()).toEqual([]);
+    await a.deleteLine(3); expect(show(a.ds, 3)).toBe('r2');
+  });
+  it('counts ticked lines, not variants', async () => {
+    const a = await start(Rel(3, 'r1 r2', line), Rel(7, 'w1'));
+    a.checkAll([1, 2]); expect(a.checkedLines).toBe(1); a.checkAll([1, 2, 7]); expect(a.checkedLines).toBe(2); a.checkAll([7]); expect(a.checkedLines).toBe(1);
   });
   it('does nothing when the relations around it cannot be read', async () => {
     const a = await start(Rel(3, 'r1 r2', line));

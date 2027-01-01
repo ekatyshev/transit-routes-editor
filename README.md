@@ -47,7 +47,9 @@ ONLY="laid by keyboard" npm run e2e     # one step of it, by a part of its name
 
 ## Clicking on the map
 
-From zoom 13 routes are fetched by themselves a moment after the map stops (15 on the practice server, which returns everything in the view). Where a view holds too much for one answer, the editor asks to zoom in until it is seen from closer up or left. Further out, up to zoom 10 (12), "Show routes in this area" fetches them, and further out nothing is fetched for the view. Around a chosen administrative unit the list stays that of the unit.
+From zoom 13 routes are fetched by themselves a moment after the map stops (15 on the practice server, which returns everything in the view). Where a view holds too much for one answer, the editor asks to zoom in until it is seen from closer up or left. Further out, up to zoom 10 (12), "Show routes in this area" fetches them, and further out nothing is fetched for the view. 
+
+"Add" beside the search field at the top loads all routes of a city, district or region. Several can be added; each has a chip with the number of its routes. While there are any, the list holds only their routes, until "Show routes in this area" adds those of the view. The filter menu hides an area without forgetting its routes, and the cross on its chip removes it. The open route and edited routes always stay.
 
 A click on a road first asks OSM for every route that uses it. They are listed on the left, also when there is only one, and a route opens when it is chosen there.
 
@@ -68,7 +70,15 @@ A new stop is put on the map at once and asks for its name afterwards. Point at 
 
 Chevrons along the line of the open route show its direction.
 
-The button with the layers, or `I`, puts satellite imagery (Esri World Imagery, which may be used for mapping in OSM) under the routes in place of the map. If it was on while something was changed, the changeset names it.
+The button with the layers offers other backgrounds: Esri World Imagery, and those of the [Editor Layer Index](https://github.com/osmlab/editor-layer-index) that cover the middle of the map, current photos and maps first. `I` switches between the map and the last other background. The index (about 7 MB) is read when the menu is first opened. Layers that need a key, an insecure connection or another projection are left out, and the server of a layer is tried before it is shown, because some do not let other websites use their pictures. Outside its area a layer gives way to the last worldwide background. If one was on while something was changed, the changeset names it.
+
+## Links
+
+"Copy link" on a route or line gives an address that opens it for viewing: `?relation=123`, with `server=practice` for the practice server. `?server=practice` alone opens the editor on that server.
+
+## Lines without routes
+
+When the last route of a line is deleted, its `route_master` stays, marked "Line without routes", and can get a new route or be deleted. It has no place on the map, so the browser remembers the lines emptied in it and shows them in the list until then.
 
 Tags have no button to apply them: a field counts when it is left or Enter is pressed. A key that is there twice is marked, and counts once it is put right.
 
