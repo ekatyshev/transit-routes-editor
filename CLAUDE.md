@@ -2,6 +2,13 @@
 
 The look of the editor follows the EPAM UUI design system. Before you add or restyle anything visible, read [docs/uui.md](docs/uui.md): which UUI element fits which job, its measures and colours, and what the editor already has for it. Update the row there when the editor changes.
 
+The user manual is in [docs/manual](docs/manual/README.md), one page per topic. Evgeny asked on 1 January 2027 that **every change of the interface is checked against it**, and that it is updated in the same commit when that makes sense.
+
+- Read the pages that touch what you changed. Correct the text, and describe what is new where a user would look for it. A change that nobody would notice from the manual needs nothing.
+- Bold is only for words that stand in the interface, exactly as written there. `test/manual.test.ts` fails when the editor no longer has them, when a fix for a problem is not described, or when a link or picture is missing.
+- After a change in `HOTKEYS`, run `npm run manual:hotkeys`. It writes `hotkeys.md`.
+- When something in a picture looks different, take it again on the sample town: `npm run build`, `npm run preview &`, then `ONLY=name npm run manual:images`, and look at the result. `test/manual-images.mjs` has the names. Commit only the pictures that changed.
+
 ## Before a change goes live
 
 The full browser run (`npm run e2e`) takes minutes and happens once, on GitHub. It blocks publishing when it fails, and must keep doing so. Evgeny asked for this on 31 December 2026.
