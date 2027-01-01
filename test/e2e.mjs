@@ -121,6 +121,21 @@ try {
     await idle(); assert.equal(await st(() => app.selected), id); assert.ok(!(await gaps()));
     await p.waitForTimeout(900); await shot('4-route');
   });
+  await step('splits a route into its two directions, after showing both', async () => {
+    const c = await b.newContext({ viewport: { width: 1280, height: 800 } }), q = await c.newPage(); q.on('pageerror', e => errors.push(String(e))); await q.goto(url); await q.waitForFunction(() => window.app?.listed.length > 5 && !app.busy);
+    const dialog = q.locator('dialog'), cols = dialog.locator('.halves section'), names = k => cols.nth(k).locator('li span').allInnerTexts();
+    // One relation that runs along High Street and back: the two variants of line 1, one after the other.
+    await q.evaluate(async () => { const r = app.ds.parents('relation', app.listed.find(i => app.ds.relation(i).tags.ref === '1'))[0], [a, b] = r.members.map(m => app.ds.relation(m.ref)), of = (x, t) => x.members.filter(m => m.type === t); window.two = a.id; await app.open(a.id, true, true); await app.edit([a.id], 'x', tx => tx.members(a.id, () => [...of(a, 'node'), ...of(b, 'node'), ...of(a, 'way'), ...of(b, 'way')])); });
+    const open = async () => { await q.getByRole('button', { name: 'More', exact: true }).click(); await q.getByRole('button', { name: 'Split into two directions' }).click(); await cols.first().waitFor(); };
+    await open(); const [out, back] = [await names(0), await names(1)]; assert.equal(out.length, 10); assert.equal(back.length, 10); assert.deepEqual([...back].reverse(), out); if (shots) await q.screenshot({ path: `${shots}/80-directions.png` });
+    // A stop can change sides, and the turn can be somewhere else.
+    await cols.nth(0).getByRole('button', { name: /^Move/ }).nth(1).click(); assert.equal((await names(0)).length, 9); assert.equal((await names(1)).length, 11);
+    await dialog.getByRole('combobox').click(); await q.locator('.options [role=option]').nth(4).click(); assert.equal((await names(0)).length, 6); assert.equal((await names(1)).length, 15);
+    await q.setViewportSize({ width: 390, height: 800 }); if (shots) await q.screenshot({ path: `${shots}/81-directions-phone.png` }); assert.ok(await dialog.evaluate(d => d.scrollWidth <= d.clientWidth)); await q.setViewportSize({ width: 1280, height: 800 });
+    await q.keyboard.press('Escape'); await open(); const n = await q.evaluate(() => app.listed.length); await dialog.getByRole('button', { name: 'Split', exact: true }).click(); await q.waitForFunction(n => app.listed.length === n + 1, n);
+    assert.deepEqual(await q.evaluate(() => [app.selected === two, ...[two, app.listed.at(-1)].flatMap(i => { const r = app.ds.relation(i); return [r.members.filter(m => m.type === 'node').length, app.issuesOf(i).filter(x => x.severity !== 'maybe').length]; })]), [true, 10, 0, 10, 0]); if (shots) await q.screenshot({ path: `${shots}/82-directions-done.png` });
+    await q.keyboard.press('Control+z'); assert.equal(await q.evaluate(() => app.ds.relation(two).members.filter(m => m.type === 'node').length), 20); await c.close();
+  });
   await step('converts a PTv1 route to PTv2', async () => {
     await p.locator('.rows .item', { hasText: 'Bus 7' }).locator('> button').click(); await idle(); await edit(); const n = await st(() => app.listed.length);
     await shot('5a-v1'); await p.getByRole('button', { name: 'Convert to PTv2', exact: true }).click(); await idle();

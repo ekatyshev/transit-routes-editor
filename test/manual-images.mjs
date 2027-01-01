@@ -55,6 +55,10 @@ const draw = async (h, name, k) => {
 /** Press a key, and agree to a split if that is asked. */
 const press = async (h, key) => { await h.q.keyboard.press(key); await h.q.waitForTimeout(900); const ok = h.button('Split and continue'); if (await ok.isVisible()) await ok.click(); await h.calm(); };
 await picture('drawing', async h => { await draw(h, 'High Street', 1.5); await press(h, '1'); await press(h, 'Space'); await h.aside(150, 0, 15.3); });
+await picture('directions', async h => {
+  await h.open('1', true); await h.q.evaluate(() => { const id = app.selected, other = app.ds.parents('relation', id)[0].members.find(m => m.ref !== id).ref, of = (i, t) => app.ds.relation(i).members.filter(m => m.type === t); return app.edit([id], 'x', tx => tx.members(id, () => [...of(id, 'node'), ...of(other, 'node'), ...of(id, 'way'), ...of(other, 'way')])); });
+  await h.button('More').click(); await h.q.getByRole('button', { name: 'Split into two directions' }).click(); await h.q.locator('.halves').waitFor(); return 'dialog';
+});
 await picture('opposite', async h => { await h.open('10', true); await h.button('More').click(); await h.q.getByRole('button', { name: 'Create the opposite direction' }).click(); await h.button(/^Create with/, false).waitFor(); return 'dialog'; });
 await picture('rerouting', async h => {
   await h.open('1'); await h.q.evaluate(() => app.setEditing(true)); await h.tab(/^Ways/); await h.q.locator('.ways .text').nth(1).click(); await h.button('Reroute from here').click(); await h.q.waitForFunction(() => app.drive?.reroute && app.drive.choices.length > 0); await h.calm();

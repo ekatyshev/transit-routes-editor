@@ -5,13 +5,14 @@ import { covers, ESRI_LAYER, INDEX_URL, readIndex, sampleTile, within as inOutli
 import { buildFlow, Driver, type Choice } from './model/drive';
 import { applyStep, planStep, seatOf, stepCuts, type Stand, type Step } from './model/lay';
 import { cancelReroute, endReroute, findJoin, isRest, joinCuts, keptStand, joinOld, oldLegs, rerouted, restOf, standOf, startReroute, stepOnto, type Join } from './model/reroute';
-import { applyV2, autoName, createMaster, createOpposite, createVariant, duplicateRoute, isEmptyLine, isLine, isOneDirection, masterOf, matchOpposite, normaliseV2, planV2, removeRelation, type Match } from './model/create';
+import { applyDirections, applyV2, autoName, createMaster, createOpposite, createVariant, duplicateRoute, isEmptyLine, isLine, isOneDirection, masterOf, matchOpposite, normaliseV2, planV2, removeRelation, type Match, type V2Plan } from './model/create';
+import { cutsOfBoth, planDirections, type Directions } from './model/directions';
 import { classify, pathIndexes, isPlatformTags, isStopTags, memberName, memberPoint, servedStops, stopEntries } from './model/members';
 import { colorOf, isRoute, modeOf, MODES } from './model/modes';
 import { deleteStop, shapeNodes } from './model/stops';
 import { syncTags, variantsOf } from './model/sync';
 import { learnRules, nameParts, PLAIN, setNameRules, type NameRule } from './model/names';
-import { applyGap, applySegment, countGaps, cutsFor, moveMember, planGap, planSegment, planTurn, realisePath, removeMembers, setPath, stopInsertIndex, wayInsertIndex, type SegmentPlan } from './model/paths';
+import { applyGap, applySegment, countGaps, cutsFor, moveMember, planGap, planSegment, planTurn, realisePath, ringCuts, removeMembers, setPath, stopInsertIndex, wayInsertIndex, type SegmentPlan } from './model/paths';
 import { Router, type Edge, type Path } from './model/router';
 import { applyLoop, armsOf, around, coordsOf, isRoundabout, lengthOf, loopDirs, placeLoop, planExit, planPart, type Arm, type LoopPlace, type LoopPlan } from './model/loops';
 import { loopCuts, piecesOf, repairLate, splitWay, undoSplits, unsureTurns } from './model/split';
@@ -19,7 +20,7 @@ import { isClosed, isRing, traceRoute, type Leg } from './model/trace';
 import { apiBlockers, fixSafe, validateRoute, worst, type Issue } from './model/validate';
 import { finishSignIn, inOwnTab, leaveToSignIn, signedFetch, signIn, signOut, whoAmI, type User } from './osm/auth';
 import { canSave, DEFAULT_OVERPASS, OLD_OVERPASS, SERVERS, SMALL, HttpError, LiveBackend, LostAnswer, loadNeighbours, loadParents, prepareSplit, SandboxBackend, type Area, type Backend, type Settings, type Target, type Wanted } from './osm/backend';
-import { Dataset, type Edits, type Tx } from './osm/dataset';
+import { Dataset, sameMembers, type Edits, type Tx } from './osm/dataset';
 import { linkTo, type Link } from './osm/link';
 import { rebase, resolve, type Conflict } from './osm/merge';
 import { commitUpload, toOsc } from './osm/osc';
@@ -46,6 +47,7 @@ export interface Drive { route: number; start: { at: LonLat; way?: number; node?
 export type Dialog =
   | { kind: 'save' } | { kind: 'settings' } | { kind: 'about' } | { kind: 'help'; keys?: boolean } | { kind: 'bulk' }
   | { kind: 'opposite'; route: number; matches: Match[] }
+  | { kind: 'directions'; route: number; plan: Directions; members: Member[] }
   | { kind: 'segment'; route: number }
   | { kind: 'sync'; master: number }
   | { kind: 'split'; roads: { way: number; loop: boolean; name: string; uses: string; unsure: { id: number; rule: string }[]; cuts: { at: LonLat; cross: string }[] }[]; turns: boolean; answer: (ok: boolean) => void }
@@ -1614,13 +1616,14 @@ export class App {
     if (pts().length < 2) return this.say('Add at least two stops first');
     if (!(await this.roadsFor(this.ds.relation(id)!, pts().map(p => p.at), 'Loading roads along the stops'))) return;
     let failed = '';
-    const path = await this.confirmSplits<Path>(() => {
+    const plan = await this.confirmSplits<{ path: Path; rings: Map<number, number[]> }>(() => {
       const p = pts(), res = this.router(this.ds.relation(id)!).through(p, this.leftHand);
       if (!('path' in res)) { failed = `No way to reach stop ${res.failedAt + 1}${p[res.failedAt].name ? ` (${p[res.failedAt].name})` : ''} by road`; return null; }
-      return { plan: res.path, cuts: cutsFor(this.ds, res.path, true) };
+      const rings = ringCuts(this.ds, res.path, { start: true, end: true }, id);
+      return { plan: { path: res.path, rings }, cuts: new Map([...cutsFor(this.ds, res.path, true), ...rings]) };
     });
-    if (!path) { if (failed) this.say(failed, 'error', 'path'); return; }
-    await this.edit([id], 'Build path from stops', tx => setPath(tx, id, path));
+    if (!plan) { if (failed) this.say(failed, 'error', 'path'); return; }
+    await this.edit([id], 'Build path from stops', tx => setPath(tx, id, plan.path, plan.rings));
     this.suits(); this.chosen = new Set(); this.emit();
   }
   /** `memberIndex` is the way that comes right after the gap. */
@@ -1639,7 +1642,7 @@ export class App {
     const plan = await this.confirmSplits(() => {
       const f = find(), p = turn() ?? planGap(this.ds, f.r, f.i, prefer => this.router(f.r, prefer)) ?? planTurn(this.ds, f.r, f.i);
       if (!p) { failed = true; return null; }
-      return { plan: p, cuts: cutsFor(this.ds, p.path, false) };
+      return { plan: p, cuts: new Map([...cutsFor(this.ds, p.path, false), ...(p.rings ?? [])]) };
     });
     if (!plan) { if (failed) this.say('No connection found along the roads. Add a road by hand, then try again', 'error', 'path'); return; }
     await this.edit([id], 'Fill gap', tx => applyGap(tx, id, plan));
@@ -1790,19 +1793,12 @@ export class App {
     const plan = await this.confirmSplits(() => {
       const p = planV2(this.ds, this.ds.relation(id)!, this.leftHand);
       if ('error' in p) { error = p.error; return null; }
-      const cuts = new Map<number, number[]>();
-      for (const path of [p.there.path, p.back.path]) for (const [w, at] of cutsFor(this.ds, path, false)) cuts.set(w, [...new Set([...(cuts.get(w) ?? []), ...at])]);
+      const cuts = cutsOfBoth(this.ds, p);
       return { plan: { p, cuts }, cuts };
     });
     if (!plan) { if (error) this.say(error, 'error', 'path'); return; }
     const res = await this.edit([id], 'Convert to PTv2', tx => {
-      let p = plan.p;
-      if (plan.cuts.size) {
-        for (const [w, at] of plan.cuts) splitWay(tx, w, at);
-        const again = planV2(tx.ds, tx.ds.relation(id)!, this.leftHand); // way ids changed, so plan on the pieces
-        if ('error' in again) throw new Error(again.error);
-        p = again;
-      }
+      const p = this.splitFor(tx, id, plan.p, plan.cuts);
       return { ids: applyV2(tx, id, p, path => realisePath(tx, path, false)), stops: p.unused, ways: p.leftWays };
     });
     if (!res) return;
@@ -1812,6 +1808,53 @@ export class App {
     const left = [n && `${n} ${n === 1 ? 'stop' : 'stops'}${names && ` (${names}${n > 3 ? '…' : ''})`}`, res.ways && `${res.ways} ${res.ways === 1 ? 'way' : 'ways'}`].filter(Boolean).join(' and ');
     this.say((res.ids[1] === null ? 'Converted to PTv2. Only one direction can be driven on these roads, so it stays one route.' : 'Converted to PTv2: one route for each direction.') + (left ? ` Left out because they fit neither direction: ${left}` : ''));
     this.emit();
+  }
+  /** Show what the two directions of the route would be. Nothing changes before `applyDirections`. */
+  async planDirections() {
+    this.retry('path');
+    const id = this.selected!;
+    if (!(await this.refresh([id])) || !(await this.downloadMembers(true)) || this.selected !== id) return;
+    const r = this.route!, plan = planDirections(this.ds, r, this.leftHand);
+    if ('error' in plan) return this.say(plan.error, 'error', 'path');
+    this.dialog = { kind: 'directions', route: id, plan, members: r.members };
+    this.emit();
+  }
+  /** `turn` is the stop where the route turns back, or null when the order of the members does not tell. The stops are as chosen in the window. */
+  async applyDirections(id: number, was: Member[], turn: number | null, there: Member[], back: Member[]) {
+    this.dialog = null; this.emit();
+    if (!(await this.refresh([id])) || !(await this.readParents(id)) || this.selected !== id) return;
+    if (!sameMembers(this.route!.members, was)) { await this.planDirections(); return this.say('Someone else has changed this route meanwhile. Check the two directions again'); }
+    let error = '';
+    const plan = turn !== null ? null : await this.confirmSplits(() => {
+      const p = planV2(this.ds, this.ds.relation(id)!, this.leftHand);
+      if ('error' in p) { error = p.error; return null; }
+      const cuts = cutsOfBoth(this.ds, p);
+      return { plan: { p, cuts }, cuts };
+    });
+    if (turn === null && !plan) { if (error) this.say(error, 'error', 'path'); return; }
+    const made = await this.edit([id], 'Split into two directions', tx => {
+      tx.tags('relation', id, ({ roundtrip: _, ...t }) => t);
+      if (!plan) {
+        const d = planDirections(tx.ds, tx.ds.relation(id)!, this.leftHand, turn!);
+        if ('error' in d) throw new Error(d.error);
+        return applyDirections(tx, id, { stops: there, ways: d.there.ways! }, () => ({ stops: back, ways: d.back.ways! }));
+      }
+      const p = this.splitFor(tx, id, plan.p, plan.cuts);
+      return applyV2(tx, id, { ...p, there: { ...p.there, stops: there }, back: { ...p.back, stops: back } }, path => realisePath(tx, path, false));
+    });
+    if (!made) return;
+    this.suits();
+    this.listed = [...this.listed, made[1]!];
+    this.say('Split into two routes, one for each direction. This is the original, and the new one is next to it in the line');
+    this.emit();
+  }
+  /** Split the roads, and plan again on the pieces, because their ids are new. */
+  private splitFor(tx: Tx, id: number, p: V2Plan, cuts: Map<number, number[]>): V2Plan {
+    if (!cuts.size) return p;
+    for (const [w, at] of cuts) splitWay(tx, w, at);
+    const again = planV2(tx.ds, tx.ds.relation(id)!, this.leftHand);
+    if ('error' in again) throw new Error(again.error);
+    return again;
   }
   async duplicate() {
     if (!(await this.refresh([this.selected!])) || !(await this.readParents(this.selected!))) return;

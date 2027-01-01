@@ -215,13 +215,18 @@ export function pathLine(ds: Dataset, p: Path): LonLat[] {
 }
 /** Turn the original into the outbound route, keeping its history, and add the return route beside it. */
 export function applyV2(tx: Tx, id: number, plan: V2Plan, realise: (p: Path) => Member[]): [number, number | null] {
-  const r = tx.ds.relation(id)!, others = r.members.filter(m => classify(tx.ds, m) === 'other');
+  const r = tx.ds.relation(id)!;
   // On these stretches passengers may board anywhere, which PTv2 keeps as a role of the way.
   const hail = new Set(r.members.filter(m => m.type === 'way' && m.role === 'hail_and_ride').map(m => m.ref));
   const ways = (p: Path) => realise(p).map(m => (hail.has(m.ref) ? { ...m, role: 'hail_and_ride' } : m));
+  return applyDirections(tx, id, { stops: plan.there.stops, ways: ways(plan.there.path) }, plan.oneWayOnly ? null : () => ({ stops: plan.back.stops, ways: ways(plan.back.path) }));
+}
+interface Direction { stops: Member[]; ways: Member[] }
+export function applyDirections(tx: Tx, id: number, there: Direction, back: (() => Direction) | null): [number, number | null] {
+  const r = tx.ds.relation(id)!, others = r.members.filter(m => classify(tx.ds, m) === 'other');
   const name = (ms: Member[], end: 0 | -1) => ms.length ? memberName(tx.ds, ms.at(end)!) : '';
   const base: Tags = { ...r.tags, type: 'route', 'public_transport:version': '2' };
-  const from = name(plan.there.stops, 0) || base.from, to = name(plan.there.stops, -1) || base.to;
+  const from = name(there.stops, 0) || base.from, to = name(there.stops, -1) || base.to;
   if (from) base.from = from;
   if (to) base.to = to;
   if (base.from && base.to) {
@@ -229,9 +234,9 @@ export function applyV2(tx: Tx, id: number, plan: V2Plan, realise: (p: Path) => 
     // A name that already says from where to where keeps its wording; any other gets the usual one.
     base.name = (p ? undefined : nameByRule(base, masterOf(tx.ds, id)?.tags?.name)) ?? (p ? p.prefix : `${base.name ?? lineName(base)}: `) + base.from + arrow + base.to;
   }
-  tx.put({ ...r, tags: base, members: stopsFirst(tx.ds, [...plan.there.stops, ...others], ways(plan.there.path)) });
-  if (plan.oneWayOnly) return [id, null];
-  const back = tx.create({ type: 'relation', tags: swapDirection(base), members: stopsFirst(tx.ds, plan.back.stops, ways(plan.back.path)) });
-  joinMaster(tx, back, id);
-  return [id, back];
+  tx.put({ ...r, tags: base, members: stopsFirst(tx.ds, [...there.stops, ...others], there.ways) });
+  if (!back) return [id, null];
+  const b = back(), other = tx.create({ type: 'relation', tags: swapDirection(base), members: stopsFirst(tx.ds, b.stops, b.ways) });
+  joinMaster(tx, other, id);
+  return [id, other];
 }

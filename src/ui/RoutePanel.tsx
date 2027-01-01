@@ -117,6 +117,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
         <button className="quiet icon" ref={menu.button} aria-label="More" data-tip="More" disabled={rerouting} aria-expanded={more} onClick={menu.toggle}>{DOTS}</button>
         {more && <div className="more" ref={menu.menu}>
           <button data-key="O" onClick={act(() => app.planOpposite())}>Create the opposite direction<Hint k="O" /></button>
+          <button disabled={!legs.length} onClick={act(() => app.planDirections())}>Split into two directions</button>
           <button data-key="D" onClick={act(() => app.duplicate())}>Duplicate as a new variant<Hint k="D" /></button>
           <button data-key="Z" onClick={act(() => app.zoomTo(r.id))}>Zoom to the route<Hint k="Z" /></button>
           {others(r.id, 'Open in')}

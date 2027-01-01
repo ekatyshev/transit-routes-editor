@@ -2,19 +2,20 @@ import { Component, lazy, Suspense, useMemo, useState, type ReactNode } from 're
 import type { App, Dialog } from '../app';
 import type { TagOp } from '../model/bulk';
 import type { Match } from '../model/create';
-import { isPlatformTags } from '../model/members';
+import { planDirections, withStop, type Directions } from '../model/directions';
+import { isPlatformTags, servedStops, type ServedStop } from '../model/members';
 import { hexOf } from '../model/colours';
 import { MODES } from '../model/modes';
 import { unevenTags, variantsOf } from '../model/sync';
-import { dist } from '../model/geo';
+import { dist, lineLength } from '../model/geo';
 import { sameMembers } from '../osm/dataset';
 import { describeChanges } from '../osm/describe';
 import { mustUnsplit } from '../osm/merge';
 import { summarise } from '../osm/osc';
-import { elKey, type OsmElement, type Tags } from '../osm/types';
+import { elKey, type Member, type OsmElement, type Tags } from '../osm/types';
 import { label } from './lang';
 import { HOTKEYS, keyText } from './keys';
-import { Alert, count, Key, Modal, routeTitle, Spinner } from './parts';
+import { Alert, count, CROSS, icon, Key, Modal, routeTitle, Spinner } from './parts';
 import { Field, Picker, Suggest } from './Picker';
 import { RouteLabel } from './RouteItem';
 import { About } from './About';
@@ -29,6 +30,7 @@ export function Dialogs({ app }: { app: App }) {
     case 'about': return <About close={close} />;
     case 'help': return <Help keys={d.keys} close={close} />;
     case 'bulk': return <Bulk app={app} close={close} />;
+    case 'directions': return <TwoDirections key={d.route} app={app} d={d} close={close} />;
     case 'opposite': return <Opposite app={app} d={d} close={close} />;
     case 'sync': return <Sync app={app} master={d.master} close={close} />;
     case 'segment': return <Segment app={app} route={d.route} close={close} />;
@@ -115,6 +117,31 @@ function Opposite({ app, d, close }: { app: App; d: Extract<Dialog, { kind: 'opp
         return <li key={i} className={m.platform ? '' : 'none'}><span>{m.stop.name || 'Unnamed stop'}</span><Picker label={`Platform for ${m.stop.name}`} value={cur} onChange={v => set(i, v)}
           options={[{ value: '', label: 'Skip' }, { value: own.type[0] + own.ref, label: 'Same platform' }, ...opts.map(o => ({ value: 'n' + o.n.id, label: `${label(o.n.tags) ?? 'Unnamed'}, ${Math.round(o.d)} m` }))]} /></li>;
       })}</ol>
+    </Modal>
+  );
+}
+
+const RIGHT = icon('M4 10h11.500M11 5.500l4.500 4.500-4.500 4.500'), LEFT = icon('M16 10H4.500M9 5.500L4.500 10 9 14.500');
+const sameStop = (a: Member, b: Member) => a.type === b.type && a.ref === b.ref;
+function TwoDirections({ app, d, close }: { app: App; d: Extract<Dialog, { kind: 'directions' }>; close: () => void }) {
+  const r = app.ds.relation(d.route)!, [plan, setPlan] = useState(d.plan), [stops, setStops] = useState([d.plan.there.stops, d.plan.back.stops]), [unused, setUnused] = useState(d.plan.unused);
+  const take = (p: Directions) => { setPlan(p); setStops([p.there.stops, p.back.stops]); setUnused(p.unused); };
+  const turnAt = (v: string) => { const p = planDirections(app.ds, r, app.leftHand, Number(v)); if (!('error' in p)) take(p); };
+  const served = (ms: Member[]) => servedStops(app.ds, { ...r, members: ms }), lines = [plan.there.line, plan.back.line];
+  const without = (ms: Member[], s: ServedStop) => ms.filter(m => !s.entries.some(e => sameStop(e.member, m))), has = (ms: Member[], s: ServedStop) => s.entries.every(e => ms.some(m => sameStop(m, e.member)));
+  const put = (s: ServedStop, to: number, from?: number) => { setStops(stops.map((ms, k) => (k === to ? (has(ms, s) ? ms : withStop(app.ds, without(ms, s), s, lines[k])) : k === from ? without(ms, s) : ms))); if (from === undefined) setUnused(without(unused, s)); };
+  const lists = stops.map(served), rest = served(unused), few = lists.some(l => l.length < 2), name = (s: ServedStop) => s.name || 'Unnamed stop';
+  return (
+    <Modal wide title="Split into two directions" onClose={close} foot={<><button onClick={close}>Cancel</button><button className="main" disabled={lists.some(l => !l.length)} onClick={() => app.applyDirections(d.route, d.members, plan.turn, stops[0], stops[1])}>Split</button></>}>
+      {plan.turn !== null && <div className="turn"><span>The route turns back at</span><Picker label="The route turns back at" value={String(plan.turn)} onChange={turnAt} options={plan.turns.map(t => ({ value: String(t.stop), label: t.name || 'Unnamed stop', detail: `stop ${t.stop + 1}` }))} /></div>}
+      {few && <Alert of="maybe">One direction has almost no stops. Maybe this route runs in one direction only.</Alert>}
+      <div className="halves">{lists.map((l, k) => <section key={k}>
+        <h4>{l.length ? `${name(l[0])} – ${name(l.at(-1)!)}` : 'No stops'}</h4>
+        <small>{k ? 'New route' : 'This route'}, {count(l.length, 'stop')}, {(lineLength(lines[k]) / 1000).toFixed(1)} km</small>
+        <ol>{l.map((s, i) => { const both = has(stops[1 - k], s); return <li key={i}><span>{name(s)}</span><button className="quiet icon" aria-label={both ? `Take ${name(s)} out of this direction` : `Move ${name(s)} to the other direction`} data-tip={both ? 'In both directions. Take it out of this one' : 'Move to the other direction'} onClick={() => put(s, 1 - k, k)}>{both ? CROSS : k ? LEFT : RIGHT}</button></li>; })}</ol>
+      </section>)}</div>
+      {rest.length > 0 && <section className="neither"><h4>Fits neither direction</h4><ul>{rest.map((s, i) => <li key={i}><span>{name(s)}</span><button onClick={() => put(s, 0)}>To this route</button><button onClick={() => put(s, 1)}>To the new route</button></li>)}</ul></section>}
+      {(rest.length > 0 || plan.leftWays > 0) && <p><small>{[rest.length > 0 && count(rest.length, 'stop'), plan.leftWays > 0 && count(plan.leftWays, 'way')].filter(Boolean).join(' and ')} will be left out of both routes.</small></p>}
     </Modal>
   );
 }

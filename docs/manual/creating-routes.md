@@ -46,11 +46,26 @@ When the route turns off partway along a road, you are asked to [split the road]
 
 ![Choosing the stops of the opposite direction](images/opposite.png)
 
+## Split into two directions
+
+Some relations hold both directions, there and back. To make two routes of one:
+
+1. Open the route, press **Edit**, open the **More** menu, and choose **Split into two directions**.
+2. TREdi shows both directions with their stops. If the route is listed in the order it runs, choose a stop under **The route turns back at**. The farthest one is chosen at first.
+3. Check the stops. The arrow next to a stop moves it to the other direction. Stops that fit neither direction are listed below, and you can add them to one of the two.
+4. Press **Split**.
+
+![Both directions before the split](images/directions.png)
+
+The route you opened becomes the first direction and keeps its history. The other one is new, and both belong to one line. **Undo** takes back the whole split.
+
 ## A copy
 
 **Duplicate as a new variant** in the same menu makes a copy of the route and opens it. The original does not change.
 
 ## Convert to PTv2
+
+This puts a route in the PTv2 form without asking about its stops. To check them first, use [**Split into two directions**](#split-into-two-directions).
 
 The **Convert to PTv2** button shows while you edit a route that does not follow PTv2 yet.
 

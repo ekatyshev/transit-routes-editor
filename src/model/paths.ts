@@ -39,11 +39,11 @@ function overLoops(ds: Dataset, path: Path): Over[] {
   return out;
 }
 /** Where closed ways must be cut for the path to use only the parts it drives. An end that is not settled yet, on the first or last road, needs no cut. */
-export function ringCuts(ds: Dataset, path: Path, open: { start: boolean; end: boolean }): Map<number, number[]> {
+export function ringCuts(ds: Dataset, path: Path, open: { start: boolean; end: boolean }, besides?: number): Map<number, number[]> {
   const cuts = new Map<number, number[]>();
   for (const o of overLoops(ds, path)) {
     if ((open.start && o.at === 0) || (open.end && o.at + o.size === path.spans.length)) continue;
-    const at = loopCuts(ds, o.way, [o.from, o.to]);
+    const at = loopCuts(ds, o.way, [o.from, o.to], besides);
     if (at.length) cuts.set(o.way, [...new Set([...(cuts.get(o.way) ?? []), ...at])].sort((a, b) => a - b));
   }
   return cuts;
@@ -77,7 +77,8 @@ export function realisePath(tx: Tx, path: Path, loose: Loose, pieces = new Map<n
   return out;
 }
 
-export interface GapPlan { path: Path; first: number; last: number }
+/** `rings`: closed ways to split, so that only the part that is driven goes into the route. */
+export interface GapPlan { path: Path; first: number; last: number; rings?: Map<number, number[]> }
 /** Connect the two sides of a gap. The ways on both sides are kept, trimmed to where the route leaves them. */
 export function planGap(ds: Dataset, r: OsmRelation, legIndex: number, makeRouter: (prefer: Set<number>) => Router): GapPlan | null {
   const legs = traceRoute(ds, r), a = legs[legIndex - 1], b = legs[legIndex];
@@ -97,10 +98,14 @@ export function planGap(ds: Dataset, r: OsmRelation, legIndex: number, makeRoute
     if (!path || !path.spans.some(s => s.way === a.way) || !path.spans.some(s => s.way === b.way)) continue;
     if (!best || path.length < best.path.length) best = { path, first: a.index, last: b.index };
   }
-  if (best) return best;
+  if (best) {
+    // A loop with nothing before or after it does not tell where the route comes on to it or leaves it.
+    const { spans } = best.path, ring = (l: Leg, s: { way: number }) => s.way === l.way && isRing(ds.way(l.way)!);
+    return { ...best, rings: ringCuts(ds, best.path, { start: alone(a, true) && ring(a, spans[0]), end: alone(b, false) && ring(b, spans[spans.length - 1]) }) };
+  }
   // The shortest connection avoids one of the neighbours: keep both whole and join their near ends.
   const link = router.between(a.nodes[a.nodes.length - 1], b.nodes[0], a.way);
-  return link && { path: link, first: a.index + 1, last: b.index - 1 };
+  return link && { path: link, first: a.index + 1, last: b.index - 1, rings: ringCuts(ds, link, { start: false, end: false }) };
 }
 /**
  * The two sides of a gap meet somewhere other than at the ends of their roads: the route turns off partway.
@@ -136,7 +141,7 @@ export function applyGap(tx: Tx, id: number, plan: GapPlan, loose: Loose = false
   const between = marks.slice(plan.first, plan.last + 1).map(i => r.members[i]).filter(m => classify(tx.ds, m) !== 'path');
   // Take the route's own members out first, so splitting does not repair a stretch that is being replaced.
   tx.put({ ...r, members: [...head, { type: 'relation', ref: 0, role: '\0hole' }, ...tail] });
-  const ms = realisePath(tx, plan.path, loose);
+  const ms = realisePath(tx, plan.path, loose, undefined, plan.rings);
   tx.members(id, cur => cur.flatMap(m => (m.role === '\0hole' ? [...between, ...ms] : [m])));
 }
 
@@ -149,9 +154,9 @@ export function appendPath(tx: Tx, id: number, path: Path, loose: Loose = false,
   if (w && isRing(w) && last?.type === 'way' && last.ref === w.id) ms.shift(); // already on this roundabout
   tx.members(id, cur => [...cur.slice(0, at), ...ms, ...cur.slice(at)]);
 }
-export function setPath(tx: Tx, id: number, path: Path) {
+export function setPath(tx: Tx, id: number, path: Path, rings?: Map<number, number[]>) {
   tx.members(id, ms => ms.filter(m => classify(tx.ds, m) !== 'path'));
-  const ways = realisePath(tx, path, true);
+  const ways = realisePath(tx, path, true, undefined, rings);
   tx.members(id, ms => stopsFirst(tx.ds, ms, ways));
 }
 export function stopsFirst(ds: Dataset, ms: Member[], ways?: Member[]): Member[] {
