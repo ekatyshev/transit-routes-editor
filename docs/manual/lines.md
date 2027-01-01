@@ -6,6 +6,16 @@ A line holds the routes that belong together, such as both directions of a bus. 
 
 Choose **Whole line** to see the tags of the line itself, or a variant to see that route. Moving between them keeps you in viewing or editing.
 
+## Add a variant
+
+Press **Create route variant** under the list of variants. The new route gets the type, number, colour, operator and network of the line, and opens for editing. Add its stops and roads as for [any new route](creating-routes.md). If you leave it before you have done anything, it goes away again.
+
+The button is also there for a route without a line. It then makes the line too, and puts both routes into it.
+
+## Delete a variant
+
+Open the variant, press **Edit**, and choose **Delete this route** in the **More** menu. The panel goes on to **Whole line**, where you can choose another variant.
+
 ## Edit a line
 
 Choose **Whole line** and press **Edit**. The fields work as for [a route](editing.md#info-tab). Stops and roads belong to the variants, so choose a variant to change them.
@@ -31,6 +41,6 @@ A tag that is set only on the line, or only on all the variants, is not reported
 
 ## A line without routes
 
-When you delete the last route of a line, the line stays, as it may get a new route. It is marked **Line without routes**. Open it, press **Edit**, and choose **Add a route** or **Delete the line**.
+When you delete the last route of a line, the line stays, as it may get a new route. It is marked **Line without routes**. Open it, press **Edit**, and choose **Create route variant** or **Delete the line**.
 
 Such a line has no place on the map. TREdi shows those that were emptied in this browser.

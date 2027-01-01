@@ -13,9 +13,9 @@ The [sample town](https://ekatyshev.github.io/tredi/?demo) is an invented place 
 - On the left is the list of routes, with the search and the filters above it.
 - In the middle is the map.
 - On the right is the panel of the route you have opened.
-- At the top are undo and redo, the button to review your changes, the settings, the language of names, and information about TREdi.
+- At the top are undo and redo, the button to review your changes, the settings, the language of names, help, and information about TREdi.
 
-Point at a button to see its name and its hotkey. `?` shows all [hotkeys](hotkeys.md).
+Point at a button to see its name and its hotkey. **Help** shows all [hotkeys](hotkeys.md), and so does `?`.
 
 On a narrow screen the map is at the top and the list below it. On a phone the panel of an open route takes the place of the list; close the route to come back.
 

@@ -4,7 +4,7 @@ import { elKey, keyOf, parseKey, type Key, type Kind, type OsmElement } from './
 
 // Control characters are not allowed in XML at all, so they are dropped.
 const x = (s: string | number) => String(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '').replace(/[&<>"'\n\r\t]/g, c => `&#${c.charCodeAt(0)};`);
-const attrs = (o: Record<string, string | number | undefined>) => Object.entries(o).filter(([, v]) => v !== undefined).map(([k, v]) => ` ${k}="${x(v!)}"`).join('');
+export const attrs = (o: Record<string, string | number | undefined>) => Object.entries(o).filter(([, v]) => v !== undefined).map(([k, v]) => ` ${k}="${x(v!)}"`).join('');
 
 function xml(e: OsmElement, changeset?: number, bare = false): string {
   const a = attrs({ id: e.id, version: e.version ?? 0, changeset, ...(e.type === 'node' ? { lat: +e.lat.toFixed(7), lon: +e.lon.toFixed(7) } : {}) });

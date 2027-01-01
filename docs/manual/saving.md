@@ -10,6 +10,8 @@ The review button at the top has the number of your changes. Press it to see eve
 
 **Discard all** drops every change. Undo brings them back.
 
+To see the changes on a map, press **View in achavi**. It downloads a file and opens achavi, a website that compares versions of the map. Drag the file on to it. The file is only for looking at, and cannot be uploaded to OpenStreetMap. The sample town does not have this link.
+
 If something would be refused by OpenStreetMap, it is named at the top and has to be fixed first. A route that is still [being rerouted](rerouting.md) has to be finished before you can review.
 
 ## On the real map: download the changes

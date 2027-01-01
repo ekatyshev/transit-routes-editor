@@ -15,7 +15,7 @@ import { label, languageName, shown } from './lang';
 import { Badge, count, CROSS, DOWN, icon, routeTitle, Sign, Spinner, UP, useMenu } from './parts';
 import { keyText, leaveField } from './keys';
 import { Picker, Suggest } from './Picker';
-import { Actions, Edited, onHold, PEN, RouteItem } from './RouteItem';
+import { Actions, CopyLink, Edited, onHold, PEN, RouteItem } from './RouteItem';
 
 const lineTitle = (m: OsmRelation) => shown(m.tags, 'name') ?? `Line ${m.tags?.ref ?? ''}`;
 /** A route_master that does not say its type is drawn like the route it belongs to. */
@@ -28,6 +28,7 @@ export function finish(app: App) {
   app.setEditing(false);
 }
 
+const PLUS = icon('M10 4.500v11M4.500 10h11');
 const PLATFORM = icon('M5 17V4.500h8v6H5M3 17h5M15.500 12v5M13 14.500h5'), KEYBOARD = icon('M2.500 5.500h15v9.500h-15zM5.500 8.500h.01M8.500 8.500h.01M11.500 8.500h.01M14.500 8.500h.01M6.500 12h7'), CONVERT = icon('M4 7h11.500M12.500 4l3 3-3 3M16 13.500H4.500M7.500 10.500l-3 3 3 3');
 const PATH = icon('M6.500 15.500h5a3 3 0 0 0 0-6h-3a2.700 2.700 0 0 1 0-5.400h4.500M4.500 15.500a1 1 0 1 0 .01 0M15 4.100a1 1 0 1 0 .01 0'), DOTS = icon('M4.500 9.600a.4.4 0 1 0 .01 0M10 9.600a.4.4 0 1 0 .01 0M15.500 9.600a.4.4 0 1 0 .01 0');
 /** A button of the toolbar. The picture alone does not say enough, so the tip has the name and what it does. */
@@ -43,8 +44,8 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
   const [tab, setTab] = useState<Tab>(isBlank(r) ? 'info' : 'stops');
   const stops = stopEntries(app.ds, r), legs = traceRoute(app.ds, r), issues = app.issuesOf(r.id), schema = guessSchema(app.ds, r), edit = app.editing;
   const master = app.onLine ? app.line : masterOf(app.ds, r.id), siblings = (master?.members ?? []).filter(m => m.type === 'relation').map(m => app.ds.relation(m.ref)).filter((x): x is OsmRelation => !!x), unread = app.unreadVariants().length;
-  // A route just made opens at its number and type.
-  useEffect(() => { menuOf.current(); if (isBlank(r)) setTab('info'); }, [r.id]);
+  // A route just made opens at its number and type, and a new variant, which has them, at its stops.
+  useEffect(() => { menuOf.current(); if (isBlank(r)) setTab('info'); else if (r.id < 0 && !r.members.length) setTab('stops'); }, [r.id]);
   useEffect(() => { if (app.member !== null) setTab(stops.some(s => s.index === app.member) ? 'stops' : legs.some(l => l.index === app.member) ? 'ways' : tab); }, [app.member]);
   // Only when the download that follows selecting a route was cancelled or failed.
   const lack = app.busy || app.settling === r.id || app.filling === r.id ? 0 : app.missing(r.id).length;
@@ -65,6 +66,8 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
       {unread > 0 && app.variants && <p>{app.variants === 'reading' ? <><Spinner /> Reading {unread} more</> : <>{unread} more could not be read. <button className="link" onClick={() => app.readVariants()}>Try again</button></>}</p>}
     </nav>
   );
+  // One place for it, whether or not there is a line yet.
+  const another = app.mayEdit && !rerouting && <button className="ghost variant" data-tip={`Create route variant\nA new, empty route of this line with the same number, colour, operator and network${master ? '' : '. The line is created as well'}`} data-name="" onClick={() => app.newVariant()}>{PLUS}Create route variant</button>;
   const uneven = master ? unevenTags(app.ds, master) : [], notable = uneven.filter(t => t.notable).map(t => t.key === 'route' ? 'type' : t.key);
   const differ = notable.length > 0 && <div className="lack"><Sign of="info" /><span data-tip={notable.join(', ')}>{notable.length > 2 ? `${notable.length} tags differ` : `${notable.join(' and ')} ${notable.length > 1 ? 'differ' : 'differs'}`} within this line</span>{app.editMode && <button onClick={() => app.set({ dialog: { kind: 'sync', master: master!.id } })}>Sync…</button>}</div>;
   const mode = app.editMode ? <div className="editing"><b>Editing</b><span className="grow" /><button className="main" data-tip="Done" data-key="Ctrl + S" aria-keyshortcuts="Control+S Meta+S" onClick={() => finish(app)}>Done</button></div> : null;
@@ -78,11 +81,12 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
       <header>
         {top}
         {nav}
+        {another}
       </header>
       {mode ?? <div className="tools">{start}{others(master.id)}</div>}
       {app.editMode && !differ && !isEmptyLine(master) && <div className="tools"><button disabled={!uneven.length} data-tip={uneven.length ? 'Compare the tags of the line with those of its variants' : 'The shared tags are the same on the whole line'} onClick={() => app.set({ dialog: { kind: 'sync', master: master.id } })}>Sync tags with variants</button></div>}
       {differ}
-      {isEmptyLine(master) && <ul className="issues"><li className="problem"><Sign of="error" /><span className="text"><b>Line without routes</b></span>{app.editMode && <><button onClick={() => app.newRoute(undefined, master.id)}>Add a route</button><button onClick={() => app.deleteLine(master.id)}>Delete the line</button></>}</li></ul>}
+      {isEmptyLine(master) && <ul className="issues"><li className="problem"><Sign of="error" /><span className="text"><b>Line without routes</b></span>{app.editMode && <button onClick={() => app.deleteLine(master.id)}>Delete the line</button>}</li></ul>}
       <div className="scroll line-tags">
         {app.editMode ? <TagEditor key={master.id + app.lang} whole lang={app.lang} tags={master.tags ?? {}} onSave={t => app.changeTags(master.id, t)} suggest={t => app.suggestLineName(t)} /> : <TagView whole tags={master.tags ?? {}} />}
       </div>
@@ -93,6 +97,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
       <header>
         {top}
         {nav}
+        {another}
       </header>
       {!edit && <div className="tools">
         {start}
@@ -158,14 +163,15 @@ function Stops({ app, r, stops }: { app: App; r: OsmRelation; stops: StopEntry[]
   const number = new Map(servedStops(app.ds, r).map((s, i) => [s.entries[0].index, i + 1]));
   return (
     <ol className={'stops' + (app.editing ? ' movable' : '')}>
-      {stops.map((s, k) => (
+      {stops.map((s, k) => { const name = shown(app.ds.get(keyOf(s.member.type, s.member.ref))?.tags, 'name') || s.name || (app.ds.get(keyOf(s.member.type, s.member.ref)) ? 'Unnamed stop' : app.ds.isDeleted(keyOf(s.member.type, s.member.ref)) ? 'Deleted in OSM' : 'Not downloaded'); return (
         <li key={s.index + ':' + s.member.ref} ref={app.member === s.index ? on : undefined} className={(app.member === s.index ? 'on ' : '') + (over === s.index ? 'over ' : '')}
           draggable={app.editing} onDragStart={() => { drag.current = s.index; }} onDragOver={e => { e.preventDefault(); setOver(s.index); }} onDragEnd={() => setOver(null)} onDrop={() => { setOver(null); if (drag.current !== null) app.move(drag.current, s.index); drag.current = null; }}>
           {app.editing && <span className="drag" data-tip="Drag to reorder">{DRAG}</span>}
           {number.has(s.index) ? <span className="num">{number.get(s.index)}</span> : <span className="num dot" />}
           <button className="text" data-tip={s.member.role || 'no role'} onClick={() => { app.set({ member: s.index, chosen: new Set() }); if (s.at) app.flyTo(s.at); }}>
-            {shown(app.ds.get(keyOf(s.member.type, s.member.ref))?.tags, 'name') || s.name || (app.ds.get(keyOf(s.member.type, s.member.ref)) ? 'Unnamed stop' : app.ds.isDeleted(keyOf(s.member.type, s.member.ref)) ? 'Deleted in OSM' : 'Not downloaded')}
+            {name}
           </button>
+          {app.ds.get(keyOf(s.member.type, s.member.ref)) && <span className="hover-acts"><CopyLink app={app} url={app.linkToElement(s.member.type, s.member.ref)} name={name} /></span>}
           {app.editing && app.member === s.index && <span className="acts">
             <button className="icon" aria-label="Move up" data-tip="Move up" data-key="Alt + ↑" disabled={!k} onClick={() => app.move(s.index, stops[k - 1].index)}>{UP}</button>
             <button className="icon" aria-label="Move down" data-tip="Move down" data-key="Alt + ↓" disabled={k === stops.length - 1} onClick={() => app.move(s.index, stops[k + 1].index)}>{DOWN}</button>
@@ -174,7 +180,7 @@ function Stops({ app, r, stops }: { app: App; r: OsmRelation; stops: StopEntry[]
             {app.ds.get(keyOf(s.member.type, s.member.ref)) && <button data-tip="Rename or delete the stop itself" onClick={() => app.editStop(s.member.type, s.member.ref)}>Edit stop…</button>}
           </span>}
         </li>
-      ))}
+      ); })}
     </ol>
   );
 }
@@ -218,6 +224,7 @@ function Ways({ app, r }: { app: App; r: OsmRelation }) {
               <button className="text" onClick={e => click(l.index, e.shiftKey)}>
                 <span>{name}</span>{more && <small>{more}</small>}
               </button>
+              {!l.missing && <span className="hover-acts"><CopyLink app={app} url={app.linkToElement('way', l.way)} name={name} /></span>}
               {app.editing && app.member === l.index && <span className="acts"><Role value={m.role} options={['', 'hail_and_ride', 'forward', 'backward']} onChange={v => app.setRole(l.index, v)} />{!l.missing && (!isRing(app.ds.way(l.way)!) ? <button data-tip="Split…" data-key="X" onClick={() => app.startSplit(l.way)}>Split…</button> : n === legs.length - 1 && <button data-tip={'Exit or end…\nWhere the route leaves this loop, or ends on it'} data-key="X" onClick={() => app.startSplit(l.way)}>Exit or end…</button>)}<button data-tip="Remove" data-key="Delete" onClick={() => app.remove([l.index])}>Remove</button>{!l.missing && !app.rest && n < legs.length - 1 && <button data-tip={'Reroute from here\nGive the route a new shape after this road'} data-key="R" onClick={() => app.startReroute(l.index)}>Reroute from here</button>}</span>}
             </WayRow>
           );

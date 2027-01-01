@@ -52,7 +52,10 @@ export interface Backend {
   roadsAlong(line: LonLat[], mode: string, signal: AbortSignal): Promise<Incoming[]>;
   /** Stops near a line, which may cross a whole city. */
   stopsAlong(line: LonLat[], signal: AbortSignal): Promise<Incoming[]>;
+  /** By a whole name, asked for once the name has been typed. */
   findAreas(q: string, signal: AbortSignal): Promise<Area[]>;
+  /** By the start of a name, while it is being typed. `near` puts what is close to the map first. */
+  suggestAreas(q: string, near: LonLat | null, signal: AbortSignal): Promise<Area[]>;
   /** Whether traffic keeps left at a place, or null when that is not known. */
   leftHandAt(p: LonLat, signal: AbortSignal): Promise<boolean | null>;
   outline(id: number, signal: AbortSignal): Promise<Area | null>;
@@ -223,6 +226,25 @@ export class LiveBackend implements Backend {
     if (!r.ok) throw new HttpError(r.status, `The place search answered ${r.status}`);
     return ((await r.json()) as any[]).filter(x => x.osm_type === 'relation' && x.category === 'boundary').map(toArea);
   }
+  /**
+   * Nominatim does not allow searching while typing, and Photon is made for it. It is a free public server meant for light use, so an answer is
+   * kept, and the list waits for a pause in typing. It knows local, English, German and French names; for others there is `findAreas`.
+   */
+  async suggestAreas(q: string, near: LonLat | null, signal: AbortSignal) {
+    const l = navigator.language.slice(0, 2), u = new URL('https://photon.komoot.io/api/'), p = new URLSearchParams({ q, limit: '15' });
+    if (['en', 'de', 'fr'].includes(l)) p.set('lang', l);
+    if (near) { p.set('lon', near[0].toFixed(0)); p.set('lat', near[1].toFixed(0)); p.set('zoom', '7'); }
+    for (const x of ['city', 'district', 'county', 'state']) p.append('layer', x);
+    u.search = p.toString();
+    const known = this.suggested.get(u.search);
+    if (known) return known;
+    const r = await fetch(u, { signal });
+    if (!r.ok) throw new HttpError(r.status, `The place search answered ${r.status}`);
+    const got = photonAreas(await r.json());
+    this.suggested.set(u.search, got);
+    return got;
+  }
+  private suggested = new Map<string, Area[]>();
   async outline(id: number, signal: AbortSignal) {
     const r = await fetch(`https://nominatim.openstreetmap.org/lookup?osm_ids=R${id}&format=jsonv2&polygon_geojson=1&polygon_threshold=0.0005`, { signal });
     const j = r.ok ? await r.json() : [];
@@ -263,6 +285,16 @@ export class LiveBackend implements Backend {
     return { changeset, rows };
   }
   async arrived(changeset: number) { return (await this.get(`/changeset/${changeset}.json`)).changeset.changes_count > 0; }
+}
+/** Only units with a border can be asked for their routes, and those are relations. */
+export function photonAreas(j: any): Area[] {
+  const seen = new Set<number>();
+  return ((j.features ?? []) as any[]).flatMap(({ properties: p }) => {
+    if (p?.osm_type !== 'R' || !p.name || seen.has(p.osm_id)) return [];
+    seen.add(p.osm_id);
+    const e = p.extent as number[] | undefined;
+    return [{ id: p.osm_id, name: p.name, detail: [...new Set([p.county, p.state, p.country])].filter(x => x && x !== p.name).join(', '), ...(e?.length === 4 && { bbox: [e[0], e[3], e[2], e[1]] as BBox }) }];
+  }).slice(0, 7);
 }
 const toArea = (x: any): Area => ({
   id: x.osm_id, name: x.name || x.display_name.split(',')[0], detail: x.display_name,

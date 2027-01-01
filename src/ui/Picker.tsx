@@ -1,11 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { Chevron, icon } from './parts';
 
-export interface Option { value: string; label: string }
+export interface Option { value: string; label: string; detail?: string }
 const TICK = icon('M4.500 10.500l3.700 3.700 7.300-8');
 
 /** The list under a field, in the style of UUI's PickerInput. It lies over everything, windows too, and never leaves the page. */
-function List({ id, at, options, active, chosen, setActive, pick, close }: { id: string; at: RefObject<HTMLElement | null>; options: Option[]; active: number; chosen?: string; setActive: (i: number) => void; pick: (o: Option) => void; close: () => void }) {
+export function List({ id, at, options, active, chosen, setActive, pick, close, none }: { none?: string; id: string; at: RefObject<HTMLElement | null>; options: Option[]; active: number; chosen?: string; setActive: (i: number) => void; pick: (o: Option) => void; close: () => void }) {
   const ref = useRef<HTMLDivElement>(null), end = useRef(close); end.current = close;
   useLayoutEffect(() => {
     const e = ref.current!, r = at.current!.getBoundingClientRect(), below = innerHeight - r.bottom - 12, above = r.top - 12;
@@ -24,10 +24,11 @@ function List({ id, at, options, active, chosen, setActive, pick, close }: { id:
   }, []);
   // The keyboard stays with the field, so a press here must not take it away.
   return <div className="options" id={id} role="listbox" popover="manual" ref={ref} onMouseDown={e => e.preventDefault()} onTouchStart={e => e.stopPropagation()}>
-    {options.map((o, i) => <div key={o.value} id={`${id}-${i}`} role="option" aria-selected={o.value === chosen} className={i === active ? 'active' : undefined} onMouseMove={() => i !== active && setActive(i)} onClick={() => pick(o)}><span>{o.label}</span>{o.value === chosen && TICK}</div>)}
+    {options.map((o, i) => <div key={o.value} id={`${id}-${i}`} role="option" aria-selected={o.value === chosen} className={i === active ? 'active' : undefined} onMouseMove={() => i !== active && setActive(i)} onClick={() => pick(o)}><span>{o.label}{o.detail && <small>{o.detail}</small>}</span>{o.value === chosen && TICK}</div>)}
+    {!options.length && <p>{none}</p>}
   </div>;
 }
-const step = (key: string, i: number, n: number) => (key === 'ArrowDown' ? Math.min(n - 1, i + 1) : key === 'ArrowUp' ? Math.max(0, i - 1) : key === 'Home' ? 0 : key === 'End' ? n - 1 : null);
+export const step = (key: string, i: number, n: number) => (key === 'ArrowDown' ? Math.min(n - 1, i + 1) : key === 'ArrowUp' ? Math.max(0, i - 1) : key === 'Home' ? 0 : key === 'End' ? n - 1 : null);
 
 /** One of many options. In place of `select`, whose list the browser draws in its own way. */
 export function Picker({ id, label, value, options, onChange }: { id?: string; label?: string; value: string; options: Option[]; onChange: (v: string) => void }) {

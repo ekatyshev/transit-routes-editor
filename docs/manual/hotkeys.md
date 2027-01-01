@@ -23,7 +23,7 @@ Deleting a route, discarding all changes and converting to PTv2 have no hotkeys 
 | `I` | Switch between the map and imagery |
 | `Ctrl + ,` | Settings |
 | `Esc` | One step back, or close |
-| `?` | This list |
+| `?` | Help |
 
 ## With a route open
 

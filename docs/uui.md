@@ -21,7 +21,7 @@ The editor does not use the UUI library. It follows its look in `src/ui/style.cs
 | One of two to about four short options, all in view | MultiSwitch |
 | One of a few options that need a line each | RadioGroup |
 | One of many options | PickerInput |
-| Text with suggestions | PickerInput with search |
+| Text with suggestions, also the search for a place | PickerInput with search |
 | On or off, acts at once | Switch |
 | On or off, saved with a form; ticking rows | Checkbox |
 | Main action of a window or panel | Button, solid, one per place |

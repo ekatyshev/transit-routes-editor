@@ -51,7 +51,7 @@ ONLY="laid by keyboard" npm run e2e     # one step of it, by a part of its name
 
 From zoom 13 routes are fetched by themselves a moment after the map stops (15 on the practice server, which returns everything in the view). Where a view holds too much for one answer, the editor asks to zoom in until it is seen from closer up or left. Further out, up to zoom 10 (12), "Show routes in this area" fetches them, and further out nothing is fetched for the view. 
 
-"Add" beside the search field at the top loads all routes of a city, district or region. Several can be added; each has a chip with the number of its routes. While there are any, the list holds only their routes, until "Show routes in this area" adds those of the view. The filter menu hides an area without forgetting its routes, and the cross on its chip removes it. The open route and edited routes always stay.
+The search field at the top offers cities, districts and regions while typing (from [Photon](https://photon.komoot.io), from three letters on), and "Load" loads all routes of the chosen one. "Load" without a choice looks the name up with Nominatim, which knows more languages. Both work from OpenStreetMap data of the real map, so the field is switched off on the practice server. Several areas can be loaded; each has a chip with the number of its routes. While there are any, the list holds only their routes, until "Show routes in this area" adds those of the view. The filter menu hides an area without forgetting its routes, and the cross on its chip removes it. The open route and edited routes always stay.
 
 A click on a road first asks OSM for every route that uses it. They are listed on the left, also when there is only one, and a route opens when it is chosen there.
 
@@ -59,7 +59,7 @@ Zoomed in to a few streets, stops and roads can be clicked without choosing a to
 left. A route that is open on the right stays there until you choose another or close it, and is only shown until you press Edit. While editing, a click adds a stop or road, or only selects it
 when it is already there. `Shift` + click removes it, at any zoom. `Alt` + click adds a road a second time, for routes that pass it twice.
 
-A right click, or a long press on a touch screen, opens a menu: a new route from that road or stop, splitting the road, or
+A right click, or a long press on a touch screen, opens a menu: a new route from that road or stop, splitting the road, a link to it, or
 a new stop at an empty place.
 
 The top row of a line's variants opens its `route_master`. Its tags can be read and edited there, and moving between the line and its variants keeps view or edit mode.
@@ -76,7 +76,7 @@ The button with the layers offers other backgrounds: Esri World Imagery, and tho
 
 ## Links
 
-"Copy link" on a route or line gives an address that opens it for viewing: `?relation=123`, with `server=practice` for the practice server. `?server=practice` alone opens the editor on that server.
+"Copy link" on a route or line gives an address that opens it for viewing: `?relation=123`, with `server=practice` for the practice server. `&way=`, `&node=` or `&platform=` (a stop relation) with a number points at a road or stop, with or without a relation. `?server=practice` alone opens the editor on that server.
 
 ## Lines without routes
 
@@ -86,9 +86,11 @@ Tags have no button to apply them: a field counts when it is left or Enter is pr
 
 On the practice server editing takes a login. Without one the editor only shows what is there; changes made before stay in the browser and can be worked on after the next login. The main OSM data has no login while saving there is switched off, so there everyone can edit and download the change file.
 
+"View in achavi" in Review changes downloads the changes in the format of Overpass augmented diffs (`src/osm/adiff.ts`) and opens [achavi](https://overpass-api.de/achavi/), which shows them on a map once the file is dragged on to it. achavi cannot read an `.osc` file, as that lacks the old state and the coordinates.
+
 ## Hotkeys
 
-`?` lists all hotkeys, and so does "Hotkeys" in Settings. A tooltip shows the key of its button. Letters go by their place on the keyboard, so they work with any layout.
+`?` lists all hotkeys, and so does "Help" in the header. A tooltip shows the key of its button. Letters go by their place on the keyboard, so they work with any layout.
 Deleting a route, discarding all changes and converting to PTv2 have none on purpose.
 
 A button gets a key with `data-key`, see `src/ui/keys.ts`; add it to the list there too.

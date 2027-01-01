@@ -54,6 +54,7 @@ const BACKSPACE = icon('M7 5h9.500v10H7L2.500 10zM9.500 8l4 4M13.500 8l-4 4'), S
 export const Key = ({ name, children }: { name?: 'Backspace' | 'Shift'; children?: ReactNode }) => <kbd aria-label={name && !children ? name : undefined}>{name === 'Backspace' ? BACKSPACE : name === 'Shift' && SHIFT}{children}</kbd>;
 /** Starts a new route, at the stop or road when one is given. */
 export const NewRoute = ({ app, from, autoFocus }: { app: App; from?: Parameters<App['newRoute']>[0]; autoFocus?: boolean }) => <button className="main new-route" autoFocus={autoFocus} data-tip="Create new route" data-key="Shift + N" onClick={() => app.newRoute(from)}>Create new route</button>;
+export const HELP = icon('M17.500 10a7.500 7.500 0 1 1-15 0 7.500 7.500 0 0 1 15 0ZM7.900 7.900a2.100 2.100 0 1 1 3.100 1.850c-.7.400-1 .8-1 1.550M10 13.900v.01');
 export const INFO = icon('M17.500 10a7.500 7.500 0 1 1-15 0 7.500 7.500 0 0 1 15 0ZM10 9.500V14M10 6.300v.01'), WRONG = icon('M17.500 10a7.500 7.500 0 1 1-15 0 7.500 7.500 0 0 1 15 0ZM10 6v4.500M10 13.700v.01'), MAYBE = icon('M10 3l7.800 13.500H2.200zM10 8.200v3.800M10 14.200v.01');
 /** The sign at the start of a message. */
 export const Sign = ({ of }: { of: 'info' | 'maybe' | 'error' }) => <span className={'sign of-' + of} aria-hidden="true">{of === 'info' ? INFO : of === 'maybe' ? MAYBE : WRONG}</span>;

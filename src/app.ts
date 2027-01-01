@@ -5,7 +5,7 @@ import { covers, ESRI_LAYER, INDEX_URL, readIndex, sampleTile, within as inOutli
 import { buildFlow, Driver, type Choice } from './model/drive';
 import { applyStep, planStep, seatOf, type Stand, type Step } from './model/lay';
 import { cancelReroute, endReroute, findJoin, isRest, joinCuts, keptStand, joinOld, oldLegs, rerouted, restOf, standOf, startReroute, stepOnto, type Join } from './model/reroute';
-import { applyV2, autoName, createMaster, createOpposite, duplicateRoute, isEmptyLine, isLine, isOneDirection, masterOf, matchOpposite, normaliseV2, planV2, removeRelation, type Match } from './model/create';
+import { applyV2, autoName, createMaster, createOpposite, createVariant, duplicateRoute, isEmptyLine, isLine, isOneDirection, masterOf, matchOpposite, normaliseV2, planV2, removeRelation, type Match } from './model/create';
 import { classify, pathIndexes, isPlatformTags, isStopTags, memberName, memberPoint, servedStops, stopEntries } from './model/members';
 import { colorOf, isRoute, modeOf, MODES } from './model/modes';
 import { deleteStop, shapeNodes } from './model/stops';
@@ -22,6 +22,7 @@ import { canSave, DEFAULT_OVERPASS, OLD_OVERPASS, SERVERS, SMALL, HttpError, Liv
 import { Dataset, type Edits, type Tx } from './osm/dataset';
 import { linkTo, type Link } from './osm/link';
 import { rebase, resolve, type Conflict } from './osm/merge';
+import { toAdiff } from './osm/adiff';
 import { commitUpload, toOsc } from './osm/osc';
 import { keyOf, type BBox, type Key, type LonLat, type Member, type OsmElement, type OsmNode, type OsmRelation, type OsmWay, type Tags } from './osm/types';
 import { label, languages, setLang, searchText } from './ui/lang';
@@ -43,7 +44,7 @@ const FAR = { live: 10, demo: 10, sandbox: 12 }, BY_ITSELF = { live: 13, demo: 1
 interface Laid { stand: Stand; len: number; step: unknown }
 export interface Drive { route: number; start: { at: LonLat; way?: number; node?: number } | null; laid: Laid[]; undone: Laid[]; choices: Choice[]; busy: boolean; reroute?: boolean }
 export type Dialog =
-  | { kind: 'save' } | { kind: 'settings' } | { kind: 'about' } | { kind: 'keys' } | { kind: 'bulk' }
+  | { kind: 'save' } | { kind: 'settings' } | { kind: 'about' } | { kind: 'help' } | { kind: 'bulk' }
   | { kind: 'opposite'; route: number; matches: Match[] }
   | { kind: 'segment'; route: number }
   | { kind: 'sync'; master: number }
@@ -458,6 +459,11 @@ export class App {
     catch (e) { this.say(`The place could not be looked up. ${(e as Error).name === 'TimeoutError' ? 'The search did not answer' : (e as Error).message}`, 'error', 'areas'); return undefined; }
   }
 
+  /** Units that fit what has been typed so far. A help only, so that it says nothing when it fails: the name can still be looked up. */
+  async suggestAreas(q: string, signal: AbortSignal): Promise<Area[] | null> {
+    try { return await this.backend.suggestAreas(q, this.view().zoom > 5 ? this.centre : null, signal); } catch { return null; }
+  }
+
   // ---- Lines without routes --------------------------------------------------
   /** Lines saved without routes from this browser. They have no place on the map, so nothing else would find them again. */
   private emptied: number[] = [];
@@ -483,9 +489,14 @@ export class App {
 
   // ---- Links -----------------------------------------------------------------
   /** A link that opens a route or line in the editor. None for what is not in OSM yet, or where the page has no address of its own. */
-  linkTo(id: number): string | null { return id < 0 || env.VITE_DEMO === '1' ? null : linkTo(location.origin + location.pathname, id, this.backend.name); }
-  async copyLink(id: number) {
-    const url = this.linkTo(id);
+  linkTo(id: number): string | null { return this.address({ relation: id }); }
+  /** To a road or stop: in the open route if it is there in OSM too, otherwise by itself. */
+  linkToElement(type: OsmElement['type'], id: number): string | null {
+    const r = this.selected === null || this.onLine ? undefined : this.ds.base.get('r' + this.selected) as OsmRelation | undefined;
+    return this.address({ ...(r?.members.some(m => m.type === type && m.ref === id) && { relation: r.id }), element: { type, id } });
+  }
+  private address(l: Link) { return (l.relation ?? 1) < 0 || (l.element?.id ?? 1) < 0 || env.VITE_DEMO === '1' ? null : linkTo(location.origin + location.pathname, l, this.backend.name); }
+  async copyLink(url: string | null) {
     if (!url) return;
     try { await navigator.clipboard.writeText(url); }
     catch {
@@ -498,9 +509,9 @@ export class App {
   }
   /** Opens what the address of the page asked for, for viewing. Called once the map is there. */
   async openLink() {
-    const id = this.link.relation, ds = this.ds;
+    const { relation: id, element } = this.link, ds = this.ds;
     this.link = {};
-    if (!id) return;
+    if (!id) { if (element) { await this.restoring; await this.showElement(element); } return; }
     await this.restoring;
     const found = await this.job('Opening the route of the link', async () => {
       const where = this.backend.name === 'sandbox' ? 'on the practice server' : 'in OpenStreetMap';
@@ -520,9 +531,38 @@ export class App {
     if (!found || ds !== this.ds) return;
     if (found.first === undefined) { this.keepEmptied([id]); return this.open(id); }
     this.viewIds = [...this.viewIds, found.first]; this.compose();
-    const opened = this.open(found.first, true);
+    const opened = this.open(found.first, !element);
     if (found.line) this.showLine();
+    if (element) await this.showElement(element);
     await opened;
+  }
+  /** Chosen in the open route if it is there, otherwise with the routes that use it. */
+  private async showElement({ type, id }: NonNullable<Link['element']>) {
+    const r = this.onLine ? undefined : this.route, what = type === 'way' ? 'road' : 'stop', mine = (x?: OsmRelation) => x?.members.findIndex(m => m.type === type && m.ref === id) ?? -1, ds = this.ds;
+    const at = await this.job(`Opening the ${what} of the link`, async () => {
+      const where = this.backend.name === 'sandbox' ? 'on the practice server' : 'in OpenStreetMap';
+      if (!this.place(type, id)) {
+        let got;
+        try { got = type === 'relation' ? await this.backend.full(id) : await this.backend.current({ [`${type}s`]: [id] }); } catch (e) { if (!(e instanceof HttpError && [404, 410].includes(e.status))) throw e; }
+        ds.load(got ?? [], 'api');
+        const nodes = ds.way(type === 'way' ? id : 0)?.nodes.filter(n => !ds.node(n)) ?? [];
+        if (nodes.length) ds.load(await this.backend.current({ nodes }), 'api');
+      }
+      const at = this.place(type, id);
+      if (!at) throw new Error(ds.isDeleted(keyOf(type, id)) ? `The ${what} of this link has been deleted ${where}` : `There is no ${type} ${id} ${where}`);
+      return at;
+    }, 'link');
+    if (!at || ds !== this.ds) return;
+    this.flyTo(at);
+    if (r && this.selected !== r.id) return; // another route was opened meanwhile
+    const i = mine(this.route);
+    if (r && !this.onLine && i >= 0) return this.set({ member: i, chosen: new Set() });
+    if (r) this.say(`The ${what} of this link is not in the route any more. It is shown on the map`);
+    await this.pick(type, id, at);
+  }
+  private place(type: OsmElement['type'], id: number): LonLat | undefined {
+    const r = type === 'relation' ? this.ds.relation(id) : undefined, c = type === 'way' ? this.ds.way(id)?.nodes.map(n => this.ds.coord(n)).filter((p): p is LonLat => !!p) : undefined;
+    return c ? c[c.length >> 1] : memberPoint(this.ds, { type, ref: id, role: '' }) ?? r?.members.map(m => memberPoint(this.ds, m)).find(Boolean);
   }
 
   private rows: { of: unknown[]; list: OsmRelation[] } | null = null;
@@ -601,6 +641,16 @@ export class App {
     this.emit(); this.loadForTool();
     if (this.isFresh(m.id)) return;
     try { const got = await this.backend.current({ relations: [m.id] }); if (ds === this.ds) ds.load(got, 'api'); this.emit(); } catch { /* read again before the first change */ }
+  }
+  /** The panel of a line that has routes, whichever of them is known. */
+  private async openLine(m: OsmRelation, edit = false) {
+    const ids = m.members.filter(x => x.type === 'relation').map(x => x.ref), known = () => ids.find(i => isRoute(this.ds.relation(i)?.tags)), ds = this.ds, was = this.selected;
+    if (known() === undefined) { try { const got = await this.backend.current({ relations: ids }); if (ds === this.ds) ds.load(got, 'overpass'); } catch { /* then there is nothing to show */ } }
+    const first = known();
+    if (first === undefined || ds !== this.ds || this.selected !== was) return;
+    const opened = this.open(first, false, edit);
+    this.showLine();
+    await opened;
   }
   async syncLine(master: number, chosen: Record<string, string>) {
     this.dialog = null;
@@ -1132,20 +1182,14 @@ export class App {
   /**
    * Start a new route and open it for editing at once. With a stop or road to start from, its way is laid from
    * there by keyboard. The number, type and the rest are filled in in the panel, whenever that suits.
-   * With `line` it becomes a route of that line, and has its number and type.
    */
-  async newRoute(from?: { type: OsmElement['type']; id: number; at: LonLat }, line?: number) {
+  async newRoute(from?: { type: OsmElement['type']; id: number; at: LonLat }) {
     if (!this.mayEdit) return;
     if (from) this.suit(from.type, from.id); else this.startMode = 'bus';
     const t = from && this.ds.get(keyOf(from.type, from.id))?.tags;
     const stop: Member | null = !from || (from.type === 'way' && !isPlatformTags(t)) ? null : { type: from.type, ref: from.id, role: isStopTags(t) && !isPlatformTags(t) ? 'stop' : 'platform' };
     this.dropBlank();
-    const id = await this.edit(line === undefined ? [] : [line], BLANK, tx => {
-      const m = line === undefined ? undefined : tx.ds.relation(line)?.tags, same = Object.fromEntries(['ref', 'colour', 'operator', 'network'].flatMap(k => (m?.[k] ? [[k, m[k]]] : [])));
-      const id = tx.create({ type: 'relation', tags: { type: 'route', route: m?.route_master ?? this.startMode, 'public_transport:version': '2', ...same, ...(stop && t?.name && { from: t.name }) }, members: stop ? [stop] : [] });
-      if (line !== undefined) tx.members(line, ms => [...ms, { type: 'relation', ref: id, role: '' }]);
-      return id;
-    });
+    const id = await this.edit([], BLANK, tx => tx.create({ type: 'relation', tags: { type: 'route', route: this.startMode, 'public_transport:version': '2', ...(stop && t?.name && { from: t.name }) }, members: stop ? [stop] : [] }));
     if (id === undefined) return;
     this.list([id]);
     await this.open(id, false, true);
@@ -1154,6 +1198,18 @@ export class App {
     this.setTool('drive');
     this.drive = { route: id, start: { at: from.at, ...(stop ? (from.type === 'node' ? { node: from.id } : {}) : { way: from.id }) }, laid: [], undone: [], choices: [], busy: false };
     this.replan(); this.emit(); this.lookAhead();
+  }
+  /** A new route beside the open one, in the same line. Without a line both get one, in the same step, so that undoing takes both back. */
+  async newVariant() {
+    const id = this.selected;
+    if (id === null || !this.mayEdit || this.rest) return;
+    const like = isLine(this.route) ? undefined : id;
+    if (!(await this.refresh([id])) || (like !== undefined && !(await this.readParents(id))) || this.selected !== id) return;
+    const line = this.line?.id, made = await this.edit([...(like === undefined ? [] : [like]), ...(line === undefined ? [] : [line])], BLANK, tx => createVariant(tx, line, like));
+    if (made === undefined) return;
+    this.list([made]);
+    await this.open(made, false, true);
+    return this.loadForTool();
   }
   /** A new route that was left before anything was done to it goes away without a trace. */
   private dropBlank() {
@@ -1678,9 +1734,10 @@ export class App {
     if (!(await this.refresh([id])) || !(await this.readParents(id))) return;
     const line = masterOf(this.ds, id)?.id;
     if (await this.edit([id], 'Delete route', tx => { removeRelation(tx, id); return true; }) === undefined) return;
-    const left = line !== undefined && isEmptyLine(this.ds.relation(line));
+    const m = line === undefined ? undefined : this.ds.relation(line), left = isEmptyLine(m);
     // The old route may be wrong for certain while the new one is not clear yet, so what happens to the line is decided apart.
-    if (left) await this.open(line, false, true);
+    if (left) await this.open(line!, false, true);
+    else if (m) await this.openLine(m, true);
     this.say(`Route marked for deletion${left ? '. Its line has no routes now. It stays, unless you delete it too' : this.canSave ? '. Nothing changes in OSM until you save' : ''}`);
   }
   /** Only for a line without routes. */
@@ -1772,6 +1829,8 @@ export class App {
   discardAll() { this.ds.change('Discard all changes', tx => { tx.ds.edits = new Map(); }); this.clampSelection(); this.suits(); this.saveDraft(); this.dialog = null; this.say('All changes discarded. Undo brings them back'); }
   blockers() { return [...this.ds.edits].flatMap(([k, e]) => (e ? apiBlockers(e).map(text => ({ key: k, text, name: e.tags?.name ?? e.tags?.ref ?? k })) : [])); }
   osc() { return toOsc(this.ds); }
+  /** The changes with both states, for a viewer. */
+  adiff() { return toAdiff(this.ds); }
   async login() {
     this.retry('login');
     try {

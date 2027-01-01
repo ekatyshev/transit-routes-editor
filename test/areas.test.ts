@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { App } from '../src/app';
 import { DemoBackend } from '../src/demo/backend';
-import type { Area, Target } from '../src/osm/backend';
+import { photonAreas, type Area, type Target } from '../src/osm/backend';
 import { N, Rel, W } from './helpers';
 
 vi.stubGlobal('window', globalThis);
@@ -50,4 +50,11 @@ describe('administrative units', () => {
     asked.forEach(f => f()); hold(true); a.removeArea(10); a.addArea(A); await soon(); a.cancel(); expect(a.areas.map(x => x.state)).toEqual(['done', 'failed']);
     asked.forEach(f => f()); hold(false); await soon(); expect(a.areas[1].state).toBe('failed'); await a.addArea(A); expect(a.areas[1].state).toBe('done');
   });
+});
+
+it('suggestions from the search have a border and come once', () => {
+  const p = (x: object) => ({ properties: { osm_type: 'R', osm_id: 1, name: 'Tbilisi', country: 'Georgia', extent: [44.6, 41.8, 45, 41.6], ...x } });
+  expect(photonAreas({ features: [p({}), p({ osm_key: 'place' }), p({ osm_type: 'N', osm_id: 2 }), p({ osm_id: 3, name: 'Vake', state: 'Tbilisi', extent: undefined })] })).toEqual([
+    { id: 1, name: 'Tbilisi', detail: 'Georgia', bbox: [44.6, 41.6, 45, 41.8] }, { id: 3, name: 'Vake', detail: 'Tbilisi, Georgia' }]);
+  expect(photonAreas({})).toEqual([]);
 });

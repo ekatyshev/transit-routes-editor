@@ -27,7 +27,7 @@ export function Dialogs({ app }: { app: App }) {
     case 'save': return <Save app={app} close={close} />;
     case 'settings': return <SettingsForm app={app} close={close} />;
     case 'about': return <About close={close} />;
-    case 'keys': return <Keys close={close} />;
+    case 'help': return <Help close={close} />;
     case 'bulk': return <Bulk app={app} close={close} />;
     case 'opposite': return <Opposite app={app} d={d} close={close} />;
     case 'sync': return <Sync app={app} master={d.master} close={close} />;
@@ -37,9 +37,11 @@ export function Dialogs({ app }: { app: App }) {
   }
 }
 
-const Keys = ({ close }: { close: () => void }) => (
-  <Modal wide title="Hotkeys" onClose={close}>
-    <div className="hotkeys">{HOTKEYS.map(([group, keys]) => <section key={group}><h3>{group}</h3><dl>{keys.map(([k, name]) => <div key={k}><dt>{name}</dt><dd><Key>{keyText(k)}</Key></dd></div>)}</dl></section>)}</div>
+/** More sections can follow the hotkeys. */
+const Help = ({ close }: { close: () => void }) => (
+  <Modal wide title="Help" onClose={close}>
+    <h3>Hotkeys</h3>
+    <div className="hotkeys">{HOTKEYS.map(([group, keys]) => <section key={group}><h4>{group}</h4><dl>{keys.map(([k, name]) => <div key={k}><dt>{name}</dt><dd><Key>{keyText(k)}</Key></dd></div>)}</dl></section>)}</div>
   </Modal>
 );
 
@@ -47,11 +49,13 @@ function diffTags(a: Tags = {}, b: Tags = {}) {
   return [...new Set([...Object.keys(a), ...Object.keys(b)])].sort().filter(k => a[k] !== b[k]).map(k => <li key={k}><code>{k}</code> {a[k] !== undefined && <del>{a[k]}</del>} {b[k] !== undefined && <ins>{b[k]}</ins>}</li>);
 }
 const title = (e: OsmElement) => (e.type === 'relation' && (e.tags?.type === 'route' || e.tags?.type === 'route_master') ? <div className="item"><RouteLabel r={e} />{e.tags.type === 'route_master' && <small>line</small>}</div> : `${e.type === 'node' ? 'Point' : e.type === 'way' ? 'Road' : 'Relation'} ${label(e.tags) ?? (e.id > 0 ? e.id : '')}`);
+const download = (text: string, name: string) => { const u = URL.createObjectURL(new Blob([text], { type: 'application/xml' })), a = document.createElement('a'); a.href = u; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 1000); };
+/** Draws augmented diffs. It takes a file only when that is dragged on to its map. */
+const VIEWER = 'https://overpass-api.de/achavi/';
 function Save({ app, close }: { app: App; close: () => void }) {
   const [typed, setTyped] = useState<string | null>(null), [source, setSource] = useState(''), [osc, setOsc] = useState<string | null>(null);
   const auto = useMemo(() => describeChanges(app.ds), [app.ds.rev]), comment = typed ?? auto;
   const s = summarise(app.ds), bad = app.blockers(), demo = app.backend.name === 'demo', ready = demo || !!app.user;
-  const file = () => { const u = URL.createObjectURL(new Blob([app.osc()], { type: 'application/xml' })), a = document.createElement('a'); a.href = u; a.download = 'transit-routes.osc'; a.click(); setTimeout(() => URL.revokeObjectURL(u), 1000); };
   const members = (e: OsmElement) => {
     const b = app.ds.base.get(elKey(e));
     if (e.type !== 'relation' || b?.type !== 'relation' || sameMembers(e.members, b.members)) return null;
@@ -62,7 +66,7 @@ function Save({ app, close }: { app: App; close: () => void }) {
   return (
     <Modal wide title="Review changes" onClose={close} foot={<>
       <button className="danger" onClick={() => app.discardAll()}>Discard all</button><span className="grow" />
-      {demo ? <button onClick={() => setOsc(osc ? null : app.osc())}>{osc ? 'Hide' : 'Show'} change file</button> : <button className={app.canSave ? '' : 'main'} onClick={file}>Download .osc</button>}
+      {demo ? <button onClick={() => setOsc(osc ? null : app.osc())}>{osc ? 'Hide' : 'Show'} change file</button> : <button className={app.canSave ? '' : 'main'} onClick={() => download(app.osc(), 'transit-routes.osc')}>Download .osc</button>}
       {!app.canSave ? null : ready ? <button className="main go" disabled={!!bad.length || !comment.trim() || !!app.busy} onClick={() => app.save(comment.trim(), source.trim())}>{app.busy ?? (demo ? 'Save to the sample' : app.backend.name === 'sandbox' ? 'Save to practice server' : 'Save to OpenStreetMap')}</button>
         : <button className="main" onClick={() => (app.canSignIn ? app.login() : app.set({ dialog: { kind: 'settings' } }))}>Sign in to save</button>}
     </>}>
@@ -71,6 +75,7 @@ function Save({ app, close }: { app: App; close: () => void }) {
       {([['Added', s.created], ['Changed', s.modified], ['Deleted', s.deleted]] as const).map(([t, els]) => els.length > 0 && (
         <details key={t} open><summary>{t} <b>{els.length}</b></summary><ul className="changes">{els.slice(0, 200).map(e => { const b = app.ds.base.get(elKey(e)); return <li key={elKey(e)}>{title(e)}{t === 'Changed' && <ul>{diffTags(b?.tags, e.tags)}{members(e)}{e.type === 'way' && b?.type === 'way' && b.nodes.length !== e.nodes.length && <li>shortened by a split</li>}</ul>}</li>; })}</ul></details>
       ))}
+      {!demo && <p className="viewer"><a className="link" href={VIEWER} target="_blank" rel="noreferrer" onClick={() => download(app.adiff(), 'transit-routes.xml')}>View in achavi</a><small>Shows the changes on a map. Drag the downloaded file on to it.</small></p>}
       {osc && <pre>{osc.replace(/></g, '>\n<').slice(0, 20000)}</pre>}
       {app.canSave && <><Field id="comment" label="What did you change, and why?">
       <textarea id="comment" rows={3} maxLength={255} value={comment} onChange={e => setTyped(e.target.value)} placeholder="Update route 21 after the detour on Mill Lane" />

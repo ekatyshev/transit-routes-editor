@@ -12,14 +12,17 @@ While something is being fetched, its name and a cross to cancel it are shown on
 
 ## Routes of a city, district or region
 
-1. Type a name into the field **Find place to preload routes** and press **Add**.
-2. If several places have that name, choose one.
+1. Type a name into the field **Find place to preload routes**. Places that fit are offered from the third letter on.
+2. Choose one of them.
+3. Press **Load**.
 
-All routes of the place are loaded. Each place you add has a chip with the number of its routes. Click the name to see the place on the map, or the cross to remove it with its routes. If a place could not be loaded, its chip has an exclamation mark; click the name to try again.
+If the place is not offered, type its whole name, in any language, and press **Load**. If several places have that name, choose one.
+
+All routes of the place are loaded. Each place you load has a chip with the number of its routes. Click the name to see the place on the map, or the cross to remove it with its routes. If a place could not be loaded, its chip has an exclamation mark; click the name to try again.
 
 While there are any places, the list holds only their routes. Press **Show routes in this area** to add those in the map view. A route you have open, and routes you have changed, always stay in the list.
 
-In the sample town every name finds the town itself.
+In the sample town every name finds the town itself. On the practice server the field is switched off, so move the map to the place instead.
 
 ## Search and filters
 
@@ -29,7 +32,7 @@ Type into **Search route by number or name** to narrow the list. The cross clear
 
 The button beside it opens the filters:
 
-- Places you have added. Untick one to hide its routes without forgetting them.
+- Places you have loaded. Untick one to hide its routes without forgetting them.
 - Types of transport that occur among the routes, each with the number of its routes.
 - **Only with problems.** Possible issues count as well, unless they are turned off in the [settings](settings.md).
 
@@ -62,3 +65,4 @@ A right click, or a long press on a touch screen, opens a menu. It offers only w
 - **Split**, on a road. See [splitting roads](splitting-and-roundabouts.md).
 - **Reroute from here**, on a road of the open route. See [rerouting](rerouting.md).
 - **Add new stop**, at an empty place.
+- **Copy link**, on a road or stop. See [sharing a link](looking-at-a-route.md#share-a-link).

@@ -4,7 +4,7 @@ import { isClosed, traceRoute } from '../model/trace';
 import { keyOf, type LonLat } from '../osm/types';
 import { Dialogs } from './Dialogs';
 import { MapView, type Pick } from './map';
-import { count, CROSS, icon, INFO, Sign, Spinner, useApp } from './parts';
+import { count, CROSS, HELP, icon, INFO, Sign, Spinner, useApp } from './parts';
 import { RouteItem } from './RouteItem';
 import { label, languageName } from './lang';
 import { press } from './keys';
@@ -90,7 +90,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
       if (app.picked) app.unpick();
       if (p.road !== undefined) { if (!app.editing) app.set({ member: null, chosen: new Set() }); app.pick('way', p.road, p.lonlat); } else if (app.member !== null || app.chosen.size) app.set({ member: null, chosen: new Set() });
     };
-    const v = (view.current = (window as any).mapView = new MapView(el.current!, app, onPick, demo ? { center: [0, 0], zoom: 14 } : { center: [44.7995, 41.7151], zoom: 12.5 }, demo, p => { app.stopEdit = null; setMenu(!app.asking && app.mayEdit && (app.tool === 'none' || app.tool === 'pick') ? p : null); }));
+    const v = (view.current = (window as any).mapView = new MapView(el.current!, app, onPick, demo ? { center: [0, 0], zoom: 14 } : { center: [44.7995, 41.7151], zoom: 12.5 }, demo, p => { app.stopEdit = null; setMenu(!app.asking && (app.mayEdit || linkAt(app, p)) && (app.tool === 'none' || app.tool === 'pick') ? p : null); }));
     v.map.on('movestart', () => setMenu(null));
     v.map.once('load', () => app.openLink());
     const off = app.subscribe(() => v.render()), noTips = startTips();
@@ -148,8 +148,9 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
         <div>
           <button className="quiet icon" onClick={() => app.set({ dialog: { kind: 'settings' } })} aria-label="Settings" data-tip="Settings" data-key="Ctrl + ,">{GEAR}</button>
           <LanguageMenu app={app} />
+          <button className="quiet icon" onClick={() => app.set({ dialog: { kind: 'help' } })} aria-label="Help" data-tip="Help" data-key="?">{HELP}</button>
           <button className="quiet icon" onClick={() => app.set({ dialog: { kind: 'about' } })} aria-label="About TREdi" data-tip="About TREdi">{INFO}</button>
-          {!demo && app.canSave && (app.user ? <Account app={app} /> : <button className="quiet" onClick={login}>Log in</button>)}
+          {!demo && app.canSave && <span className="who">{app.user ? <Account app={app} /> : <button className="quiet" onClick={login}>Log in</button>}</span>}
         </div>
       </header>
       <RouteList app={app} covered={picking || !!app.asking} />
@@ -190,7 +191,10 @@ function Fetch({ app }: { app: App }) {
 }
 const popAt = (p: { x: number; y: number }) => ({ left: `min(${p.x + 8}px, calc(100% - 290px))`, top: `min(${p.y + 8}px, calc(100% - 260px))` });
 
-/** What can be done at the point of a right click or a long press. */
+/** The stop or road at the point of a click, and a link to it. */
+const elementAt = (p: Pick) => p.stop ?? (p.way !== undefined ? { type: 'way' as const, id: p.way } : null);
+const linkAt = (app: App, p: Pick) => { const on = elementAt(p); return on && app.linkToElement(on.type, on.id); };
+/** What can be done at the point of a right click or a long press. Someone who is not logged in can only copy a link. */
 function ContextMenu({ app, p, close, onStop }: { app: App; p: Pick; close: () => void; onStop: () => void }) {
   const el = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -198,7 +202,7 @@ function ContextMenu({ app, p, close, onStop }: { app: App; p: Pick; close: () =
     const out = (e: Event) => { if (!el.current?.contains(e.target as Node)) close(); };
     window.addEventListener('pointerdown', out, true); return () => window.removeEventListener('pointerdown', out, true);
   }, [p]);
-  const on = p.stop ?? (p.way !== undefined ? { type: 'way' as const, id: p.way } : null);
+  const on = elementAt(p), may = app.mayEdit, url = linkAt(app, p);
   // The pass that was clicked, or the selected one when the route uses this road more than once.
   const own = app.onLine ? [] : p.own.filter(o => o.way === p.way).map(o => o.index), pass = own.find(i => i === app.member) ?? own[0], last = app.route && traceRoute(app.ds, app.route).at(-1)?.index;
   const item = (text: string, f: () => void) => <button role="menuitem" onClick={() => { close(); f(); }}>{text}</button>;
@@ -210,11 +214,12 @@ function ContextMenu({ app, p, close, onStop }: { app: App; p: Pick; close: () =
   return (
     <div className="pop context" role="menu" ref={el} style={{ left: `min(${p.at.x + 2}px, calc(100% - 250px))`, top: `min(${p.at.y + 2}px, calc(100% - 210px))` }} onKeyDown={e => walk(e.nativeEvent)} onContextMenu={e => e.preventDefault()}>
       {on && <p className="what">{label(app.ds.get(keyOf(on.type, on.id))?.tags) ?? (p.stop ? 'Unnamed stop' : 'Unnamed road')}</p>}
-      {on && item('New route from here', () => { const n = on.type === 'node' ? app.ds.node(on.id) : undefined; app.newRoute({ type: on.type, id: on.id, at: n ? [n.lon, n.lat] : p.lonlat }); })}
-      {p.stop && item('Edit stop', () => app.editStop(p.stop!.type, p.stop!.id))}
+      {may && on && item('New route from here', () => { const n = on.type === 'node' ? app.ds.node(on.id) : undefined; app.newRoute({ type: on.type, id: on.id, at: n ? [n.lon, n.lat] : p.lonlat }); })}
+      {may && p.stop && item('Edit stop', () => app.editStop(p.stop!.type, p.stop!.id))}
       {/* Only what can be done here and now. */}
-      {n > 2 && !isClosed(road!) && item('Split', () => app.startSplit(p.way!))}
-      {road && pass !== undefined && !app.rest && pass !== last && item('Reroute from here', () => app.startReroute(pass))}
+      {may && n > 2 && !isClosed(road!) && item('Split', () => app.startSplit(p.way!))}
+      {may && road && pass !== undefined && !app.rest && pass !== last && item('Reroute from here', () => app.startReroute(pass))}
+      {url && item('Copy link', () => app.copyLink(url))}
       {!on && item('Add new stop', onStop)}
       {!on && !app.closeUp && <p>Zoom in to choose a single road or stop</p>}
     </div>

@@ -15,7 +15,7 @@ export function SettingsForm({ app, close }: { app: App; close: () => void }) {
   const [s, set] = useState<Settings>(app.settings), [left, setLeft] = useState(app.leftHand), [tab, setTab] = useState<'general' | 'routes' | 'validation'>('general');
   const save = () => { app.set({ leftHand: left }); app.saveSettings({ ...s, overpass: s.overpass.map(x => x.trim()).filter(Boolean), names: s.names?.some(r => r.template.trim()) ? s.names.filter(r => r.template.trim()) : null }); };
   return (
-    <Modal wide title="Settings" onClose={close} foot={<><button className="ghost" onClick={() => app.set({ dialog: { kind: 'keys' } })}>Hotkeys</button><span className="grow" /><button onClick={close}>Cancel</button><button className="main" onClick={save}>Save settings</button></>}>
+    <Modal wide title="Settings" onClose={close} foot={<><button onClick={close}>Cancel</button><button className="main" onClick={save}>Save settings</button></>}>
       <div className="tabs" role="tablist">{([['general', 'General'], ['routes', 'Routes'], ['validation', 'Validation']] as const).map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{t}</button>)}</div>
       <div className="tab-body" role="tabpanel">{tab === 'general' ? <General app={app} s={s} set={set} /> : tab === 'validation' ? <Validation s={s} set={set} /> : <Routes app={app} s={s} set={set} left={left} setLeft={setLeft} />}</div>
     </Modal>

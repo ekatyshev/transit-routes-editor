@@ -44,4 +44,8 @@ While another language is chosen, the **Info** tab and the field for the name of
 
 ## Share a link
 
-Point at a route in the list or panel and press **Copy link**. The address opens the same route or line for viewing. It also holds the server, so a link to the practice server opens there. Routes that have not been saved yet have no link.
+Point at a route in the list or panel and press **Copy link**. The address opens the same route or line for viewing.
+
+Roads and stops have the same button in the **Ways** and **Stops** tabs, and **Copy link** in the menu of a right click on the map. Such a link shows the road or stop in its route. If it has left the route since, the route opens, the place is shown on the map, and a message says so.
+
+A link also holds the server, so a link to the practice server opens there. What has not been saved yet has no link.

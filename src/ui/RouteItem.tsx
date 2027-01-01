@@ -14,11 +14,13 @@ export const RouteLabel = ({ r, plain }: { r: OsmRelation; plain?: boolean }) =>
 
 export const PEN = icon('M4 16l.8-3.400L13.200 4.200a1.700 1.700 0 0 1 2.600 2.600L7.400 15.200zM11.800 5.600l2.600 2.600');
 const LINK = icon('M8.500 11.500l3-3M9.500 6l1.700-1.700a3.200 3.200 0 0 1 4.500 4.500L14 10.500M10.500 14l-1.700 1.700a3.200 3.200 0 0 1-4.500-4.500L6 9.500');
+/** A small chain that copies a link. Without a link, for what is not in OSM yet, there is none. */
+export const CopyLink = ({ app, url, name }: { app: App; url: string | null; name: string }) => url !== null && <button data-tip="Copy link" aria-label={`Copy link to ${name}`} onClick={() => app.copyLink(url)}>{LINK}</button>;
 /** Buttons that show while a row is pointed at. `link` is the relation a link opens, `edit` the route to change. */
 export const Actions = ({ app, edit, link, name }: { app: App; edit?: number; link: number; name: string }) => {
-  const pen = edit !== undefined && app.mayEdit, chain = app.linkTo(link) !== null;
-  return (pen || chain) && <span className="hover-acts">
-    {chain && <button data-tip="Copy link" aria-label={`Copy link to ${name}`} onClick={() => app.copyLink(link)}>{LINK}</button>}
+  const pen = edit !== undefined && app.mayEdit, url = app.linkTo(link);
+  return (pen || url !== null) && <span className="hover-acts">
+    <CopyLink app={app} url={url} name={name} />
     {pen && <button data-tip="Edit" aria-label={`Edit ${name}`} onClick={() => app.open(edit, true, true)}>{PEN}</button>}
   </span>;
 };

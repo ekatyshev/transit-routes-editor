@@ -5,6 +5,7 @@ There are several ways to start:
 - Press **Create new route** above the list.
 - Right-click a road or stop and choose **New route from here**. You go straight on to drawing by keyboard.
 - Click a road or stop, and press **Create new route** in the list of its routes.
+- For another variant of a route or line, press [**Create route variant**](lines.md#add-a-variant) in its panel.
 - Start from a route that exists: [the opposite direction](#the-opposite-direction) or [a copy](#a-copy).
 
 The new route opens for editing at once, in the **Info** tab, where you fill in its type and number. If you leave it before you have done anything, it goes away again.
@@ -60,4 +61,4 @@ Stops come first, in travel order, then the ways. Whatever fits neither directio
 
 ## Delete a route
 
-Choose **Delete this route** in the **More** menu while editing. Like every change, it can be undone until you save. If it was the last route of its line, [the line stays](lines.md#a-line-without-routes) until you delete it too.
+Choose **Delete this route** in the **More** menu while editing. Like every change, it can be undone until you save. The panel then shows the line it belonged to. If it was the last route, [the line stays](lines.md#a-line-without-routes) until you delete it too.

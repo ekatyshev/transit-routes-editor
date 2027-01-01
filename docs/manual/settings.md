@@ -1,6 +1,6 @@
 # Settings
 
-Open them with the gear at the top right. Changes count once you press **Save settings**. **Hotkeys** at the bottom shows all hotkeys.
+Open them with the gear at the top right. Changes count once you press **Save settings**.
 
 ## General
 

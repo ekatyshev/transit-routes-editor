@@ -13,7 +13,7 @@ export const keyText = (key: string) => (MAC ? key.replace('Ctrl', '⌘').replac
 export const HOTKEYS: [group: string, keys: [key: string, name: string][]][] = [
   ['Anywhere', [
     ['/', 'Filter routes'], ['T', 'Filters'], ['S', 'Show routes in this area'], ['Shift + N', 'Create new route'], ['N', 'Pick a stop or road on the map'], ['Shift + E', 'Edit the ticked routes'],
-    ['Ctrl + Z', 'Undo'], ['Ctrl + Shift + Z', 'Redo'], ['Ctrl + Enter', 'Review changes'], ['L', 'Language of names'], ['I', 'Switch between the map and imagery'], ['Ctrl + ,', 'Settings'], ['Esc', 'One step back, or close'], ['?', 'This list'],
+    ['Ctrl + Z', 'Undo'], ['Ctrl + Shift + Z', 'Redo'], ['Ctrl + Enter', 'Review changes'], ['L', 'Language of names'], ['I', 'Switch between the map and imagery'], ['Ctrl + ,', 'Settings'], ['Esc', 'One step back, or close'], ['?', 'Help'],
   ]],
   ['With a route open', [
     ['Ctrl + E', 'Edit'], ['Ctrl + S', 'Done'], ['[', 'Previous tab'], [']', 'Next tab'], ['Z', 'Zoom to the route'], ['O', 'Create the opposite direction'], ['D', 'Duplicate as a new variant'],
@@ -48,7 +48,7 @@ export function press(app: App, e: KeyboardEvent): boolean {
   const open = !menu && app.route && !app.rest && !app.onLine && app.mayEdit;
   const f = el ? () => (el instanceof HTMLInputElement ? (el.focus(), el.select()) : el.click())
     : menu && !(key === 'I' && app.layersOpen) ? undefined
-    : key === '?' ? () => app.set({ dialog: { kind: 'keys' } })
+    : key === '?' ? () => app.set({ dialog: { kind: 'help' } })
     : key === '/' && (app.tool === 'pick' || app.picked) ? () => { // the list lies under what was picked
       app.tool === 'pick' ? app.setTool('none') : app.unpick();
       setTimeout(() => document.querySelector<HTMLInputElement>('.search input')?.focus(), 50);

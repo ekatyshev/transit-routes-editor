@@ -108,7 +108,7 @@ describe('deleting and copying a route', () => {
     const a = await start(Rel(3, 'r1', { ...line, route_master: 'tram', ref: '7', operator: 'O' }));
     await a.open(1, false, true); await a.deleteRoute(); await a.save('c', '');
     expect(a.ds.edits.size).toBe(0); expect(a.emptyRows().map(r => r.id)).toEqual([3]);
-    await a.newRoute(undefined, 3); const id = a.selected!;
+    await a.newVariant(); const id = a.selected!;
     expect(a.route!.tags).toMatchObject({ type: 'route', route: 'tram', ref: '7', operator: 'O' }); expect(show(a.ds, 3)).toBe(`r${id}`); expect(a.emptyRows()).toEqual([]);
     await a.open(null); expect(a.ds.edits.size).toBe(0); expect(a.emptyRows().map(r => r.id)).toEqual([3]); // left blank, so it was never made
   });
@@ -117,6 +117,27 @@ describe('deleting and copying a route', () => {
     await a.open(1, false, true); const m = (await a.newMaster([1]))!; await a.deleteRoute();
     expect(a.ds.relation(m)).toBeUndefined(); expect(a.emptyRows()).toEqual([]);
     await a.deleteLine(3); expect(show(a.ds, 3)).toBe('r2');
+  });
+  it('deleting a variant leaves the panel at its line, still in editing', async () => {
+    const a = await start(Rel(3, 'r1 r2', line));
+    await a.open(1, false, true); await a.deleteRoute();
+    expect(a.ds.relation(1)).toBeUndefined(); expect(a.selected).toBe(2); expect(a.onLine).toBe(true); expect(a.line?.id).toBe(3); expect(a.editMode).toBe(true);
+    const b = await start(Rel(3, 'r2', line)); await b.open(1, false, true); await b.deleteRoute(); expect(b.selected).toBeNull(); // no line, nothing left to show
+  });
+  it('a new variant takes the tags of its line, and both come and go in one step', async () => {
+    const a = await start(Rel(3, 'r1 r2', { ...line, route_master: 'tram', ref: '7', name: 'Line 7' }));
+    a.ds.load([Rel(1, 'w1', { type: 'route', route: 'tram', ref: '7a', colour: 'red', from: 'A', to: 'B', name: 'Tram 7: A => B', note: 'x' })].map(r => ({ ...r, version: 9 })), 'api');
+    await a.open(1); await a.newVariant(); const id = a.selected!;
+    expect(id).toBeLessThan(0); expect(a.editing).toBe(true); expect(show(a.ds, 3)).toBe(`r1 r2 r${id}`);
+    expect(a.route!.tags).toEqual({ type: 'route', route: 'tram', 'public_transport:version': '2', ref: '7', colour: 'red' });
+    await a.open(2); expect(a.ds.edits.size).toBe(0); expect(a.ds.relation(id)).toBeUndefined(); // left blank
+  });
+  it('a route without a line gets one together with its new variant', async () => {
+    const a = await start(Rel(7, 'w1', { type: 'route', route: 'bus', ref: '5', operator: 'O', from: 'A', to: 'B', name: 'Bus 5: A => B' }));
+    await a.open(7); await a.newVariant(); const id = a.selected!, m = a.line!;
+    expect(m.tags).toEqual({ type: 'route_master', route_master: 'bus', ref: '5', operator: 'O', name: 'Bus 5' }); expect(show(a.ds, m.id)).toBe(`r7 r${id}`); expect(a.ds.edits.size).toBe(2);
+    a.undo(); expect(a.ds.edits.size).toBe(0); expect(a.ds.relation(m.id)).toBeUndefined();
+    await a.open(7); await a.newVariant(); await a.changeTags(a.selected!, { from: 'B' }); await a.open(7); expect(a.ds.edits.size).toBe(2); // no longer blank
   });
   it('counts ticked lines, not variants', async () => {
     const a = await start(Rel(3, 'r1 r2', line), Rel(7, 'w1'));

@@ -68,7 +68,7 @@ export const isLine = (r?: OsmRelation) => r?.tags?.type === 'route_master';
 /** A line that no route belongs to. */
 export const isEmptyLine = (r?: OsmRelation) => isLine(r) && !r!.members.some(m => m.type === 'relation');
 export const masterOf = (ds: Dataset, id: number) => ds.parents('relation', id).find(p => p.tags?.type === 'route_master');
-const MASTER_KEYS = ['ref', 'operator', 'network', 'colour', 'network:wikidata', 'operator:wikidata', 'network:short'];
+const MASTER_KEYS = ['ref', 'operator', 'network', 'colour', 'network:wikidata', 'operator:wikidata', 'network:short', 'operator:short'];
 /** Put a route next to its sibling under one route_master, making the master when there is none. */
 export function joinMaster(tx: Tx, id: number, sibling: number) {
   const m = masterOf(tx.ds, sibling);
@@ -81,6 +81,18 @@ export function createMaster(tx: Tx, ids: number[]): number {
   for (const k of MASTER_KEYS) if (t[k] && all.every(x => x[k] === t[k])) tags[k] = t[k];
   tags.name = lineName(t);
   return tx.create({ type: 'relation', tags, members: ids.map(ref => ({ type: 'relation', ref, role: '' })) });
+}
+/**
+ * A new, empty route of a line. It has the tags that describe the whole line, from the line itself and what that lacks from `like`,
+ * a route of it. A route without a line gets one for both. What is about one variant, such as its ends, is not copied.
+ */
+export function createVariant(tx: Tx, line: number | undefined, like: number | undefined): number {
+  const m = line === undefined ? {} : tx.ds.relation(line)?.tags ?? {}, r = like === undefined ? {} : tx.ds.relation(like)?.tags ?? {};
+  const same = Object.fromEntries(MASTER_KEYS.flatMap(k => { const v = m[k] ?? r[k]; return v ? [[k, v]] : []; }));
+  const id = tx.create({ type: 'relation', tags: { type: 'route', route: m.route_master ?? r.route ?? 'bus', 'public_transport:version': '2', ...same }, members: [] });
+  if (line !== undefined) tx.members(line, ms => [...ms, { type: 'relation', ref: id, role: '' }]);
+  else if (like !== undefined) createMaster(tx, [like, id]);
+  return id;
 }
 /** Delete a relation and take it out of everything that contains it, as OSM refuses it otherwise. A line left without routes stays, unless it was never saved. All parents must be loaded. */
 export function removeRelation(tx: Tx, id: number) {
