@@ -5,6 +5,8 @@ administrative unit, repair it, change many routes at once, and create new ones.
 
 Open it: **https://ekatyshev.github.io/tredi/**, or try the [sample town](https://ekatyshev.github.io/tredi/?demo), where nothing leaves the browser.
 
+How to use it is in the [user manual](docs/manual/README.md).
+
 It is an early version. Routes that do not follow PTv2 open too: problems are shown and do not stop you from working. Changes to the real map can be
 downloaded and uploaded with JOSM; saving from the editor works on the practice server only for now.
 
@@ -217,6 +219,7 @@ A private repository needs a paid GitHub plan for this, and the variable `PUBLIS
 | `src/ui/tokens.css` | Every colour by its name, listed in [docs/colours.md](docs/colours.md) |
 | `src/sandbox` | Copying data to the practice server |
 | `src/demo` | The sample town |
+| `docs/manual` | The user manual. Its hotkeys and pictures are made by `npm run manual:hotkeys` and `npm run manual:images` |
 | `docs/uui.md` | Index of the UUI design system, whose look the editor follows |
 
 ## Not there yet

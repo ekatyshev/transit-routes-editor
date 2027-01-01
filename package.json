@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "tsc -p . && vite build",
     "preview": "vite preview",
-    "e2e": "node test/e2e.mjs"
+    "e2e": "node test/e2e.mjs",
+    "manual:hotkeys": "vitest run test/manual.test.ts -u",
+    "manual:images": "node test/manual-images.mjs"
   },
   "license": "ISC",
   "dependencies": {

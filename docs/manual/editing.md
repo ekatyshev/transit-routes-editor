@@ -1,0 +1,69 @@
+# Editing stops, roads and tags
+
+Open a route and press **Edit**. Press **Done** to stop editing. Your changes are kept for [review](saving.md), and nothing is sent to OpenStreetMap by it.
+
+![A route being edited, with a stop chosen](images/editing-stops.png)
+
+## Add and remove on the map
+
+Zoom in until you see single streets. Then:
+
+| Action | Result |
+| --- | --- |
+| Click a stop or road | Adds it to the route, or selects it if it is there already |
+| `Shift` + click | Removes it from the route, also when zoomed out |
+| `Alt` + click on a road | Adds it a second time, for routes that pass it twice |
+
+A new stop or road goes to the place in the order where it fits. On a touch screen, tap a stop or road of the route and remove it in the panel.
+
+## Stops tab
+
+- Drag a stop by the dots before it to change the order, or click it and use the arrows.
+- Click a stop to change its role, or to **Remove** it from the route.
+
+## Add a new stop
+
+Right-click an empty place and choose **Add new stop**. Or press the **New platform** button in the panel and click the place on the map; press **Done** above the map when you have added enough.
+
+The stop is on the map at once, and you can type its name. Leave the name empty if you do not know it. While you are editing a route, the new stop goes into it.
+
+## Rename or delete a stop
+
+Right-click the stop and choose **Edit stop**, or click it in the **Stops** tab and press **Edit stop…**. The stop does not have to be in the open route.
+
+**Delete** removes the stop from the map, not only from the route. TREdi first asks OpenStreetMap what else uses it. If anything does, you see what it is and choose between **Keep it** and **Delete everywhere**. When the stop is a point of a road, only its stop tags are removed and the road stays whole.
+
+Existing stops cannot be moved in TREdi.
+
+## Ways tab
+
+![The ways of a route, with a gap](images/ways-tab.png)
+
+Click a way to see it on the map. While editing, a chosen way has buttons to change its role, to **Remove** it, to [split it](splitting-and-roundabouts.md), and to [reroute from it](rerouting.md).
+
+Tick several ways to remove them together. With `Shift`, everything between two ways is ticked. On a touch screen, hold a way to tick it. Ticked ways that follow each other can also be [applied to other routes](many-routes.md#the-same-roads-for-several-routes).
+
+## Fill a gap
+
+A gap is shown in the **Ways** tab and as a dashed red line on the map. Click it to see the place.
+
+- **Fill along roads** finds the missing roads between the two sides.
+- **Split there** is offered where the route turns off partway along a road. It keeps only the part that is driven.
+
+If no connection is found, add a road by hand and try again.
+
+## Build path from stops
+
+The **Build path from stops** button finds a path along the roads through all stops in order. It replaces the ways the route has now. Check the result, as the shortest way is not always the one the bus takes.
+
+## Info tab
+
+The fields at the top are the tags nearly every route needs: type, number, name, from, to, via, operator, network and colour. All other tags are below. **Add tag** adds a line for a new one, and the cross removes one.
+
+There is no button to apply: a field counts when you leave it or press `Enter`. If the same key is there twice, it is marked, and has to be put right before you can press **Done**.
+
+**Generate** makes the name from the other fields. It needs **From** and **To**. How names are worded can be changed in the [settings](settings.md#names-of-routes).
+
+## Undo and redo
+
+The arrows at the top, or `Ctrl + Z` and `Ctrl + Shift + Z`, go back and forth through all your changes. Point at an arrow to see what it would undo or redo.
