@@ -65,7 +65,7 @@ Measured in a browser from the real components. Loveship and Promo have the same
 | Button, outline secondary | | | gray 70 | Border gray 60, pointed at gray 20, pressed gray 30 |
 | Button, outline critical | | | red 50 | Border red 50, pointed at red 10 |
 | Button that is off | | | gray 50 | Solid: gray 30. Outline: border gray 30 |
-| MultiSwitch 30 | 30 | 12 | 14/18, 600 | Buttons touch. Chosen: solid blue. Others: white, blue text and border |
+| MultiSwitch 30 | 30 | 12 | 14/18, 600 | Buttons touch. Chosen: solid blue. Others: white, blue text and border. With icons only, as above the route list, 30 wide |
 | TextInput 30, 36 | 30, 36 | 12 | 14/18, 400 | Border gray 40, pointed at gray 60, focus blue, invalid red 50 |
 | PickerInput 30 | 30 | 12 | 14/18, 400 | Arrow 18 px, turns when open |
 | PickerInput list | 36 a row | 12 | 14/18, 400 | Pointed at gray 10, tick on the chosen row, shadow 2, corners 6 px |

@@ -157,6 +157,15 @@ export function legWhole(ds: Dataset, l: Leg): LonLat[] {
   const ring = w.nodes.slice(0, -1), i = ring.indexOf(l.nodes[0]), on = [...ring.slice(i), ...ring.slice(0, i), ring[i]];
   return (l.dir === 1 ? on : on.reverse()).map(n => ds.coord(n)).filter(Boolean) as LonLat[];
 }
+/** The points from one to the other. The same point twice is once all the way round. */
+export function around(w: OsmWay, from: number, to: number, dir: 1 | -1): number[] {
+  const ring = w.nodes.slice(0, -1), n = ring.length, b = ring.indexOf(to);
+  let i = ring.indexOf(from);
+  if (i < 0 || b < 0) return [];
+  const out = [ring[i]];
+  do { i = (i + dir + n) % n; out.push(ring[i]); } while (i !== b);
+  return out;
+}
 /** How many lines further from the road this pass is drawn. On a roundabout or another loop all passes lie on one circle, so that they meet the roads beside it. */
 export const shiftOf = (ds: Dataset, l: Leg) => { const w = ds.way(l.way); return w && (isRing(w) || /^(roundabout|circular)$/.test(w.tags?.junction ?? '')) ? 0 : l.lane; };
 /** The change of heading at b, in degrees. */

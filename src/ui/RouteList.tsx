@@ -7,8 +7,8 @@ import type { Area } from '../osm/backend';
 import type { OsmRelation } from '../osm/types';
 import { shown } from './lang';
 import { ModeIcon } from './ModeIcon';
-import { Badge, count, CROSS, icon, NewRoute, routeTitle, Spinner, useMenu } from './parts';
-import { List as Options, step } from './Picker';
+import { Badge, count, CROSS, icon, NewRoute, REFRESH, routeTitle, Spinner, useMenu } from './parts';
+import { List as Options, MultiSwitch, step } from './Picker';
 import { Actions, Edited, onHold, RouteItem } from './RouteItem';
 
 /** `covered`: another panel lies over it, so it must not take the keyboard. It stays in place to keep its scroll position. */
@@ -99,8 +99,8 @@ const List = memo(function List({ app, covered }: ListProps) {
         <AreaSearch app={app} />
         {app.areas.length > 0 && <ul className="chips">{app.areas.map(({ area, state, ids, on }) => (
           <li key={area.id} className={on ? '' : 'off'}>
-            <button className="name" data-tip={`${area.name}\n${state === 'failed' ? 'Its routes were not loaded. Click to try again' : 'Show on the map'}`} onClick={() => (state === 'failed' ? app.addArea(area) : area.bbox && app.flyTo(area.bbox))}>{area.name}</button>
-            {state === 'done' ? <span className="count">{size(ids)}</span> : state === 'failed' ? <span className="flag maybe" role="img" aria-label="Not loaded">!</span> : <Spinner />}
+            <button className="name" data-tip={`${area.name}\nShow on the map`} onClick={() => area.bbox && app.flyTo(area.bbox)}>{area.name}</button>
+            {state === 'done' ? <span className="count">{size(ids)}</span> : state === 'failed' ? <button className="refresh" aria-label={`Load ${area.name} again`} data-tip="Not loaded. Try again" onClick={() => app.reloadAreas(area.id)}><span className="flag maybe">{REFRESH}</span></button> : <Spinner />}
             <button className="cross" aria-label={`Remove ${area.name}`} data-tip="Remove the area with its routes from the list" onClick={() => app.removeArea(area.id)}>{CROSS}</button>
           </li>
         ))}</ul>}
@@ -129,7 +129,7 @@ const List = memo(function List({ app, covered }: ListProps) {
         <label>{app.mayEdit && <input type="checkbox" checked={all} disabled={!rows.length} onChange={() => app.checkAll(all ? [] : rows.map(r => r.id))} />}{app.checked.size ? `${app.checkedLines} selected` : count(groups.length, 'route')}</label>
         <span className="grow" />
         {app.checked.size > 0 && <button className="ghost" data-tip="Edit selected" data-key="Shift + E" onClick={() => app.set({ dialog: { kind: 'bulk' } })}>Edit selected</button>}
-        <button className="quiet icon" aria-label={app.compact ? 'Show names' : 'Show only numbers'} data-tip={app.compact ? 'Show names' : 'Show only numbers'} onClick={() => app.setCompact(!app.compact)}>{app.compact ? ROWS : NUMBERS}</button>
+        <MultiSwitch label="View" value={app.compact ? 'compact' : 'list'} onChange={v => app.setCompact(v === 'compact')} options={[{ value: 'list', label: 'List', icon: ROWS }, { value: 'compact', label: 'Compact', icon: NUMBERS }]} />
       </div>
       <div className={'rows' + (app.checked.size ? ' ticking' : '') + (app.compact && groups.length ? ' compact' : '')}>
         {!groups.length && <p className="empty">{app.areas.some(a => a.state === 'waiting' || a.state === 'reading') ? 'Loading the routes.' : app.listed.length || app.filtered ? 'No route matches the filter.' : 'Move the map to a place you know and press “Show routes in this area”.' + (app.backend.areas ? ' You can also load a whole city, district or region with the search above.' : '')}</p>}

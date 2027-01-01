@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { Chevron, icon } from './parts';
 
-export interface Option { value: string; label: string; detail?: string }
+export interface Option { value: string; label: string; detail?: string; icon?: ReactNode }
 const TICK = icon('M4.500 10.500l3.700 3.700 7.300-8');
 
 /** The list under a field, in the style of UUI's PickerInput. It lies over everything, windows too, and never leaves the page. */
@@ -72,9 +72,9 @@ export function Suggest({ id, label, value, options, onChange }: { id?: string; 
   </span>;
 }
 
-/** One of a few short options, all in view. */
-export function MultiSwitch({ labelledby, value, options, onChange }: { labelledby: string; value: string; options: Option[]; onChange: (v: string) => void }) {
-  return <div className="switch" role="group" aria-labelledby={labelledby}>{options.map(o => <button key={o.value} type="button" aria-pressed={o.value === value} onClick={() => onChange(o.value)}>{o.label}</button>)}</div>;
+/** One of a few short options, all in view. An option with an icon shows only that, and its name in a tip. */
+export function MultiSwitch({ label, labelledby, value, options, onChange }: { label?: string; labelledby?: string; value: string; options: Option[]; onChange: (v: string) => void }) {
+  return <div className="switch" role="group" aria-label={label} aria-labelledby={labelledby}>{options.map(o => <button key={o.value} type="button" className={o.icon ? 'icon' : undefined} aria-label={o.icon ? o.label : undefined} data-tip={o.icon ? o.label : undefined} aria-pressed={o.value === value} onClick={() => onChange(o.value)}>{o.icon ?? o.label}</button>)}</div>;
 }
 
 /** A field with its name above it. */

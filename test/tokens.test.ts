@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import { MODES, NEUTRAL } from '../src/model/modes';
+import { MODES, NEUTRAL, NEUTRAL_LINE } from '../src/model/modes';
 
 const read = (f: string) => readFileSync(new URL('../' + f, import.meta.url), 'utf8');
 const names = new Map([...read('src/ui/tokens.css').replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/(--[a-z0-9-]+):([^;}]*)/g)].map(m => [m[1], m[2]]));
@@ -14,7 +14,7 @@ it('the look uses colours by name only', () => {
 it('every name that is used exists', () => {
   for (const [f, text] of files) for (const [, n] of text.matchAll(/['(](--(?:uui|app|route|map)-[a-z0-9-]*[a-z0-9])['")]/g)) expect(names.has(n), `${f}: ${n}`).toBe(true);
   for (const m of MODES) expect(names.has('--route-' + m.id.replace('_', '-')), m.id).toBe(true);
-  expect(value('--route-neutral')).toBe(NEUTRAL);
+  expect(value('--route-neutral')).toBe(NEUTRAL); expect(value('--map-route-neutral')).toBe(NEUTRAL_LINE);
 });
 it('the list in the documentation is complete and right', () => {
   const doc = new Map([...read('docs/colours.md').matchAll(/^\| `(--[a-z0-9-]+)` \| `([^`]+)`/gm)].map(m => [m[1], m[2]]));

@@ -172,7 +172,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
         }} />}
         {place && view.current && app.ds.get(keyOf(place.type, place.id)) && <StopEditor key={place.type + place.id} app={app} stop={place} at={view.current.map.project(place.at)} />}
         {app.layersOpen && <LayersMenu app={app} />}
-        <div className="toasts" aria-live="polite">{app.toasts.map(t => <div key={t.id} className={t.tone}><Sign of={t.tone} /><span>{t.text}</span><button className="quiet icon" onClick={() => app.dismiss(t.id)} aria-label="Dismiss">{CROSS}</button></div>)}</div>
+        <div className="toasts" aria-live="polite">{app.toasts.map(t => <div key={t.id} className={t.tone}><Sign of={t.tone} /><span>{t.text}{app.canReload(t) && <button className="again" onClick={() => app.reloadAreas()}>Try again</button>}</span><button className="quiet icon" onClick={() => app.dismiss(t.id)} aria-label="Dismiss">{CROSS}</button></div>)}</div>
       </main>
       {app.route && <RoutePanel app={app} r={app.route} />}
       <Dialogs app={app} />

@@ -2,6 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { applyLoop, armsOf, around, placeLoop, planExit, planPart } from '../src/model/loops';
 import { loopCuts, piecesOf, repairLate, splitWay, undoSplits } from '../src/model/split';
 import { traceRoute } from '../src/model/trace';
+import { Driver } from '../src/model/drive';
+import { applyStep, planStep, seatOf, stepCuts, type Stand, type Step } from '../src/model/lay';
+import { modeOf } from '../src/model/modes';
+import { cancelReroute, restOf, startReroute } from '../src/model/reroute';
+import { Router } from '../src/model/router';
 import type { Dataset } from '../src/osm/dataset';
 import type { OsmElement, Tags } from '../src/osm/types';
 import { N, Rel, W, ways, world } from './helpers';
@@ -70,14 +75,52 @@ describe('a roundabout', () => {
     const d = star(ROUND, 0, [Rel(1, 'w4', V2)], [W(7, [27, 7], { highway: 'primary', oneway: 'yes' }), W(10, [10, 30], { highway: 'footway' }), W(4, [24, 4], { highway: 'primary', oneway: 'yes' })]);
     expect(names(d)).toEqual([1]);
   });
-  it('stays whole when the route goes on along an exit', () => {
+  it('is split where the route comes on to it and leaves it along an exit', () => {
     const d = star(ROUND, 0, [Rel(1, 'w4', V2)]), p = placeLoop(d, d.relation(1)!, RING)!, arm = armsOf(d, d.relation(1)!, p)[1];
     const plan = planExit(d, p, arm);
-    expect(plan.cuts.size).toBe(0);
+    expect([...plan.cuts]).toEqual([[RING, [3, 9]]]);
     d.change('x', tx => applyLoop(tx, 1, plan));
-    expect(ways(d, 1)).toEqual([4, RING, 10]);
+    expect(ways(d, 1)).toHaveLength(3); expect(d.way(ways(d, 1)[1])).toMatchObject({ nodes: [4, 5, 6, 7, 8, 9, 10], tags: ROUND });
     expect(nodesOf(d, 1)).toEqual([24, 4, 5, 6, 7, 8, 9, 10, 30]);
-    expect([...d.edits.keys()]).toEqual(['r1']);
+    // At the start of a route, and all the way round, where nothing is split.
+    const e = star(ROUND, 5, [Rel(1, 'w7 w8', V2)], [N(40, 9, 0), W(8, [27, 40])]), q = placeLoop(e, e.relation(1)!, RING)!;
+    e.change('x', tx => applyLoop(tx, 1, planExit(e, q, armsOf(e, e.relation(1)!, q)[0])));
+    expect(nodesOf(e, 1)).toEqual([24, 4, 5, 6, 7, 27, 40]); expect(gaps(e, 1)).toBe(0);
+    const f = star(ROUND, 0, [Rel(1, 'w4', V2)]), s = placeLoop(f, f.relation(1)!, RING)!;
+    f.change('x', tx => applyLoop(tx, 1, planExit(f, s, armsOf(f, f.relation(1)!, s).at(-1)!)));
+    expect(ways(f, 1)).toEqual([4, RING, 4]); expect([...f.edits.keys()]).toEqual(['r1']);
+  });
+  it('is split while a route is laid step by step, in 300 random cases', () => {
+    const rand = rng(3), pick = <T,>(l: T[]) => l[Math.floor(rand() * l.length)], arms = [1, 4, 7, 10];
+    let split = 0, whole = 0, again = 0;
+    for (let n = 0; n < 300; n++) {
+      const others = Array.from({ length: 3 }, (_, i) => Rel(i + 2, `w${pick(arms)} w100 w${pick(arms)}`, V2)), a = pick(arms), listed = rand() < 0.3;
+      const d = star(ROUND, Math.floor(rand() * SIZE), [Rel(1, listed ? `w${a} w100` : `w${a}`, V2), ...others]), before = others.map(r => nodesOf(d, r.id));
+      let stand: Stand | null = null, want = [a + 20, a];
+      for (let k = 0; k < 4; k++) {
+        const router = new Router(d, modeOf({ route: 'bus' })), dr = new Driver(d, router, new Map()), r = d.relation(1)!, seat = seatOf(d, r, stand);
+        const heads = seat ? [router.arriving(seat.way, seat.dir, seat.to)!] : dr.headsOf(r).filter(h => h.to === a), c = pick(dr.next(heads).filter(c => (k > 0 || c.edges[0].way !== a) && d.way(c.edges.at(-1)!.way)!.tags?.junction === undefined));
+        if (!c) break;
+        const p: Step = planStep(d, r, stand, c.edges, false)!, cuts = stepCuts(d, p), had = d.way(RING)!.nodes, was = d.edits;
+        for (const e of c.edges) { const ns = d.way(e.way)!.nodes, x = e.dir === 1 ? ns.slice(e.i, e.j + 1) : ns.slice(e.j, e.i + 1).reverse(); want = [...want, ...x.slice(1)]; }
+        d.change('step', tx => { applyStep(tx, 1, p); undoSplits(tx, was); });
+        if (cuts.has(RING) && had[0] === had.at(-1)) split++; else if (had[0] === had.at(-1)) whole++; else again++;
+        const why = `case ${n} step ${k}: ${ways(d, 1)}`;
+        expect(nodesOf(d, 1), why).toEqual(want); expect(gaps(d, 1), why).toBe(0);
+        others.forEach((o, i) => { expect(nodesOf(d, o.id), why).toEqual(before[i]); expect(gaps(d, o.id), why).toBe(0); });
+        for (const w of ways(d, 1)) expect(d.way(w)!.nodes.every(x => want.includes(x)), why).toBe(true);
+        stand = p.stand;
+      }
+    }
+    expect(split).toBeGreaterThan(100); expect(whole).toBeGreaterThan(10); expect(again).toBeGreaterThan(100);
+  });
+  it('is split in the old shape of a route that is being rerouted as well', () => {
+    const d = star(ROUND, 2, [Rel(1, 'w4 w100 w10', V2)]), was = nodesOf(d, 1);
+    d.change('x', tx => startReroute(tx, 1, 0));
+    const p = placeLoop(d, d.relation(1)!, RING)!;
+    d.change('x', tx => applyLoop(tx, 1, planExit(d, p, armsOf(d, d.relation(1)!, p)[0])));
+    expect(nodesOf(d, 1)).toEqual([24, 4, 5, 6, 7, 27]); expect(nodesOf(d, restOf(d, 1)!.id)).toEqual(was); expect(gaps(d, restOf(d, 1)!.id)).toBe(0);
+    d.change('x', tx => cancelReroute(tx, 1)); expect(nodesOf(d, 1)).toEqual(was); expect(gaps(d, 1)).toBe(0);
   });
   it('can be where the route ends, at any point, or starts', () => {
     const d = star(ROUND, 5, [Rel(1, 'w4', V2), Rel(2, 'w1 w100 w10', V2), Rel(3, 'w7', V2)]), was = nodesOf(d, 2);

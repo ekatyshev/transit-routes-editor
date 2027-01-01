@@ -6,7 +6,9 @@ import { modeOf } from './modes';
 import { cutsFor, pathEnd, realisePath, wayInsertIndex } from './paths';
 import { wayCost } from './router';
 import { loopCuts, piecesAlong, splitWay } from './split';
-import { isRing, onewayFor, traceRoute } from './trace';
+import { around, isRing, onewayFor, traceRoute } from './trace';
+
+export { around };
 
 /**
  * A closed way in a route. It has no ends that would tell where the route comes on to it and leaves it, so the user does:
@@ -59,19 +61,10 @@ export function placeLoop(ds: Dataset, r: OsmRelation, way: number, stand?: Stan
 
 /** The directions in which the loop can be driven. */
 export const loopDirs = (ds: Dataset, r: OsmRelation, way: number): (1 | -1)[] => { const one = onewayFor(ds.way(way)?.tags, modeOf(r.tags).rail); return one ? [one] : [1, -1]; };
-/** The points from one to the other. The same point twice is once all the way round. */
-export function around(w: OsmWay, from: number, to: number, dir: 1 | -1): number[] {
-  const ring = w.nodes.slice(0, -1), n = ring.length, b = ring.indexOf(to);
-  let i = ring.indexOf(from);
-  if (i < 0 || b < 0) return [];
-  const out = [ring[i]];
-  do { i = (i + dir + n) % n; out.push(ring[i]); } while (i !== b);
-  return out;
-}
 export const coordsOf = (ds: Dataset, nodes: number[]) => nodes.map(n => ds.coord(n)).filter(Boolean) as LonLat[];
 
 /** A road that leaves the roundabout, or for the start of a route one that leads on to it. */
-export interface Arm { node: number; way: number; from: number; to: number; back: boolean; coords: LonLat[] }
+export interface Arm { node: number; way: number; from: number; to: number; back: boolean; dir: 1 | -1; coords: LonLat[] }
 /** In the order they are passed. The road the route came by is the last one. */
 export function armsOf(ds: Dataset, r: OsmRelation, p: LoopPlace): Arm[] {
   const w = ds.way(p.way)!, mode = modeOf(r.tags), out = p.side !== 'start', dir = loopDirs(ds, r, p.way)[0];
@@ -89,16 +82,18 @@ export function armsOf(ds: Dataset, r: OsmRelation, p: LoopPlace): Arm[] {
       // The next point of the road is on the loop as well: a piece of the loop itself drawn twice, not a way out.
       if (ring.has(o.nodes[j + d])) return [];
       const [from, to] = out ? [j, far] : [far, j], part = o.nodes.slice(Math.min(j, far), Math.max(j, far) + 1);
-      return [{ node, way: o.id, from, to, back: node === p.at, coords: coordsOf(ds, d === 1 ? part : part.reverse()) }];
+      return [{ node, way: o.id, from, to, back: node === p.at, dir, coords: coordsOf(ds, d === 1 ? part : part.reverse()) }];
     });
   }));
 }
 
 export interface LoopPlan { place: LoopPlace; arm: Arm | null; from: number; to: number; dir: 1 | -1; cuts: Map<number, number[]> }
-/** Over the roundabout and on along a road. The roundabout stays in one piece. */
+/** Over the roundabout and on along a road. Only the part that is driven goes into the route, so the roundabout is split unless the route goes all the way round. */
 export function planExit(ds: Dataset, p: LoopPlace, arm: Arm): LoopPlan {
   const spans = [...(p.trim ? [p.trim] : []), arm].map(({ way, from, to }) => ({ way, from, to }));
-  return { place: p, arm, from: p.at!, to: arm.node, dir: 1, cuts: cutsFor(ds, { spans, length: 0 }, false) };
+  const [from, to] = p.side === 'start' ? [arm.node, p.at!] : [p.at!, arm.node], cuts = cutsFor(ds, { spans, length: 0 }, false), at = loopCuts(ds, p.way, [from, to]);
+  if (at.length) cuts.set(p.way, at);
+  return { place: p, arm, from, to, dir: arm.dir, cuts };
 }
 /** Only the part of the loop between two points. */
 export function planPart(ds: Dataset, p: LoopPlace, from: number, to: number, dir: 1 | -1): LoopPlan | null {
@@ -113,13 +108,13 @@ export function applyLoop(tx: Tx, id: number, plan: LoopPlan) {
   // The place is kept free while roads are split, so that only the rest of the route is repaired.
   tx.put({ ...r, members: [...r.members.slice(0, p.index), { type: 'relation', ref: 0, role: '\0hole' }, ...r.members.slice(p.index + p.replace)] });
   let ms: Member[];
+  const over = () => { const at = plan.cuts.get(p.way); return (at ? piecesAlong(ds, splitWay(tx, p.way, at), around(w, plan.from, plan.to, plan.dir)) : [p.way]).map(ref => ({ ...whole, ref })); };
   if (arm) {
     const span = { way: arm.way, from: arm.from, to: arm.to }, made = realisePath(tx, { spans: [...(p.trim ? [p.trim] : []), span], length: 0 }, false), k = p.trim ? 1 : 0;
-    ms = p.side === 'start' ? [...made, whole] : [...made.slice(0, k), whole, ...made.slice(k)];
+    ms = p.side === 'start' ? [...made, ...over()] : [...made.slice(0, k), ...over(), ...made.slice(k)];
   } else {
-    const head = p.trim ? realisePath(tx, { spans: [p.trim], length: 0 }, false) : [], at = plan.cuts.get(p.way);
-    const part = at ? piecesAlong(ds, splitWay(tx, p.way, at), around(w, plan.from, plan.to, plan.dir)) : [p.way];
-    ms = [...head, ...part.map(ref => ({ ...whole, ref }))];
+    const head = p.trim ? realisePath(tx, { spans: [p.trim], length: 0 }, false) : [];
+    ms = [...head, ...over()];
   }
   if (gone[0]?.role && ms[0]) ms[0] = { ...ms[0], role: gone[0].role };
   tx.members(id, cur => cur.flatMap(m => (m.role === '\0hole' ? ms : [m])));

@@ -3,7 +3,7 @@ import * as maplibregl from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { BY_ITSELF, type App } from '../app';
 import { classify, servedStops, wayCoords } from '../model/members';
-import { colorOf, modeOf, NEUTRAL } from '../model/modes';
+import { lineColorOf, modeOf, NEUTRAL_LINE } from '../model/modes';
 import { RAIL_FOR, wayCost } from '../model/router';
 import { cornerOf, joinLines, legCoords, legWhole, shiftOf, traceRoute, type Leg } from '../model/trace';
 import { keyOf, type BBox, type LonLat, type OsmRelation, type OsmWay } from '../osm/types';
@@ -108,7 +108,7 @@ export class MapView {
     // Everything is drawn in solid colours: see-through lines blend where they cross or lie over each other.
     L('roads', 'roads', 'line', { 'line-color': roads(), 'line-width': byZoom(1, 3) });
     L('routes', 'routes', 'line', { 'line-color': others(), 'line-width': byZoom(1.5, 4) });
-    L('use', 'use', 'line', { 'line-color': NEUTRAL, 'line-width': byZoom(2.5, 5) });
+    L('use', 'use', 'line', { 'line-color': NEUTRAL_LINE, 'line-width': byZoom(2.5, 5) });
     L('hover', 'hover', 'line', { 'line-color': ['get', 'color'], 'line-width': byZoom(4, 8) });
     L('range', 'range', 'line', { 'line-color': token('--app-selected'), 'line-width': byZoom(9, 18) });
     // Each leg is drawn beside the road on the side traffic uses; repeats move further out.
@@ -232,7 +232,7 @@ export class MapView {
   }
   private path(r: OsmRelation) { const ds = this.app.ds; return r.members.flatMap(x => { const w = x.type === 'way' && classify(ds, x) === 'path' ? ds.way(x.ref) : undefined; return w && wayCoords(ds, w.id).length > 1 ? [w] : []; }); }
   /** A whole route as one line in its own colour. */
-  private whole(id: number) { const { ds } = this.app, r = ds.relation(id); return r ? [line(this.path(r).map(w => wayCoords(ds, w.id)), { color: colorOf(r.tags) }, true)] : []; }
+  private whole(id: number) { const { ds } = this.app, r = ds.relation(id); return r ? [line(this.path(r).map(w => wayCoords(ds, w.id)), { color: lineColorOf(r.tags) }, true)] : []; }
   private put(id: string, features: any[]) { (this.map.getSource(id) as maplibregl.GeoJSONSource).setData(fc(features) as any); }
 
   /** Push what changed to the map. Sources are rebuilt only when their inputs differ. */
@@ -305,7 +305,7 @@ export class MapView {
     if (k === this.last.drive) return;
     this.last.drive = k;
     if (!v) { for (const s of ['drive', 'drivepts', 'drivekeys']) this.put(s, []); return; }
-    const join = (es: { coords: LonLat[] }[]) => es.flatMap((e, i) => (i ? e.coords.slice(1) : e.coords)), color = colorOf(ds.relation(v.route)?.tags), last = v.laid.at(-1);
+    const join = (es: { coords: LonLat[] }[]) => es.flatMap((e, i) => (i ? e.coords.slice(1) : e.coords)), color = lineColorOf(ds.relation(v.route)?.tags), last = v.laid.at(-1);
     const lines: any[] = [], pts: any[] = [], keys: any[] = [];
     for (const c of v.choices) {
       if (!c.uturn && c.busy > c.near) lines.push(line(join(c.edges.slice(c.near)), { part: 'far' }));
@@ -332,7 +332,7 @@ export class MapView {
     if (k === this.last.drive) return;
     this.last.drive = k;
     const px = (c: LonLat[]) => { const q = c.map(p => m.project(p)); return q.slice(1).reduce((s, b, i) => s + Math.hypot(b.x - q[i].x, b.y - q[i].y), 0); };
-    const color = colorOf(app.ds.relation(l.route)?.tags), at = [l.place.at, ...l.points].map(n => (n === null ? undefined : app.ds.coord(n))).filter(Boolean) as LonLat[];
+    const color = lineColorOf(app.ds.relation(l.route)?.tags), at = [l.place.at, ...l.points].map(n => (n === null ? undefined : app.ds.coord(n))).filter(Boolean) as LonLat[];
     this.put('drive', choices.map(c => line(c.coords, { part: 'near', key: c.key, edges: 0 })));
     const stay = app.stayTip();
     this.put('drivekeys', l.busy ? [] : [...(stay ? [this.stayKey(stay)] : []), ...choices.map(c => point(this.along(c.coords, c.arm ? 46 : px(c.coords) / 2), { key: c.key, edges: 0, mark: this.key(c.key), over: -Number(c.key) }))]);
@@ -388,7 +388,7 @@ export class MapView {
     const ask = app.dialog?.kind === 'split' ? app.dialog.roads.map(r => wayCoords(ds, r.way)).filter(c => c.length > 1).map(c => line(c, {})) : [];
     // What was clicked to see its routes, with or without a route open.
     const p = app.picked, pickedRoad = p?.type === 'way' && wayCoords(ds, p.id).length > 1 ? [line(wayCoords(ds, p.id), {})] : [];
-    const pickedStop = p && p.type !== 'way' ? [point(p.at, { mark: this.mark('', NEUTRAL, true), color: NEUTRAL, over: 2e6, index: -1, type: p.type, ref: p.id, active: true })] : [];
+    const pickedStop = p && p.type !== 'way' ? [point(p.at, { mark: this.mark('', NEUTRAL_LINE, true), color: NEUTRAL_LINE, over: 2e6, index: -1, type: p.type, ref: p.id, active: true })] : [];
     if (!r) {
       for (const s of ['old', 'sel', 'flow', 'gaps', 'selstops', 'range']) this.put(s, []);
       const cut = app.splitting !== null ? wayCoords(ds, app.splitting) : [];
@@ -397,7 +397,7 @@ export class MapView {
       this.put('selstops', pickedStop);
       return;
     }
-    const color = colorOf(r.tags), legs = traceRoute(ds, r), side = app.leftHand ? -1 : 1, gaps: any[] = [];
+    const color = lineColorOf(r.tags), legs = traceRoute(ds, r), side = app.leftHand ? -1 : 1, gaps: any[] = [];
     legs.forEach((l, i) => {
       const a = legs[i - 1], p = a && ds.coord(a.nodes[a.nodes.length - 1]), q = ds.coord(l.nodes[0]);
       if (l.gapBefore && p && q) gaps.push(line([p, q], {}));
@@ -416,7 +416,7 @@ export class MapView {
     const key = (l: Leg) => `${l.way}|${l.nodes[0]}|${l.nodes.at(-1)}|${l.dir}|${shiftOf(ds, l)}`;
     const drawn = new Set(legs.map(key)), rest = !app.onLine ? [] : (app.line?.members ?? []).flatMap(m => {
       const v = m.type === 'relation' && m.ref !== r.id ? ds.relation(m.ref) : undefined;
-      return v ? traceRoute(ds, v).flatMap(l => { const k = key(l); if (l.missing || drawn.has(k)) return []; drawn.add(k); return [{ c: legCoords(ds, l), all: legWhole(ds, l), off: offOf(l), color: colorOf(v.tags) }]; }) : [];
+      return v ? traceRoute(ds, v).flatMap(l => { const k = key(l); if (l.missing || drawn.has(k)) return []; drawn.add(k); return [{ c: legCoords(ds, l), all: legWhole(ds, l), off: offOf(l), color: lineColorOf(v.tags) }]; }) : [];
     });
     this.put('sel', lines.map(l => line(l.all, { ...l.p, off: l.off })));
     // First what the route has but does not drive: the rest of a loop, or of the road being laid. It gets no arrows. Then the way it goes.

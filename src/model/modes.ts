@@ -24,8 +24,9 @@ export function modeOf(tags: Tags = {}): Mode {
   for (const p of v.split(';')) { const m = byId.get(p.trim()); if (m) return m; }
   return FALLBACK;
 }
-/** For a route without a colour of its own. Its type is told by the icon, not by a made-up colour. The same as --route-neutral in tokens.css. */
-export const NEUTRAL = '#46546a';
+/** For a route without a colour of its own. Its type is told by the icon, not by a made-up colour. Light on badges, so that they don't draw attention, and darker on the map, where it has to stand out from other routes. The same as --route-neutral and --map-route-neutral in tokens.css. */
+export const NEUTRAL = '#cbd5e3', NEUTRAL_LINE = '#7b8ca6';
 export const colorOf = (t: Tags = {}) => hexOf(t.colour ?? t.color) ?? NEUTRAL;
+export const lineColorOf = (t: Tags = {}) => hexOf(t.colour ?? t.color) ?? NEUTRAL_LINE;
 export const isRoute = (t: Tags = {}) => t.type === 'route' && modeOf(t) !== FALLBACK;
 export const isMaster = (t: Tags = {}) => t.type === 'route_master';

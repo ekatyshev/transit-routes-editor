@@ -34,12 +34,12 @@
 --app-spinner:#8a93a1;--app-spinner-track:#dfe3e8;
 --app-badge-border:#b9c0cc;
 /* Routes. The types are the squares in the filter. A route is drawn in its own colour, or else in the neutral one. */
---route-neutral:#46546a;
+--route-neutral:#cbd5e3;
 --route-bus:#0b63ce;--route-trolleybus:#00857a;--route-share-taxi:#b25e00;--route-minibus:#8a6d00;--route-coach:#4b5b8c;--route-tram:#c8102e;--route-light-rail:#a3195b;--route-subway:#7a2a90;--route-train:#3c4650;--route-monorail:#5c4bb3;--route-funicular:#6b4a2f;--route-aerialway:#56707e;--route-ferry:#00789c;
 --route-stop-line:#7f8798;--route-way-line:#d3d8df;--route-against-oneway:#e08a00;
 /* Map */
 --map-ground:#eef0ea;--map-street:var(--white);--map-street-edge:#c9cdc2;--map-area:var(--uui-neutral-80);--map-me:var(--uui-primary-50);
---map-route-other:#94a1b2;--map-road:#98a0ab;--map-road-idle:#c5cad1;--map-road-odd:#cfa58c;
+--map-route-other:#94a1b2;--map-route-neutral:#7b8ca6;--map-road:#98a0ab;--map-road-idle:#c5cad1;--map-road-odd:#cfa58c;
 --map-edge:var(--white);--map-gap:#d00000;
 --map-stop:var(--white);--map-stop-position:var(--uui-neutral-80);--map-stop-border:var(--uui-neutral-80);
 --map-suggest-add:var(--uui-success-60);--map-suggest-remove:var(--uui-critical-60);

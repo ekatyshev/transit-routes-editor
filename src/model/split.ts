@@ -69,7 +69,7 @@ function withLoop(ds: Dataset, loop: OsmWay): Dataset {
 /** Where routes come on to a loop and leave it. */
 interface Pass { index: number; nodes: number[]; joints: number[] }
 function passes(ds: Dataset, r: OsmRelation, loop: OsmWay): Pass[] {
-  if (r.tags?.type !== 'route') return [];
+  if (r.tags?.type !== 'route' && r.tags?.type !== 'x-reroute') return []; // also the old shape of a route that is being rerouted
   if (guessSchema(ds, r) !== 'v1') {
     const legs = traceRoute(ds, r);
     return legs.flatMap((l, k) => {

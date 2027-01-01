@@ -130,7 +130,7 @@ A route is drawn in its own colour from OSM.
 
 | Name | Value | Used for |
 | --- | --- | --- |
-| `--route-neutral` | `#46546a` | Route without a colour of its own |
+| `--route-neutral` | `#cbd5e3` | Badge of a route without a colour of its own |
 | `--route-stop-line` | `#7f8798` | Line and numbers in the list of stops |
 | `--route-way-line` | `#d3d8df` | Line in the list of roads |
 | `--route-against-oneway` | `#e08a00` | Road driven against one-way |
@@ -153,6 +153,7 @@ A route is drawn in its own colour from OSM.
 | Name | Value | Used for |
 | --- | --- | --- |
 | `--map-route-other` | `#94a1b2` | Routes that are not open |
+| `--map-route-neutral` | `#7b8ca6` | Open route without a colour of its own |
 | `--map-road` | `#98a0ab` | Road that can be clicked, while a tool is on |
 | `--map-road-idle` | `#c5cad1` | The same with no tool on |
 | `--map-road-odd` | `#cfa58c` | Road that this type of route rarely uses |

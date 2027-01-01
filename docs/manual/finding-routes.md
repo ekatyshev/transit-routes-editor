@@ -21,7 +21,7 @@ If a place is not offered, type its whole name, in any language, and press `Ente
 
 Until you press **Load**, the places stay in the field and the map shows their boundaries with a dashed line. The cross takes a place out again, and so does `Backspace` while nothing is typed.
 
-All routes of the places are loaded. Each place you load has a chip with the number of its routes. Click the name to see the place on the map, or the cross to remove it with its routes. If a place could not be loaded, its chip has an exclamation mark; click the name to try again.
+All routes of the places are loaded. Each place you load has a chip with the number of its routes. Click the name to see the place on the map, or the cross to remove it with its routes. If a place could not be loaded, its chip has a yellow **Try again** button with a round arrow. The message has one too, which loads all places that failed.
 
 While there are any places, the list holds only their routes. Press **Show routes in this area** to add those in the map view. A route you have open, and routes you have changed, always stay in the list.
 
@@ -48,7 +48,7 @@ Each row is one line or one route. Its badge has the type of transport, the numb
 
 Numbers at the end of a row tell about [problems](problems.md): red for certain ones, yellow for possible ones. A small dot at the very end means that the route has been changed and not saved yet.
 
-The button above the list on the right, **Show only numbers**, leaves only the badges, so that many more routes fit. Point at a badge to see the name of the route, and click to open it. A red or yellow dot marks problems, a dark one changes that are not saved. To select routes, hold `Shift` and click, or hold a badge on a touch screen. **Show names** brings the list back.
+Above the list on the right you choose how it looks. **Compact** leaves only the badges, so that many more routes fit. Point at a badge to see the name of the route, and click to open it. A red or yellow dot marks problems, a dark one changes that are not saved. To select routes, hold `Shift` and click, or hold a badge on a touch screen. **List** brings the names back.
 
 ## Your own position
 

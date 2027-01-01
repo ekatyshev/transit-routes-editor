@@ -3,9 +3,9 @@ import type { LonLat, Member, OsmRelation, OsmWay } from '../osm/types';
 import { dist, lineLength, project } from './geo';
 import { classify, pathIndexes, servedStops, stopEntries, type ServedStop } from './members';
 import type { Path, Router } from './router';
-import { splitWay } from './split';
+import { loopCuts, piecesAlong, splitWay } from './split';
 import { modeOf } from './modes';
-import { isClosed, isRing, legCoords, traceLine, traceRoute, onewayFor, type Leg } from './trace';
+import { around, isClosed, isRing, legCoords, traceLine, traceRoute, onewayFor, type Leg } from './trace';
 
 const asMember = (ref: number): Member => ({ type: 'way', ref, role: '' });
 
@@ -26,9 +26,33 @@ export function cutsFor(ds: Dataset, path: Path, loose: Loose): Map<number, numb
   return cuts;
 }
 
-/** Split what needs splitting and return the ways of the path in travel order. */
-export function realisePath(tx: Tx, path: Path, loose: Loose, pieces = new Map<number, { id: number; a: number; b: number }[]>()): Member[] {
-  const ds = tx.ds, cuts = cutsFor(ds, path, loose);
+/** A stretch of the path over a closed way: where it comes on to it and leaves it. `at` and `size` tell which spans it takes. */
+interface Over { way: number; from: number; to: number; dir: 1 | -1; at: number; size: number }
+function overLoops(ds: Dataset, path: Path): Over[] {
+  const out: Over[] = [];
+  path.spans.forEach((s, k) => {
+    const w = ds.way(s.way), l = out.at(-1);
+    if (!w || !isRing(w) || s.from === s.to) return;
+    if (l && l.way === s.way && l.at + l.size === k) { l.to = w.nodes[s.to]; l.size++; } // over its first node
+    else out.push({ way: s.way, from: w.nodes[s.from], to: w.nodes[s.to], dir: s.to > s.from ? 1 : -1, at: k, size: 1 });
+  });
+  return out;
+}
+/** Where closed ways must be cut for the path to use only the parts it drives. An end that is not settled yet, on the first or last road, needs no cut. */
+export function ringCuts(ds: Dataset, path: Path, open: { start: boolean; end: boolean }): Map<number, number[]> {
+  const cuts = new Map<number, number[]>();
+  for (const o of overLoops(ds, path)) {
+    if ((open.start && o.at === 0) || (open.end && o.at + o.size === path.spans.length)) continue;
+    const at = loopCuts(ds, o.way, [o.from, o.to]);
+    if (at.length) cuts.set(o.way, [...new Set([...(cuts.get(o.way) ?? []), ...at])].sort((a, b) => a - b));
+  }
+  return cuts;
+}
+
+/** Split what needs splitting and return the ways of the path in travel order. `rings` are the cuts on closed ways, and `parts` takes what became of them. */
+export function realisePath(tx: Tx, path: Path, loose: Loose, pieces = new Map<number, { id: number; a: number; b: number }[]>(), rings = new Map<number, number[]>(), parts = new Map<number, number[]>()): Member[] {
+  const ds = tx.ds, cuts = cutsFor(ds, path, loose), over = overLoops(ds, path).filter(o => rings.has(o.way)).map(o => ({ ...o, nodes: around(ds.way(o.way)!, o.from, o.to, o.dir) }));
+  for (const [way, at] of rings) parts.set(way, splitWay(tx, way, at));
   for (const [way, at] of cuts) {
     const n = ds.way(way)!.nodes.length, ids = splitWay(tx, way, at);
     const b = [0, ...at.slice().sort((x, y) => x - y), n - 1];
@@ -36,7 +60,9 @@ export function realisePath(tx: Tx, path: Path, loose: Loose, pieces = new Map<n
   }
   const out: Member[] = [];
   let prev = 0;
-  for (const s of path.spans) {
+  for (const [k, s] of path.spans.entries()) {
+    const o = over.find(o => k >= o.at && k < o.at + o.size);
+    if (o) { if (k === o.at) out.push(...piecesAlong(ds, parts.get(o.way)!, o.nodes).map(asMember)); prev = s.way; continue; }
     const lo = Math.min(s.from, s.to), hi = Math.max(s.from, s.to), ps = pieces.get(s.way);
     if (!ps) {
       const w = ds.way(s.way);
@@ -115,8 +141,11 @@ export function applyGap(tx: Tx, id: number, plan: GapPlan, loose: Loose = false
 }
 
 /** Continue a route: the path goes after its last road, whole ways only. */
-export function appendPath(tx: Tx, id: number, path: Path, loose: Loose = false) {
-  const ms = realisePath(tx, path, loose), r = tx.ds.relation(id)!, at = pathEnd(tx.ds, r), last = r.members[at - 1], w = tx.ds.way(ms[0]?.ref);
+export function appendPath(tx: Tx, id: number, path: Path, loose: Loose = false, rings?: Map<number, number[]>) {
+  const was = tx.ds.relation(id)!, end = pathEnd(tx.ds, was) - 1, on = was.members[end];
+  // It ends on this loop already, as a whole. Now it is known where it leaves it.
+  if (on?.type === 'way' && on.ref === path.spans[0]?.way && rings?.has(on.ref)) tx.members(id, cur => cur.filter((_, i) => i !== end));
+  const ms = realisePath(tx, path, loose, undefined, rings), r = tx.ds.relation(id)!, at = pathEnd(tx.ds, r), last = r.members[at - 1], w = tx.ds.way(ms[0]?.ref);
   if (w && isRing(w) && last?.type === 'way' && last.ref === w.id) ms.shift(); // already on this roundabout
   tx.members(id, cur => [...cur.slice(0, at), ...ms, ...cur.slice(at)]);
 }

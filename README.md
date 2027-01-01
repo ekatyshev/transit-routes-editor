@@ -106,7 +106,7 @@ named in a message. Based on the [Public transport](https://wiki.openstreetmap.o
 
 A closed way has no ends that would tell where a route comes on to it and leaves it. When one is clicked at the end of the route, the editor asks:
 
-- **Roundabout** (`junction=roundabout` or `circular`): all exits at once, in the order they are passed, the road the route came by last if it may be driven back. The exit road goes into the route together with the roundabout, which stays in one piece. The last choice is for a route that finishes on the roundabout, at a point that is then clicked.
+- **Roundabout** (`junction=roundabout` or `circular`): all exits at once, in the order they are passed, the road the route came by last if it may be driven back. The exit road goes into the route together with the part of the roundabout that is driven. All the way round, the roundabout stays in one piece. The last choice is for a route that finishes on the roundabout, at a point that is then clicked.
 - **Any other loop:** the point where the route comes on to it, unless the route already ends there, and the point where it leaves or finishes. Where both directions are allowed, one of them is chosen. The first point again means once all the way round.
 
 At the start of a route it works the same way backwards. While a route is laid by keyboard, the exits are among the directions, each with its key on the exit road, and "Finishes on the roundabout" comes last. This also works for a roundabout drawn in several ways: the one with the chosen point is split there.

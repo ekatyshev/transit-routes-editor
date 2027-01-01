@@ -3,7 +3,7 @@ import { applyTagOp, type TagOp } from './model/bulk';
 import { lineLength, project } from './model/geo';
 import { covers, ESRI_LAYER, INDEX_URL, readIndex, sampleTile, within as inOutline, type Layer } from './model/layers';
 import { buildFlow, Driver, type Choice } from './model/drive';
-import { applyStep, planStep, seatOf, type Stand, type Step } from './model/lay';
+import { applyStep, planStep, seatOf, stepCuts, type Stand, type Step } from './model/lay';
 import { cancelReroute, endReroute, findJoin, isRest, joinCuts, keptStand, joinOld, oldLegs, rerouted, restOf, standOf, startReroute, stepOnto, type Join } from './model/reroute';
 import { applyV2, autoName, createMaster, createOpposite, createVariant, duplicateRoute, isEmptyLine, isLine, isOneDirection, masterOf, matchOpposite, normaliseV2, planV2, removeRelation, type Match } from './model/create';
 import { classify, pathIndexes, isPlatformTags, isStopTags, memberName, memberPoint, servedStops, stopEntries } from './model/members';
@@ -54,6 +54,8 @@ export type Dialog =
 export interface Chosen { area: Area; on: boolean; state: 'waiting' | 'reading' | 'done' | 'failed'; ids: number[] }
 export interface Toast { id: number; text: string; tone: 'info' | 'error'; about?: string }
 
+/** Begins what a message is about when the routes of a unit could not be loaded. Each unit has its own. */
+const OF_AREA = 'area ';
 const ANY = '*'; // roads of every kind are loaded
 const env = (import.meta as any).env ?? {};
 const defaults = (): Settings => ({
@@ -431,6 +433,16 @@ export class App {
     this.emit();
     return this.readAreas();
   }
+  /** Tries again what could not be loaded: one unit, or all of them. */
+  reloadAreas(id?: number) {
+    this.toasts = this.toasts.filter(t => !t.about?.startsWith(OF_AREA));
+    this.areas = this.areas.map(a => (a.state === 'failed' && (id === undefined || a.area.id === id) ? { ...a, state: 'waiting' } : a));
+    if (this.drawing) this.abort?.abort();
+    this.emit();
+    return this.readAreas();
+  }
+  /** Whether a message is about units that can be tried again. */
+  canReload(t: Toast) { return !!t.about?.startsWith(OF_AREA) && this.areas.some(a => a.state === 'failed'); }
   private readingAreas = false;
   /** One unit after the other. What was interrupted by something else goes on after that. */
   private async readAreas() {
@@ -489,7 +501,7 @@ export class App {
       if (!this.halfDrawn || this.areas.some(a => a.state === 'waiting')) return true;
       await this.draw(signal);
       return true;
-    }, 'routes'));
+    }, 'area' in t ? OF_AREA + t.area : 'routes'));
   }
   /** Routes shown in the list of which some members have not been read. */
   private undrawn() { return this.listed.filter(i => { const r = this.ds.relation(i); return i > 0 && r && this.shows(r) && this.lacking(i).length; }); }
@@ -1142,7 +1154,7 @@ export class App {
     try {
       if (!(await this.refresh([id])) || this.loop !== l) return;
       let moved = false;
-      const s = await this.confirmSplits<Step>(() => { const p = planStep(this.ds, this.ds.relation(id)!, stand, edges, false, true); moved = !p; return p && { plan: p, cuts: cutsFor(this.ds, p.path, p.loose) }; });
+      const s = await this.confirmSplits<Step>(() => { const p = planStep(this.ds, this.ds.relation(id)!, stand, edges, false, true); moved = !p; return p && { plan: p, cuts: stepCuts(this.ds, p) }; });
       if (this.loop !== l) return;
       if (!s) { if (moved) { this.say('This road or the route has just been changed. Click the road again', 'error', 'path'); this.setTool('none'); } return; }
       if (!s.same && (await this.edit([id], 'Add road', tx => { applyStep(tx, id, s); return true; })) === undefined) return;
@@ -1318,7 +1330,7 @@ export class App {
       const s = await this.confirmSplits<Step>(() => {
         const p = planStep(this.ds, route(), stand, edges, open);
         moved = !p; if (!p) return null;
-        const cuts = cutsFor(this.ds, p.path, p.loose); asked = cuts.size > 0;
+        const cuts = stepCuts(this.ds, p); asked = cuts.size > 0;
         return { plan: p, cuts };
       });
       if (this.drive !== v) return;
@@ -1389,7 +1401,7 @@ export class App {
       const step = touches();
       let stand = step?.stand;
       if (step) {
-        const s = await this.confirmSplits<Step>(() => { const p = touches(); return p && { plan: p, cuts: cutsFor(this.ds, p.path, p.loose) }; });
+        const s = await this.confirmSplits<Step>(() => { const p = touches(); return p && { plan: p, cuts: stepCuts(this.ds, p) }; });
         if (!s || this.selected !== id) return;
         stand = s.stand;
         if ((await this.edit([id], 'Add road', tx => { applyStep(tx, id, s); return true; })) === undefined) return;

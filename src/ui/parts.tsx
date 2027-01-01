@@ -49,7 +49,7 @@ export function useMenu() {
 export const Spinner = () => <i className="spinner" aria-hidden="true" />;
 export const Chevron = ({ up }: { up: boolean }) => <svg className="chev" viewBox="0 0 12 12" aria-hidden="true"><path d={up ? 'M3 7.500l3-3 3 3' : 'M3 4.500l3 3 3-3'} /></svg>;
 export const icon = (d: string, size = 20) => <svg viewBox={`0 0 ${size} ${size}`} width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
-export const CROSS = icon('M5.500 5.500l9 9M14.500 5.500l-9 9'), UP = icon('M10 16V4.500M5.500 9L10 4.500 14.500 9'), DOWN = icon('M10 4v11.500M5.500 11l4.500 4.500 4.500-4.500');
+export const CROSS = icon('M5.500 5.500l9 9M14.500 5.500l-9 9'), REFRESH = icon('M16 10.500a6 6 0 1 1-1.700-4.700L16.500 8M16.500 3.500V8H12'), UP = icon('M10 16V4.500M5.500 9L10 4.500 14.500 9'), DOWN = icon('M10 4v11.500M5.500 11l4.500 4.500 4.500-4.500');
 const BACKSPACE = icon('M7 5h9.500v10H7L2.500 10zM9.500 8l4 4M13.500 8l-4 4'), SHIFT = icon('M10 3.500l-6.500 7H7V16h6v-5.500h3.500z');
 /** A key to press. */
 export const Key = ({ name, children }: { name?: 'Backspace' | 'Shift'; children?: ReactNode }) => <kbd aria-label={name && !children ? name : undefined}>{name === 'Backspace' ? BACKSPACE : name === 'Shift' && SHIFT}{children}</kbd>;
