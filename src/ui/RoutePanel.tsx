@@ -106,7 +106,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
   const { open: more, close: closeMore, ...menu } = useMenu();
   const menuOf = useRef(closeMore);
   menuOf.current = closeMore;
-  const rerouting = !!app.rest;
+  const rerouting = !!app.rerouting.rest;
   const act = (f: () => unknown) => () => {
     closeMore();
     f();
@@ -651,7 +651,7 @@ function Ways({ app, r }: { app: App; r: OsmRelation }) {
     legs = traceRoute(app.ds, r),
     links = linksOf(app.ds, r, legs),
     two = links.some(l => l.some(x => x.rail === 1)),
-    old = app.oldRoads();
+    old = app.rerouting.oldRoads();
   useEffect(() => {
     on.current?.scrollIntoView({ block: 'nearest' });
   }, [app.member]);
@@ -783,7 +783,7 @@ function Ways({ app, r }: { app: App; r: OsmRelation }) {
                   {!l.missing && isRing(app.ds.way(l.way)!) && n === legs.length - 1 && (
                     <button
                       data-tip={'Exit or end…\nWhere the route leaves this loop, or ends on it'}
-                      onClick={() => app.askLoop(l.way)}
+                      onClick={() => app.loops.ask(l.way)}
                     >
                       Exit or end…
                     </button>
@@ -796,11 +796,11 @@ function Ways({ app, r }: { app: App; r: OsmRelation }) {
                   <button data-tip="Remove" data-key="Delete" onClick={() => app.remove([l.index])}>
                     Remove
                   </button>
-                  {!l.missing && !app.rest && n < legs.length - 1 && (
+                  {!l.missing && !app.rerouting.rest && n < legs.length - 1 && (
                     <button
                       data-tip={'Reroute from here\nGive the route a new shape after this road'}
                       data-key="R"
-                      onClick={() => app.startReroute(l.index)}
+                      onClick={() => app.rerouting.start(l.index)}
                     >
                       Reroute from here
                     </button>

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import type { App, Loop } from '../app';
+import type { App } from '../app';
+import type { Loop } from '../editor/loops';
 import type { Choice } from '../model/drive';
 import { boxOf } from '../model/geo';
 import { pathIndexes } from '../model/members';
@@ -21,13 +22,13 @@ export function driveKey(app: App, e: KeyboardEvent): boolean {
   if (mod) {
     e.shiftKey ? app.redo() : app.undo();
   } else if (digit) {
-    if (digit === app.stayTip()?.key) app.driveStay();
+    if (digit === app.loops.stayTip()?.key) app.loops.endAhead();
     else app.driveOn(digit, far);
   } else if (e.code === 'Space') app.driveOn(null, far);
   else if (e.code === 'Backspace') app.driveBack();
   else if (e.code === 'Enter' || e.code === 'NumpadEnter') {
     if (!app.drive.reroute) app.driveEnd();
-    else if (app.join()) app.rejoin();
+    else if (app.rerouting.join()) app.rerouting.rejoin();
   } else if (e.code === 'Escape') app.driveEnd();
   else return false;
   e.preventDefault();
@@ -199,7 +200,7 @@ export function SplitPanel({ app, d }: { app: App; d: NonNullable<App['asking']>
 
 /** Offered each time the new roads meet the old route. */
 function JoinOffer({ app, keys }: { app: App; keys?: boolean }) {
-  const j = app.join();
+  const j = app.rerouting.join();
   if (!j)
     return (
       <p>
@@ -207,7 +208,7 @@ function JoinOffer({ app, keys }: { app: App; keys?: boolean }) {
         it.
       </p>
     );
-  const next = j.next === null ? undefined : app.rest?.members[j.next],
+  const next = j.next === null ? undefined : app.rerouting.rest?.members[j.next],
     name = next && label(app.ds.way(next.ref)?.tags);
   return (
     <div className="offer">
@@ -226,7 +227,7 @@ function JoinOffer({ app, keys }: { app: App; keys?: boolean }) {
           'This is where the old route ends.'
         )}
       </p>
-      <button className="main" onClick={() => app.rejoin()}>
+      <button className="main" onClick={() => app.rerouting.rejoin()}>
         {next ? 'Join the old route' : 'Finish here'}
         {keys && (
           <>
@@ -247,11 +248,11 @@ const RerouteEnd = ({ app, back }: { app: App; back?: boolean }) => (
     ) : (
       <button onClick={() => app.continueRoute()}>Use keyboard</button>
     )}
-    <button data-tip="Leave out all of the old route from here on" onClick={() => app.endReroute()}>
+    <button data-tip="Leave out all of the old route from here on" onClick={() => app.rerouting.end()}>
       End route here
     </button>
     <span className="grow" />
-    <button className="ghost" data-tip="Bring back the old route" onClick={() => app.cancelReroute()}>
+    <button className="ghost" data-tip="Bring back the old route" onClick={() => app.rerouting.cancel()}>
       Cancel
     </button>
   </div>
@@ -268,18 +269,18 @@ export const ReroutePanel = ({ app }: { app: App }) => (
 const metres = (m: number) => (m < 950 ? `${Math.round(m / 50) * 50 || 50} m` : `${(m / 1000).toFixed(1)} km`);
 /** After a change of the ways, the stops that go with it; after a change of the stops, a path. Shown on the map as well. */
 export function OfferPanel({ app }: { app: App }) {
-  const o = app.offer!,
+  const o = app.suggestions.offer!,
     end = (
       <div className="row">
         <button
           className="main"
           data-tip={o.kind === 'path' ? 'Use this path' : 'Apply'}
           data-key="A"
-          onClick={() => app.takeOffer()}
+          onClick={() => app.suggestions.take()}
         >
           {o.kind === 'path' ? 'Use this path' : 'Apply'}
         </button>
-        <button className="ghost" onClick={() => app.dismissOffer()}>
+        <button className="ghost" onClick={() => app.suggestions.dismiss()}>
           Dismiss
         </button>
       </div>
@@ -327,7 +328,11 @@ export function OfferPanel({ app }: { app: App }) {
             return (
               <li key={k}>
                 <label className="check">
-                  <input type="checkbox" checked={!app.offerOff.has(k)} onChange={() => app.skipOffer(k)} />
+                  <input
+                    type="checkbox"
+                    checked={!app.suggestions.skipped.has(k)}
+                    onChange={() => app.suggestions.skip(k)}
+                  />
                   {label(app.ds.get(k)?.tags) ?? 'Unnamed stop'}
                   {x.member.role.startsWith('stop') && <small>stop position</small>}
                 </label>
@@ -366,7 +371,7 @@ const TARGET = (
 /** Keys while it is asked how the route runs over a loop. */
 export function loopKey(app: App, e: KeyboardEvent): boolean {
   if (
-    !app.loop ||
+    !app.loops.current ||
     app.dialog ||
     e.altKey ||
     e.ctrlKey ||
@@ -376,10 +381,10 @@ export function loopKey(app: App, e: KeyboardEvent): boolean {
     return false;
   const digit = e.code.match(/^(?:Digit|Numpad)(\d)$/)?.[1];
   if (digit) {
-    if (digit === app.stayTip()?.key) app.loopStay();
-    else app.loopTake(digit);
-  } else if (e.code === 'Backspace') app.loopBack();
-  else if (e.code === 'Escape') app.loopLeave();
+    if (digit === app.loops.stayTip()?.key) app.loops.stay();
+    else app.loops.take(digit);
+  } else if (e.code === 'Backspace') app.loops.back();
+  else if (e.code === 'Escape') app.loops.leave();
   else return false;
   e.preventDefault();
   e.stopPropagation();
@@ -388,7 +393,7 @@ export function loopKey(app: App, e: KeyboardEvent): boolean {
 /** How the route runs over a closed way: along which exit it leaves a roundabout, or between which points of any other loop. */
 export function LoopPanel({ app, l }: { app: App; l: Loop }) {
   const { side, round, way } = l.place,
-    choices = app.loopChoices(),
+    choices = app.loops.choices(),
     starts = side === 'start',
     first = side === 'none' && !l.points.length,
     name = label(app.ds.way(way)?.tags),
@@ -417,7 +422,7 @@ export function LoopPanel({ app, l }: { app: App; l: Loop }) {
         <h2 className="grow">{title}</h2>
         <button
           className="quiet icon"
-          onClick={() => app.loopLeave()}
+          onClick={() => app.loops.leave()}
           aria-label="Cancel"
           data-tip="Cancel"
           data-key="Esc"
@@ -434,7 +439,7 @@ export function LoopPanel({ app, l }: { app: App; l: Loop }) {
         <ul className="choices">
           {choices.map(c => (
             <li key={c.key}>
-              <button disabled={l.busy} onClick={() => app.loopTake(c.key)}>
+              <button disabled={l.busy} onClick={() => app.loops.take(c.key)}>
                 {Number(c.key) < 10 ? <Key>{c.key}</Key> : <Key>·</Key>}
                 <span>
                   {c.arm
@@ -455,10 +460,10 @@ export function LoopPanel({ app, l }: { app: App; l: Loop }) {
               </button>
             </li>
           ))}
-          {app.loopStays && (
+          {app.loops.canStay && (
             <li>
-              <button disabled={l.busy} onClick={() => app.loopStay()}>
-                <Key>{app.stayTip()?.key || '·'}</Key>
+              <button disabled={l.busy} onClick={() => app.loops.stay()}>
+                <Key>{app.loops.stayTip()?.key || '·'}</Key>
                 <span>
                   {starts ? 'Starts on the roundabout' : 'Finishes on the roundabout'}
                   <small>choose the point on the map</small>
@@ -470,7 +475,7 @@ export function LoopPanel({ app, l }: { app: App; l: Loop }) {
       )}
       {(l.points.length > 0 || l.stay || (l.pointing && round && side !== 'none')) && (
         <div className="row">
-          <button disabled={l.busy} onClick={() => app.loopBack()}>
+          <button disabled={l.busy} onClick={() => app.loops.back()}>
             Back <Key name="Backspace" />
           </button>
         </div>
@@ -481,7 +486,7 @@ export function LoopPanel({ app, l }: { app: App; l: Loop }) {
 
 export function DrivePanel({ app }: { app: App }) {
   const v = app.drive!,
-    loop = app.driveLoop(),
+    loop = app.loops.ahead(),
     laid = v.laid,
     km = laid.reduce((s, e) => s + e.len, 0) / 1000;
   useEffect(() => {
@@ -549,8 +554,8 @@ export function DrivePanel({ app }: { app: App }) {
           })}
           {loop && (
             <li>
-              <button disabled={v.busy} onClick={() => app.driveStay()}>
-                <Key>{app.stayTip()?.key || '·'}</Key>
+              <button disabled={v.busy} onClick={() => app.loops.endAhead()}>
+                <Key>{app.loops.stayTip()?.key || '·'}</Key>
                 <span>
                   Finishes on the {loop.round ? 'roundabout' : 'loop'}
                   <small>choose the point on the map</small>

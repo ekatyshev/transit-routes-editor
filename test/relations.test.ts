@@ -257,7 +257,7 @@ describe('deleting and copying a route', () => {
     const a = await start(Rel(3, 'r1', { ...line, route_master: 'tram', ref: '7', operator: 'O' }));
     await a.open(1, false, true);
     await a.deleteRoute();
-    await a.save('c', '');
+    await a.saving.save('c', '');
     expect(a.ds.edits.size).toBe(0);
     expect(a.emptyRows().map(r => r.id)).toEqual([3]);
     await a.newVariant();

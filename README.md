@@ -222,6 +222,8 @@ A private repository needs a paid GitHub plan for this, and the variable `PUBLIS
 | --- | --- |
 | `src/osm` | Data store with undo, OSM and Overpass access, conflict merging, change files |
 | `src/model` | Member classification, route tracing, checks and fixes, routing, splitting, creating routes |
+| `src/app.ts` | The state of the editor and what the panels ask of it |
+| `src/editor` | Its larger parts, one to a file: roundabouts, rerouting, suggestions, saving |
 | `src/ui` | Map and panels |
 | `src/ui/tokens.css` | Every colour by its name, listed in [docs/colours.md](docs/colours.md) |
 | `src/sandbox` | Copying data to the practice server |

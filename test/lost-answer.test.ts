@@ -40,28 +40,28 @@ function start(arrived: boolean) {
 }
 it('does not send the same changes again when they have arrived', async () => {
   const { app, sent } = start(true);
-  await app.save('c', '');
-  expect(app.changes).toBe(1);
-  await app.save('c', '');
+  await app.saving.save('c', '');
+  expect(app.saving.changes).toBe(1);
+  await app.saving.save('c', '');
   expect(sent).toHaveLength(1);
-  expect(app.changes).toBe(0);
-  expect(app.lastSaved).toBe('7');
+  expect(app.saving.changes).toBe(0);
+  expect(app.saving.lastSaved).toBe('7');
 });
 it('sends them again when they have not', async () => {
   const { app, sent } = start(false);
-  await app.save('c', '');
-  await app.save('c', '');
+  await app.saving.save('c', '');
+  await app.saving.save('c', '');
   expect(sent).toHaveLength(2);
-  expect(app.lastSaved).toBe('8');
+  expect(app.saving.lastSaved).toBe('8');
 });
 it('warns when more was changed since, and sends only when asked again', async () => {
   const { app, sent } = start(true);
-  await app.save('c', '');
+  await app.saving.save('c', '');
   app.ds.change('Edit tags', tx => tx.tags('node', 1, () => ({ name: 'x' })));
-  await app.save('c', '');
+  await app.saving.save('c', '');
   expect(sent).toHaveLength(1);
-  expect(app.changes).toBe(2);
+  expect(app.saving.changes).toBe(2);
   expect(app.toasts.at(-1)!.text).toContain('did arrive');
-  await app.save('c', '');
+  await app.saving.save('c', '');
   expect(sent).toHaveLength(2);
 });

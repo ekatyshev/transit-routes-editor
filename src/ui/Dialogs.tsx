@@ -163,7 +163,7 @@ function Save({ app, close }: { app: App; close: () => void }) {
   const auto = useMemo(() => describeChanges(app.ds), [app.ds.rev]),
     comment = typed ?? auto;
   const s = summarise(app.ds),
-    bad = app.blockers(),
+    bad = app.saving.blockers(),
     demo = app.backend.name === 'demo',
     ready = demo || !!app.user;
   const members = (e: OsmElement) => {
@@ -193,14 +193,17 @@ function Save({ app, close }: { app: App; close: () => void }) {
       onClose={close}
       foot={
         <>
-          <button className="danger" onClick={() => app.discardAll()}>
+          <button className="danger" onClick={() => app.saving.discard()}>
             Discard all
           </button>
           <span className="grow" />
           {demo ? (
-            <button onClick={() => setOsc(osc ? null : app.osc())}>{osc ? 'Hide' : 'Show'} change file</button>
+            <button onClick={() => setOsc(osc ? null : app.saving.osc())}>{osc ? 'Hide' : 'Show'} change file</button>
           ) : (
-            <button className={app.canSave ? '' : 'main'} onClick={() => download(app.osc(), 'transit-routes.osc')}>
+            <button
+              className={app.canSave ? '' : 'main'}
+              onClick={() => download(app.saving.osc(), 'transit-routes.osc')}
+            >
               Download .osc
             </button>
           )}
@@ -208,7 +211,7 @@ function Save({ app, close }: { app: App; close: () => void }) {
             <button
               className="main go"
               disabled={!!bad.length || !comment.trim() || !!app.busy}
-              onClick={() => app.save(comment.trim(), source.trim())}
+              onClick={() => app.saving.save(comment.trim(), source.trim())}
             >
               {app.busy ??
                 (demo
@@ -330,8 +333,8 @@ function Conflicts({ app, d, close }: { app: App; d: Extract<Dialog, { kind: 'co
               {c.theirs?.user && `. Last edited by ${c.theirs.user}`}
             </p>
             <div className="row">
-              {c.theirs && !mustUnsplit(c) && <button onClick={() => app.settle(c, 'mine')}>Keep mine</button>}
-              <button onClick={() => app.settle(c, 'theirs')}>
+              {c.theirs && !mustUnsplit(c) && <button onClick={() => app.saving.settle(c, 'mine')}>Keep mine</button>}
+              <button onClick={() => app.saving.settle(c, 'theirs')}>
                 {!c.theirs ? 'Drop my change' : mustUnsplit(c) ? 'Undo my split' : 'Take theirs'}
               </button>
             </div>

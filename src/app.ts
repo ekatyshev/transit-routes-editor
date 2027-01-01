@@ -1,4 +1,8 @@
-import { DemoBackend } from './demo/backend';
+import { ANY, LEFT } from './editor/common';
+import { Loops } from './editor/loops';
+import { Rerouting } from './editor/rerouting';
+import { Saving } from './editor/saving';
+import { Suggestions } from './editor/suggestions';
 import { applyTagOp, type TagOp } from './model/bulk';
 import {
   applyDirections,
@@ -21,24 +25,10 @@ import {
 } from './model/create';
 import { cutsOfBoth, type Directions, planDirections } from './model/directions';
 import { buildFlow, type Choice, Driver } from './model/drive';
-import { boxCentre, boxContains, boxOf, growBox, inBox, lineLength, project } from './model/geo';
+import { boxCentre, boxContains, boxOf, growBox, inBox, project } from './model/geo';
 import { applyStep, planStep, type Stand, type Step, seatOf, stepCuts } from './model/lay';
 import { covers, ESRI_LAYER, INDEX_URL, within as inOutline, type Layer, readIndex, sampleTile } from './model/layers';
-import {
-  type Arm,
-  applyLoop,
-  armsOf,
-  around,
-  coordsOf,
-  isRoundabout,
-  type LoopPlace,
-  type LoopPlan,
-  lengthOf,
-  loopDirs,
-  placeLoop,
-  planExit,
-  planPart,
-} from './model/loops';
+import { isRoundabout } from './model/loops';
 import {
   classify,
   isPlatformTags,
@@ -68,44 +58,15 @@ import {
   stopInsertIndex,
   wayInsertIndex,
 } from './model/paths';
-import {
-  cancelReroute,
-  endReroute,
-  findJoin,
-  isRest,
-  type Join,
-  joinCuts,
-  joinOld,
-  keptStand,
-  oldLegs,
-  rerouted,
-  restOf,
-  standOf,
-  startReroute,
-  stepOnto,
-} from './model/reroute';
-import { type Edge, type Path, Router } from './model/router';
-import { loopCuts, piecesOf, repairLate, splitWay, undoSplits, unsureTurns } from './model/split';
+import { isRest, keptStand, rerouted, restOf } from './model/reroute';
+import { type Path, Router } from './model/router';
+import { loopCuts, splitWay, undoSplits, unsureTurns } from './model/split';
 import { deleteStop, shapeNodes } from './model/stops';
-import {
-  afterPath,
-  isSettled,
-  type Offer,
-  offerPath,
-  offerStops,
-  type PathOffer,
-  type Shape,
-  type StopChange,
-  shapeOf,
-  whereNew,
-  whereRoads,
-  withStops,
-} from './model/suggest';
 import { syncTags, variantsOf } from './model/sync';
 import { isClosed, isRing, type Leg, traceRoute } from './model/trace';
-import { apiBlockers, fixSafe, type Issue, validateRoute } from './model/validate';
+import { fixSafe, type Issue, validateRoute } from './model/validate';
 import { counted } from './model/words';
-import { finishSignIn, inOwnTab, leaveToSignIn, signedFetch, signIn, signOut, type User, whoAmI } from './osm/auth';
+import { finishSignIn, inOwnTab, leaveToSignIn, signIn, signOut, type User, whoAmI } from './osm/auth';
 import {
   type Area,
   type Backend,
@@ -113,9 +74,6 @@ import {
   DEFAULT_OVERPASS,
   HttpError,
   LiveBackend,
-  LostAnswer,
-  loadNeighbours,
-  loadParents,
   OLD_OVERPASS,
   prepareSplit,
   SandboxBackend,
@@ -125,10 +83,9 @@ import {
   type Target,
   type Wanted,
 } from './osm/backend';
-import { Dataset, type Edits, type Incoming, sameMembers, type Tx } from './osm/dataset';
+import { Dataset, type Incoming, sameMembers, type Tx } from './osm/dataset';
 import { type Link, linkTo } from './osm/link';
-import { type Conflict, rebase, resolve } from './osm/merge';
-import { commitUpload, toOsc } from './osm/osc';
+import type { Conflict } from './osm/merge';
 import {
   type BBox,
   type Key,
@@ -141,29 +98,10 @@ import {
   type OsmWay,
   type Tags,
 } from './osm/types';
+import { store } from './store';
 import { label, languages, searchText, setLang } from './ui/lang';
 
 export type Tool = 'none' | 'newstop' | 'pick' | 'drive' | 'split' | 'loop';
-/** One of the ways to go on over a loop, with its key. */
-export interface LoopChoice {
-  key: string;
-  coords: LonLat[];
-  arm?: Arm;
-  dir?: 1 | -1;
-  len: number;
-}
-/** A loop on its way into the route. `points` are those chosen so far, `pointing` that one is to be clicked. */
-/** `resume`: the drawing it was asked from, to go back to. `stay`: that the route ends on it is settled, only the point is not. `arcs`: the way to each point of a roundabout that is drawn in several ways. */
-export interface Loop {
-  route: number;
-  place: LoopPlace;
-  points: number[];
-  pointing: boolean;
-  resume: Drive | null;
-  stay: boolean;
-  arcs?: Map<number, Edge[]>;
-  busy: boolean;
-}
 /** A stop or road chosen on the map, with the routes that use it. */
 /** `failed`: OSM could not be asked, so there may be more routes. */
 export interface Picked {
@@ -179,7 +117,7 @@ const FAR = { live: 10, demo: 10, sandbox: 12 };
 export const BY_ITSELF = { live: 13, demo: 13, sandbox: 15 }; // the practice server returns everything in the view, not only routes
 /** A route being laid from the keyboard. Nothing is written to the route until it is finished. */
 /** One key press: where it led, and the change it made to the data. Going on along the same road makes none. */
-interface Laid {
+export interface Laid {
   stand: Stand;
   len: number;
   step: unknown;
@@ -233,7 +171,6 @@ export interface Toast {
 
 /** Begins what a message is about when the routes of a unit could not be loaded. Each unit has its own. */
 const OF_AREA = 'area ';
-const ANY = '*'; // roads of every kind are loaded
 const env = (import.meta as any).env ?? {};
 const defaults = (): Settings => ({
   server: env.VITE_OSM_SERVER === 'sandbox' ? 'sandbox' : 'live',
@@ -241,31 +178,13 @@ const defaults = (): Settings => ({
   names: null,
   clientId: { live: env.VITE_OSM_CLIENT_ID ?? '', sandbox: env.VITE_OSM_SANDBOX_CLIENT_ID ?? '' },
 });
-const store = {
-  // The prefix is from the first name of the editor. Changing it would lose what people have saved in their browsers.
-  get<T>(k: string): T | null {
-    try {
-      return JSON.parse(localStorage.getItem('tre:' + k) ?? 'null');
-    } catch {
-      return null;
-    }
-  },
-  set(k: string, v: unknown) {
-    try {
-      v === null ? localStorage.removeItem('tre:' + k) : localStorage.setItem('tre:' + k, JSON.stringify(v));
-    } catch {
-      /* storage is a convenience */
-    }
-  },
-};
 
 /** What to do once roads are split, and where: positions in the nodes of each road. */
 type SplitPlan<P> = { plan: P; cuts: Map<number, number[]> } | { error: string } | null;
 const cutsIn = (p: SplitPlan<unknown>) => JSON.stringify(p && 'cuts' in p ? [...p.cuts] : []);
 
 /** The step that makes a new, empty route. */
-const BLANK = 'New route',
-  REROUTE = 'Reroute';
+const BLANK = 'New route';
 /** The names in a value with several, such as “City Bus;Blue Line”. */
 const parts = (v?: string) =>
   (v ?? '')
@@ -273,10 +192,16 @@ const parts = (v?: string) =>
     .map(x => x.trim())
     .filter(Boolean);
 const BY_NUMBER = new Intl.Collator(undefined, { numeric: true });
-/** Stands for roads laid before, which Backspace does not take back. */
-const LEFT = {};
 
 export class App {
+  /** Unsaved changes, and sending them to OSM. */
+  readonly saving = new Saving(this);
+  /** Stops for a changed path, or a path for changed stops. */
+  readonly suggestions = new Suggestions(this);
+  /** A new shape for the rest of a route. */
+  readonly rerouting = new Rerouting(this);
+  /** Roundabouts and other closed roads on their way into the route. */
+  readonly loops = new Loops(this);
   ds = new Dataset();
   backend!: Backend;
   settings: Settings;
@@ -395,7 +320,7 @@ export class App {
   lang = '';
   selected: number | null = null;
   /** The route that is open for changes. Any other one is only looked at. */
-  private editId: number | null = null;
+  editId: number | null = null;
   member: number | null = null; // highlighted position in the selected route
   chosen = new Set<number>(); // ticked ways, as positions in relation.members
   checked = new Set<number>();
@@ -412,7 +337,6 @@ export class App {
   splitting: number | null = null;
   /** A closed way is split at two points. This is the one chosen first. */
   firstCut: number | null = null;
-  loop: Loop | null = null;
   /** Streets are being read in the background, without holding anything up. */
   reading = false;
   busy: string | null = null;
@@ -438,11 +362,11 @@ export class App {
 
   private subs = new Set<() => void>();
   private abort: AbortController | null = null;
-  private roadsHave: { bbox: BBox; mode: string }[] = [];
-  private stopsHave: BBox[] = [];
+  roadsHave: { bbox: BBox; mode: string }[] = [];
+  stopsHave: BBox[] = [];
   private routesHave: BBox[] = [];
   /** Views read before with their routes, to come back to without reading them again. */
-  private views: { bbox: BBox; ids: number[] }[] = [];
+  views: { bbox: BBox; ids: number[] }[] = [];
   private finding: BBox | null = null;
   private errors = 0;
   /** The routes being fetched were not asked for; and that turned out to be too much at once. */
@@ -464,7 +388,6 @@ export class App {
     return !!defaults().clientId[server];
   }
   private toastId = 0;
-  private lastChangeset: string | null = null;
 
   constructor(
     demo?: Backend,
@@ -527,7 +450,7 @@ export class App {
     this.tool = 'none';
     this.settling = this.filling = this.filled = null;
     if (this.backend.name !== 'demo') {
-      this.restoreDraft();
+      this.saving.restoreDraft();
       this.readEmptied();
       const back = finishSignIn(this.settings),
         then = store.get<{ save: boolean }>('back');
@@ -557,7 +480,7 @@ export class App {
   };
   snapshot = () => this.version;
   emit() {
-    this.follow();
+    this.suggestions.follow();
     this.version++;
     this.subs.forEach(f => f());
   }
@@ -607,7 +530,7 @@ export class App {
   }
 
   /** Run one background job at a time, with a label the user sees and can cancel. */
-  private async job<T>(
+  async job<T>(
     label: string,
     fn: (s: AbortSignal) => Promise<T>,
     about = label.replace(/\d+ /, ''),
@@ -838,7 +761,7 @@ export class App {
     if (was !== this.waiting) this.emit();
   }
   /** Routes of the view, or those added to the chosen units with the button on the map. */
-  private viewIds: number[] = [];
+  viewIds: number[] = [];
   private show(ids: number[]) {
     this.viewIds = this.areas.length ? [...new Set([...this.viewIds, ...ids])] : ids;
     this.compose();
@@ -1157,7 +1080,7 @@ export class App {
     this.emit();
   }
   /** These lines are as saved in OSM now. Those without routes are remembered, the rest forgotten. */
-  private keepEmptied(ids: number[]) {
+  keepEmptied(ids: number[]) {
     this.putEmptied(
       [...new Set([...this.emptied, ...ids])].filter(
         i =>
@@ -1232,12 +1155,12 @@ export class App {
     this.link = {};
     if (!id) {
       if (element) {
-        await this.restoring;
+        await this.saving.restoring;
         await this.showElement(element);
       }
       return;
     }
-    await this.restoring;
+    await this.saving.restoring;
     const found = await this.job(
       'Opening the route of the link',
       async () => {
@@ -1499,10 +1422,9 @@ export class App {
       n = Object.keys(chosen).length;
     if (
       !m ||
-      (await this.edit([master, ...variantsOf(this.ds, m).map(r => r.id)], 'Sync tags of the line', tx => {
+      !(await this.change([master, ...variantsOf(this.ds, m).map(r => r.id)], 'Sync tags of the line', tx => {
         syncTags(tx, master, chosen);
-        return true;
-      })) === undefined
+      }))
     )
       return;
     this.say(`${counted(n, 'tag is', 'tags are')} the same on the whole line now`);
@@ -1513,7 +1435,7 @@ export class App {
   }
   setEditing(on: boolean) {
     if (on && !this.mayEdit) return;
-    if (!on && this.rest) return void this.say('Join the old route, end it, or cancel rerouting first');
+    if (!on && this.rerouting.rest) return void this.say('Join the old route, end it, or cancel rerouting first');
     this.editId = on ? this.selected : null;
     if (!on) {
       this.leaveTool();
@@ -1633,7 +1555,7 @@ export class App {
     if (pts.length) this.flyTo(boxOf(pts));
   }
   /** Re-read routes from the OSM database so that edits start from the current version. */
-  private async refresh(ids: number[]): Promise<boolean> {
+  async refresh(ids: number[]): Promise<boolean> {
     const need = ids.filter(i => !this.isFresh(i));
     if (!need.length) return true;
     return !!(await this.job(
@@ -1659,7 +1581,7 @@ export class App {
     }));
   }
   /** All edits go through here: fresh data first, then one undoable step. */
-  private async edit<T>(ids: number[], label: string, fn: (tx: Tx) => T, join = false): Promise<T | undefined> {
+  async edit<T>(ids: number[], label: string, fn: (tx: Tx) => T, join = false): Promise<T | undefined> {
     this.retry('edit');
     if (!this.mayEdit) {
       this.say('Log in to edit', 'error', 'edit');
@@ -1688,7 +1610,7 @@ export class App {
       }
       this.clampSelection();
       this.replan();
-      this.saveDraft();
+      this.saving.keepDraft();
       this.emit();
       return out;
     } catch (e) {
@@ -1696,12 +1618,20 @@ export class App {
       return undefined;
     }
   }
+  /** An edit that gives nothing back. Tells whether it was made. */
+  async change(ids: number[], label: string, fn: (tx: Tx) => void): Promise<boolean> {
+    const made = await this.edit(ids, label, tx => {
+      fn(tx);
+      return true;
+    });
+    return made === true;
+  }
   /** Backgrounds that were shown while something was changed. It was only one before, and kept as true. */
-  private get layersUsed(): string[] {
+  get layersUsed(): string[] {
     const u = store.get<string[] | true>('imagery-used');
     return u === true ? [ESRI_LAYER.name] : (u ?? []);
   }
-  private clampSelection() {
+  clampSelection() {
     // Undo gave an empty line its route back.
     const line = this.route,
       v = isLine(line)
@@ -1725,25 +1655,25 @@ export class App {
     this.listed = this.listed.filter(i => this.ds.relation(i) || this.ds.base.has('r' + i));
   }
   undo() {
-    if (this.loop) this.leaveTool();
+    if (this.loops.current) this.leaveTool();
     if (this.lastLaid) return this.driveBack();
     const l = this.ds.undo();
     if (l) {
       this.clampSelection();
-      this.suits(false);
+      this.suggestions.suits(false);
       this.replan();
-      this.saveDraft();
+      this.saving.keepDraft();
       this.say(`Undid: ${l}`);
     }
   }
   redo() {
-    if (this.loop) this.leaveTool();
+    if (this.loops.current) this.leaveTool();
     const v = this.drive,
       u = v?.undone.at(-1);
     if (v && u && (!u.step || this.ds.future.at(-1) === u.step)) {
       if (u.step) {
         this.ds.redo();
-        this.saveDraft();
+        this.saving.keepDraft();
       }
       v.undone.pop();
       v.laid.push(u);
@@ -1754,9 +1684,9 @@ export class App {
     const l = this.ds.redo();
     if (l) {
       this.clampSelection();
-      this.suits(false);
+      this.suggestions.suits(false);
       this.replan();
-      this.saveDraft();
+      this.saving.keepDraft();
       this.say(`Redid: ${l}`);
     }
   }
@@ -1777,7 +1707,7 @@ export class App {
     return this.edit([id], i.fix!.label, tx => {
       const now = validateRoute(tx.ds, tx.ds.relation(id)!).find(x => x.code === i.code && x.fix);
       now?.fix?.run(tx);
-      this.suitsNext = true;
+      this.suggestions.suitsNext = true;
     });
   }
   setRole(i: number, role: string) {
@@ -1818,15 +1748,15 @@ export class App {
     this.fetchHere();
   }
   /** Where drawing was left, to go on from there and not from the far end of the last road. */
-  private leftAt: { route: number; stand: Stand } | null = null;
-  private leaveTool() {
+  leftAt: { route: number; stand: Stand } | null = null;
+  leaveTool() {
     const l = this.drive?.laid.at(-1);
     if (l) this.leftAt = { route: this.drive!.route, stand: l.stand };
     this.tool = 'none';
     this.drive = null;
     this.picked = null;
     this.splitting = this.firstCut = null;
-    this.loop = null;
+    this.loops.current = null;
   }
   /** The route type whose roads the current tool works with. */
   get toolMode() {
@@ -1959,7 +1889,7 @@ export class App {
       this.startMode = !rail ? 'bus' : MODES.some(m => m.id === rail) ? rail : 'train';
   }
   /** When OSM was last asked what uses a road or stop. The answer is good for a minute, or until a route there is saved. */
-  private askedUses = new Map<string, number>();
+  askedUses = new Map<string, number>();
   /** Look at a road or stop: the routes that use it are listed on the left, however many there are. */
   async pick(type: OsmElement['type'], id: number, at: LonLat) {
     this.suit(type, id);
@@ -2015,7 +1945,7 @@ export class App {
       return this.set({ member: has[(has.indexOf(this.member ?? -1) + 1) % has.length], chosen: new Set() });
     const t = this.ds.get(keyOf(type, id))?.tags;
     return (type === 'way' && !isPlatformTags(t) ? this.addRoad(id, at) : this.addStop(type, id))?.then(() => {
-      if (this.rest && type === 'way') return; // the panel over the map says how it goes on
+      if (this.rerouting.rest && type === 'way') return; // the panel over the map says how it goes on
       if (this.route?.members.some(m => m.type === type && m.ref === id))
         this.say(`Added ${nameOf(type, t)}. Shift + click removes it`);
     });
@@ -2058,9 +1988,9 @@ export class App {
   /** Points inside the road, those where another road meets it first of all. */
   splitPoints(): { node: number; at: LonLat; junction: boolean }[] {
     const w = this.splitting === null ? undefined : this.ds.way(this.splitting);
-    if (!w || (this.loop && !this.loop.pointing)) return [];
-    const arcs = this.loop?.arcs,
-      inner = new Set(arcs ? arcs.keys() : this.loop ? w.nodes : w.nodes.slice(1, -1)),
+    if (!w || (this.loops.current && !this.loops.current.pointing)) return [];
+    const arcs = this.loops.current?.arcs,
+      inner = new Set(arcs ? arcs.keys() : this.loops.current ? w.nodes : w.nodes.slice(1, -1)),
       met = new Set<number>();
     for (const o of this.ds.all('way') as Generator<OsmWay>)
       if (o.id !== w.id && !(arcs && isRoundabout(o)) && (o.tags?.highway || o.tags?.railway))
@@ -2125,285 +2055,6 @@ export class App {
     );
   }
 
-  // ---- Loops ----------------------------------------------------------------
-  /** Asks how the route runs over a closed way. False when nothing has to be asked. */
-  askLoop(way: number, stay = false): boolean {
-    const r = this.route,
-      p = r && placeLoop(this.ds, r, way, this.stand, !!this.rest);
-    // A roundabout away from the ends of the route is only the first road of what comes next.
-    if (!p || (p.round && p.side === 'none' && !p.replace)) return false;
-    const resume = this.drive;
-    this.leaveTool();
-    this.tool = 'loop';
-    this.splitting = way;
-    this.member = null;
-    this.chosen = new Set();
-    this.loop = {
-      route: r.id,
-      place: p,
-      points: [],
-      pointing: stay || !p.round || p.side === 'none',
-      resume,
-      stay,
-      busy: false,
-    };
-    const b = boxOf(coordsOf(this.ds, this.ds.way(way)!.nodes)),
-      v = this.view();
-    if (v.zoom < 17 && !(v.zoom >= 15.5 && b[2] - b[0] > (v.bbox[2] - v.bbox[0]) / 6)) {
-      const m = Math.max(b[2] - b[0], b[3] - b[1], 0.0004) * 0.8;
-      this.flyTo(
-        boxOf(
-          [
-            [b[0], b[1]],
-            [b[2], b[3]],
-          ],
-          m,
-        ),
-        18,
-      );
-    }
-    this.emit();
-    this.loadForTool();
-    return true;
-  }
-  /** The exits of a roundabout, or both ways round once two points are known. */
-  loopChoices(): LoopChoice[] {
-    const l = this.loop,
-      r = l && this.ds.relation(l.route),
-      w = l && this.ds.way(l.place.way);
-    if (!l || !r || !w || l.pointing || !isClosed(w)) return []; // right after the split it is a loop no more
-    const of = `${this.ds.rev}|${l.points}|${l.place.way}`;
-    if (this.loopKnown.of !== of) {
-      const ends = this.loopEnds(l);
-      const all: Omit<LoopChoice, 'key'>[] = ends
-        ? loopDirs(this.ds, r, w.id)
-            .map(dir => ({
-              dir,
-              coords: coordsOf(this.ds, around(w, ...ends, dir)),
-              len: lengthOf(this.ds, w, ...ends, dir),
-            }))
-            .sort((a, b) => a.len - b.len)
-        : armsOf(this.ds, r, l.place).map(arm => ({ arm, coords: arm.coords, len: lineLength(arm.coords) }));
-      this.loopKnown = { of, list: all.map((c, i) => ({ ...c, key: String(i + 1) })) };
-    }
-    return this.loopKnown.list;
-  }
-  private loopKnown = { of: '', list: [] as LoopChoice[] };
-  /** Where the route comes on to the loop and leaves it, once both are known. */
-  private loopEnds(l: Loop): [number, number] | null {
-    const { side, at } = l.place,
-      [a, b] = l.points;
-    return side === 'none'
-      ? b === undefined
-        ? null
-        : [a, b]
-      : a === undefined
-        ? null
-        : side === 'end'
-          ? [at!, a]
-          : [a, at!];
-  }
-  /** Whether ending on the roundabout is one of the choices. */
-  get loopStays() {
-    const l = this.loop;
-    return !!l && l.place.round && l.place.side !== 'none' && !l.pointing && !l.points.length;
-  }
-  /** The key after those of the roads, for ending on the loop itself, and its middle, where the map shows it. */
-  stayTip(): { key: string; at: LonLat } | null {
-    const v = this.drive,
-      to = v && this.driveLoop(),
-      w = this.loopStays ? this.loop!.place.way : to?.way;
-    if (w === undefined) return null;
-    const n = (v ? v.choices.filter(c => !c.uturn) : this.loopChoices()).length + 1,
-      nodes = to && !to.whole ? [to.from, ...this.driving().d.ringPoints(to.from).keys()] : this.ds.way(w)!.nodes;
-    return n < 10 ? { key: String(n), at: boxCentre(boxOf(coordsOf(this.ds, nodes))) } : null;
-  }
-  /** The route starts or ends on the roundabout itself. */
-  loopStay() {
-    if (this.loop && !this.loop.busy) {
-      this.loop.pointing = true;
-      this.emit();
-    }
-  }
-  loopBack() {
-    const l = this.loop;
-    if (!l || l.busy) return;
-    if (l.points.length) {
-      l.points.pop();
-      l.pointing = true;
-    } else if (!l.stay && l.pointing && l.place.round && l.place.side !== 'none') l.pointing = false;
-    else return this.loopLeave();
-    this.emit();
-  }
-  loopLeave() {
-    const v = this.loop?.resume;
-    if (!v || v.route !== this.selected) return this.setTool('none');
-    this.setTool('drive');
-    this.drive = v;
-    this.replan();
-    this.emit();
-    this.lookAhead();
-  }
-  /** The loop that the route has reached while it is being laid, if it can end on it. */
-  driveLoop(): { way: number; round: boolean; from: number; whole: boolean } | null {
-    const v = this.drive,
-      r = v && this.ds.relation(v.route);
-    if (!v || !r) return null;
-    for (const c of v.choices) {
-      const e = c.edges[0],
-        w = c.uturn ? undefined : this.ds.way(e.way);
-      if (!w || (!isClosed(w) && !isRoundabout(w))) continue;
-      if (!isClosed(w)) return this.unlaid ? null : { way: w.id, round: true, from: e.from, whole: false };
-      if (placeLoop(this.ds, r, w.id, this.stand, true)?.side === 'end')
-        return { way: w.id, round: isRoundabout(w), from: e.from, whole: true };
-    }
-    return null;
-  }
-  /** The route ends on that loop. The point is clicked next. */
-  driveStay() {
-    const v = this.drive,
-      to = this.driveLoop();
-    if (!v || !to || v.busy) return;
-    if (to.whole) return void this.askLoop(to.way, true);
-    const arcs = this.driving().d.ringPoints(to.from);
-    this.leaveTool();
-    this.tool = 'loop';
-    this.splitting = to.way;
-    this.member = null;
-    this.chosen = new Set();
-    this.loop = {
-      route: v.route,
-      place: { way: to.way, round: true, side: 'end', at: to.from, index: 0, replace: 0, trim: null },
-      points: [],
-      pointing: true,
-      resume: v,
-      stay: true,
-      arcs,
-      busy: false,
-    };
-    this.emit();
-    this.loadForTool();
-  }
-  /** Up to a point of a roundabout that is drawn in several ways, the last of which is split there. */
-  private async endOnArc(l: Loop, edges: Edge[]) {
-    const id = l.route,
-      now = l.resume?.laid.at(-1)?.stand,
-      stand = now && seatOf(this.ds, this.ds.relation(id)!, now) ? now : null;
-    this.retry('path');
-    l.busy = true;
-    try {
-      if (!(await this.refresh([id])) || this.loop !== l) return;
-      let moved = false;
-      const s = await this.confirmSplits<Step>(() => {
-        const p = planStep(this.ds, this.ds.relation(id)!, stand, edges, false, true);
-        moved = !p;
-        return p && { plan: p, cuts: stepCuts(this.ds, p) };
-      });
-      if (this.loop !== l) return;
-      if (!s) {
-        if (moved) {
-          this.say('This road or the route has just been changed. Click the road again', 'error', 'path');
-          this.setTool('none');
-        }
-        return;
-      }
-      if (
-        !s.same &&
-        (await this.edit([id], 'Add road', tx => {
-          applyStep(tx, id, s);
-          return true;
-        })) === undefined
-      )
-        return;
-      this.loopLaid(l, null);
-    } finally {
-      l.busy = false;
-      this.emit();
-    }
-  }
-  async loopPoint(node: number) {
-    const l = this.loop,
-      w = l && this.ds.way(l.place.way);
-    if (!l || !w || !l.pointing || l.busy) return;
-    if (l.arcs) {
-      const to = l.arcs.get(node);
-      return to && this.endOnArc(l, to);
-    }
-    l.points.push(node);
-    const ends = this.loopEnds(l),
-      dirs = loopDirs(this.ds, this.ds.relation(l.route)!, w.id);
-    if (!ends) return this.emit();
-    l.pointing = false;
-    if (dirs.length > 1 && ends[0] !== ends[1]) return this.emit();
-    if (!(await this.layLoop(p => planPart(this.ds, p, ...ends, dirs[0]))) && this.loop === l) {
-      l.points.pop();
-      l.pointing = true;
-      this.emit();
-    }
-  }
-  async loopTake(key: string) {
-    const l = this.loop,
-      c = this.loopChoices().find(c => c.key === key),
-      ends = l && this.loopEnds(l);
-    if (!l || !c || l.busy) return;
-    await this.layLoop(p => {
-      if (c.dir) return planPart(this.ds, p, ...ends!, c.dir);
-      const arm = armsOf(this.ds, this.ds.relation(l.route)!, p).find(
-        a => a.way === c.arm!.way && a.node === c.arm!.node && a.to > a.from === c.arm!.to > c.arm!.from,
-      );
-      return arm ? planExit(this.ds, p, arm) : null;
-    });
-  }
-  private async layLoop(make: (p: LoopPlace) => LoopPlan | null): Promise<boolean> {
-    const l = this.loop!,
-      id = l.route,
-      at = l.place;
-    this.retry('path');
-    l.busy = true;
-    try {
-      if (!(await this.refresh([id])) || this.loop !== l) return false;
-      let moved = false;
-      const plan = await this.confirmSplits<LoopPlan>(() => {
-        // Where the drawing was left is told by the place itself, which must still be the same.
-        const now = placeLoop(this.ds, this.ds.relation(id)!, at.way, this.stand, !!this.rest),
-          p = now && now.side === at.side && now.at === at.at && now.index === at.index ? make(now) : null;
-        moved = !p;
-        return p && { plan: p, cuts: p.cuts };
-      });
-      if (this.loop !== l) return false;
-      if (!plan) {
-        if (moved) {
-          this.say('This road or the route has just been changed. Click the road again', 'error', 'path');
-          this.setTool('none');
-        }
-        return false;
-      }
-      const road = label(this.ds.way(plan.arm?.way ?? at.way)?.tags);
-      if (
-        (await this.edit([id], 'Add road', tx => {
-          applyLoop(tx, id, plan);
-          return true;
-        })) === undefined
-      )
-        return false;
-      await this.loopLaid(l, road);
-      return true;
-    } finally {
-      l.busy = false;
-      this.emit();
-    }
-  }
-  private async loopLaid(l: Loop, road: string | null | undefined) {
-    this.leaveTool();
-    this.leftAt = null;
-    const last = traceRoute(this.ds, this.ds.relation(l.route)!).at(-1);
-    if (this.rest && last && !last.missing) this.leftAt = { route: l.route, stand: standOf(last) };
-    this.emit();
-    if (l.resume && !l.stay) return this.continueRoute();
-    this.say(l.stay ? `The route ends on the ${l.place.round ? 'roundabout' : 'loop'}` : `Added ${road ?? 'the road'}`);
-    this.loadForTool();
-    this.fetchHere();
-  }
   private lacking(id: number) {
     return (
       this.ds
@@ -2484,7 +2135,7 @@ export class App {
   private driverKey() {
     return `${this.ds.geoRev}|${this.ds.rev}|${this.toolMode}|${this.drive?.route}`;
   }
-  private driving() {
+  driving() {
     const mode = this.toolMode,
       key = this.driverKey();
     if (this.driver?.key === key) return this.driver;
@@ -2495,7 +2146,7 @@ export class App {
     return (this.driver = { key, router, d });
   }
   /** Work the directions out again: after a step, and when more roads have arrived. */
-  private replan() {
+  replan() {
     const v = this.drive,
       r = v && this.ds.relation(v.route);
     if (!v || !r || v.busy) return;
@@ -2510,7 +2161,7 @@ export class App {
         : d.next(d.headsOf(r));
   }
   /** A new route that has only the place it starts from. */
-  private get unlaid() {
+  get unlaid() {
     const r = this.drive?.start && this.ds.relation(this.drive.route);
     return !!r && pathIndexes(this.ds, r).length === 0;
   }
@@ -2566,7 +2217,7 @@ export class App {
   /** A new route beside the open one, in the same line. Without a line both get one, in the same step, so that undoing takes both back. */
   async newVariant() {
     const id = this.selected;
-    if (id === null || !this.mayEdit || this.rest) return;
+    if (id === null || !this.mayEdit || this.rerouting.rest) return;
     const like = isLine(this.route) ? undefined : id;
     if (!(await this.refresh([id])) || (like !== undefined && !(await this.readParents(id))) || this.selected !== id)
       return;
@@ -2593,7 +2244,7 @@ export class App {
     this.selected = null;
     this.editId = null;
     this.leaveTool();
-    this.saveDraft();
+    this.saving.keepDraft();
   }
   /** Go on from the end of the open route. */
   async continueRoute() {
@@ -2602,7 +2253,7 @@ export class App {
     if (!r || !(await this.refresh([r.id])) || this.selected !== r.id) return;
     const now = this.ds.relation(r.id)!,
       legs = traceRoute(this.ds, now),
-      rest = this.rest,
+      rest = this.rerouting.rest,
       stand = left?.route === r.id ? left.stand : rest ? keptStand(this.ds, rest) : null,
       end = legs.at(-1)?.nodes.at(-1),
       at = end !== undefined ? this.ds.coord(end) : undefined;
@@ -2660,10 +2311,9 @@ export class App {
       const shape = this.ds.geoRev;
       if (
         !s.same &&
-        (await this.edit([v.route], 'Add roads', tx => {
+        !(await this.change([v.route], 'Add roads', tx => {
           applyStep(tx, v.route, s);
-          return true;
-        })) === undefined
+        }))
       )
         return;
       // As long as no road was split the directions worked out before still hold, which saves most of the work.
@@ -2687,7 +2337,7 @@ export class App {
     if (l.step) {
       this.ds.undo();
       this.clampSelection();
-      this.saveDraft();
+      this.saving.keepDraft();
     }
     if (this.drive !== v) return this.emit();
     v.undone.push(l);
@@ -2695,225 +2345,13 @@ export class App {
     this.emit();
     this.lookAhead();
   }
-  // ---- Rerouting ------------------------------------------------------------
-  /** The old shape of the open route while it gets a new one from some road on. */
-  get rest(): OsmRelation | undefined {
-    return this.editing ? restOf(this.ds, this.selected!) : undefined;
-  }
-  /** The old roads that are left out for now, in travel order. */
-  oldRoads(): Leg[] {
-    const r = this.rest;
-    if (!r) return [];
-    const of = [r, this.ds.geoRev];
-    if (!this.old || this.old.of.some((x, i) => x !== of[i])) this.old = { of, list: oldLegs(this.ds, r) };
-    return this.old.list;
-  }
-  private old: { of: unknown[]; list: Leg[] } | null = null;
+
   /** Where the last step ended, also after the keys were put away. */
-  private get stand(): Stand | null {
+  get stand(): Stand | null {
     const v = this.drive,
-      r = this.rest,
+      r = this.rerouting.rest,
       s = v ? v.laid.at(-1)?.stand : this.leftAt?.route === this.selected ? this.leftAt?.stand : null;
     return s ?? (r ? keptStand(this.ds, r) : null);
-  }
-  /** Where the new roads meet the old route, so that the rest of it can be taken over. */
-  join(): Join | null {
-    const r = this.rest;
-    return r && this.route ? findJoin(this.ds, this.route, r, this.stand) : null;
-  }
-  /** Everything after this road, a position in the route, gets a new shape. */
-  async startReroute(index: number) {
-    const id = this.selected,
-      m = this.route?.members[index],
-      n = this.route?.members.length;
-    if (id === null || !m) return;
-    this.leaveTool();
-    if (!this.editing) {
-      this.onLine = false;
-      await this.setEditing(true);
-    }
-    if (!(await this.refresh([id])) || this.selected !== id || this.rest) return;
-    const now = this.route!,
-      l = traceRoute(this.ds, now).find(l => l.index === index && l.way === m.ref);
-    if (!l || now.members.length !== n)
-      return this.say('This route has just been changed in OSM. Choose the road again', 'error', 'path');
-    if (l.missing) return this.say('This road is not available, so the route cannot go on from it');
-    if (
-      (await this.edit([id], REROUTE, tx => {
-        startReroute(tx, id, index);
-        return true;
-      })) === undefined
-    )
-      return;
-    this.setTool('drive');
-    const stand = standOf(l),
-      at = this.ds.coord(stand.node);
-    this.drive = {
-      route: id,
-      reroute: true,
-      start: null,
-      laid: [{ stand, len: 0, step: LEFT }],
-      undone: [],
-      choices: [],
-      busy: false,
-    };
-    this.member = null;
-    this.chosen = new Set();
-    if (at) this.flyTo(at);
-    this.replan();
-    this.emit();
-    this.loadForTool();
-  }
-  /** A clicked road is added after the end of the new part. Where it is met partway, it goes on to the clicked side. */
-  private async rerouteOnto(way: number, at: LonLat) {
-    const id = this.selected!,
-      v = this.drive,
-      busy = (on: boolean) => {
-        if (v) v.busy = on;
-      };
-    if (v?.busy) return;
-    const side = (nodes: number[]) => {
-      const c = nodes.map(n => this.ds.coord(n)).filter(Boolean) as LonLat[];
-      return c.length > 1 ? project(at, c).d : Infinity;
-    };
-    busy(true);
-    this.retry('path');
-    try {
-      if (!(await this.refresh([id]))) return;
-      const touches = () => stepOnto(this.ds, this.ds.relation(id)!, this.stand, way, side);
-      const step = touches();
-      let stand = step?.stand;
-      if (step) {
-        const s = await this.confirmSplits<Step>(() => {
-          const p = touches();
-          return p && { plan: p, cuts: stepCuts(this.ds, p) };
-        });
-        if (!s || this.selected !== id) return;
-        stand = s.stand;
-        if (
-          (await this.edit([id], 'Add road', tx => {
-            applyStep(tx, id, s);
-            return true;
-          })) === undefined
-        )
-          return;
-      } else {
-        if (
-          (await this.edit([id], 'Add road', tx => {
-            const r = tx.ds.relation(id)!,
-              i = this.afterKept(r, way);
-            tx.members(id, ms => [...ms.slice(0, i), { type: 'way', ref: way, role: '' }, ...ms.slice(i)]);
-            return true;
-          })) === undefined
-        )
-          return;
-        const l = traceRoute(this.ds, this.ds.relation(id)!).at(-1);
-        if (l && !l.missing) stand = standOf(l);
-        if (l?.gapBefore)
-          this.say('This road does not touch the end of the new part. The gap can be filled in the list of ways');
-      }
-      if (v && this.drive === v && stand) {
-        v.laid.push({ stand, len: 0, step: this.ds.past.at(-1) });
-        v.undone = [];
-      } else if (stand) this.leftAt = { route: id, stand };
-    } finally {
-      busy(false);
-      if (this.drive === v) this.replan();
-      this.emit();
-      if (v && this.drive === v) this.lookAhead();
-    }
-  }
-  /** A road that closes a gap goes there, any other after all roads. */
-  private afterKept(r: OsmRelation, way: number) {
-    const i = wayInsertIndex(this.ds, r, way),
-      kept = this.rest?.members.filter(m => m.role.startsWith('\0')).length ?? 0,
-      path = pathIndexes(this.ds, r);
-    return i > (path[Math.min(kept, path.length) - 1] ?? -1) ? i : (path.at(-1) ?? r.members.length - 1) + 1;
-  }
-  /** Take over the old route from where the new roads meet it. */
-  async rejoin() {
-    const id = this.selected!,
-      first = this.join(),
-      v = this.drive;
-    if (!first || v?.busy) return;
-    if (v) v.busy = true;
-    try {
-      if (!(await this.refresh([id]))) return;
-      const plan = await this.confirmSplits<Join>(() => {
-        const j = this.join();
-        return j && { plan: j, cuts: joinCuts(this.ds, j) };
-      });
-      if (!plan || this.selected !== id) return;
-      if (
-        (await this.edit([id], 'Join the old route', tx => {
-          joinOld(tx, id, plan);
-          return true;
-        })) === undefined
-      )
-        return;
-      this.rerouteDone();
-      this.say(
-        `Rerouted. ${plan.dropped ? `${counted(plan.dropped, 'old road was', 'old roads were')} taken out. ` : ''}`,
-      );
-    } finally {
-      if (v) v.busy = false;
-      this.emit();
-    }
-  }
-  async endReroute() {
-    const id = this.selected!;
-    if (
-      this.drive?.busy ||
-      (await this.edit([id], 'End the route here', tx => {
-        endReroute(tx, id);
-        return true;
-      })) === undefined
-    )
-      return;
-    this.rerouteDone();
-  }
-  async cancelReroute() {
-    const id = this.selected!,
-      { past } = this.ds;
-    if (this.drive?.busy) return;
-    const from = past.findLastIndex(
-      s =>
-        s.label === REROUTE && restOf({ edits: s.after } as Dataset, id) && !restOf({ edits: s.before } as Dataset, id),
-    );
-    // When nothing else was done meanwhile it is as if it had never started, roads split on the way included.
-    if (from >= 0 && past.slice(from + 1).every(s => ['Add road', 'Add roads'].includes(s.label))) {
-      for (let n = past.length - from; n > 0; n--) this.ds.undo();
-      this.clampSelection();
-      this.saveDraft();
-    } else if (
-      (await this.edit([id], 'Cancel rerouting', tx => {
-        cancelReroute(tx, id);
-        return true;
-      })) === undefined
-    )
-      return;
-    this.rerouteDone();
-  }
-  private rerouteDone() {
-    this.leaveTool();
-    this.leftAt = null;
-    this.member = null;
-    this.emit();
-    this.loadForTool();
-    this.fetchHere();
-  }
-  /** Number of changes to be saved. */
-  get changes() {
-    let n = 0;
-    for (const e of this.ds.edits.values()) if (!isRest(e)) n++;
-    return n;
-  }
-  /** Asks to review the changes. A route that is being rerouted has to be finished first, or its old end would be lost. */
-  review() {
-    const id = rerouted(this.ds)[0];
-    if (id === undefined) return this.set({ dialog: { kind: 'save' } });
-    if (this.selected !== id || !this.editing) this.open(id, true, true);
-    this.say('This route is still being rerouted. Join the old route, end it, or cancel first');
   }
 
   /** Everything laid is in the route already, so this only puts the keys away. */
@@ -2921,7 +2359,7 @@ export class App {
     if (!this.drive?.busy) this.setTool('none');
   }
   /** Keep the end of the line well inside the view, so that the roads after it are loaded in time. */
-  private lookAhead() {
+  lookAhead() {
     const v = this.drive,
       last = v?.laid.at(-1),
       at = v && (last ? this.ds.coord(last.stand.node) : v.start?.at);
@@ -2949,8 +2387,9 @@ export class App {
   addRoad(id: number, at?: LonLat) {
     const r = this.route;
     if (!r) return;
-    if (this.askLoop(id)) return;
-    if (this.rest) return this.rerouteOnto(id, at ?? this.ds.coord(this.ds.way(id)?.nodes[0] ?? 0) ?? [0, 0]);
+    if (this.loops.ask(id)) return;
+    if (this.rerouting.rest)
+      return this.rerouting.addRoad(id, at ?? this.ds.coord(this.ds.way(id)?.nodes[0] ?? 0) ?? [0, 0]);
     const has = r.members.flatMap((m, i) =>
       m.type === 'way' && m.ref === id && classify(this.ds, m) === 'path' ? [i] : [],
     );
@@ -3085,7 +2524,7 @@ export class App {
    * Check the roads a plan would split against the OSM database and ask the user.
    * `plan` runs again whenever a road turns out to have changed. Where there is none it returns null, or the `error` to show.
    */
-  private async confirmSplits<P>(plan: () => SplitPlan<P>, turns = true): Promise<P | null> {
+  async confirmSplits<P>(plan: () => SplitPlan<P>, turns = true): Promise<P | null> {
     this.retry('path');
     for (let round = 0; round < 4; round++) {
       const p = plan();
@@ -3178,7 +2617,7 @@ export class App {
     });
     if (!plan) return;
     await this.edit([id], 'Build path from stops', tx => setPath(tx, id, plan.path, plan.rings));
-    this.suits();
+    this.suggestions.suits();
     this.chosen = new Set();
     this.emit();
   }
@@ -3215,179 +2654,6 @@ export class App {
     await this.edit([id], 'Fill gap', tx => applyGap(tx, id, plan));
     const left = countGaps(traceRoute(this.ds, this.ds.relation(id)!));
     this.say(left ? `Gap filled, ${left} left` : 'Gap filled. The path is continuous');
-  }
-
-  // ---- Suggestions ---------------------------------------------------------
-  /** What would suit the last change of the route being edited: stops for its new ways, or a path for its new stops. */
-  offer: Offer | null = null;
-  /** Suggested stops that are not wanted. */
-  offerOff = new Set<string>();
-  /** For the route being edited, what it was like when its stops and ways last suited each other, by the step of editing. */
-  private suited: {
-    route: number;
-    at: Map<unknown, { members: OsmRelation['members']; geo: number; shape: Shape }>;
-    now: { members: OsmRelation['members']; geo: number; shape: Shape };
-    key: string;
-    rev: OsmRelation;
-    asked: Set<string>;
-  } | null = null;
-  private suitsNext = false;
-  private thinking = 0;
-  private lookup: AbortController | null = null;
-  private asItIs() {
-    const r = this.route!;
-    return { members: r.members, geo: this.ds.geoRev, shape: shapeOf(this.ds, r) };
-  }
-  /** From here on the stops and ways are taken to suit each other. With `always` off, only when nothing is known about this step. */
-  private suits(always = true) {
-    const f = this.suited,
-      step = this.ds.past.at(-1);
-    if (!f || f.route !== this.selected || !this.route || (!always && f.at.has(step))) return;
-    f.at.set(step, this.asItIs());
-    this.offer = null;
-    f.key = '';
-  }
-  /** Called with every change on the screen, so it only looks whether there is something to think about. */
-  private follow() {
-    const id = this.editing && this.route ? this.selected : null;
-    if (id === null) {
-      this.suitsNext = false;
-      this.suited = null;
-      this.offer = null;
-      clearTimeout(this.thinking);
-      this.lookup?.abort();
-      return;
-    }
-    const step = this.ds.past.at(-1),
-      r = this.route!;
-    if (this.suited?.route !== id) {
-      const now = this.asItIs();
-      this.suited = { route: id, at: new Map([[step, now]]), now, key: '', rev: r, asked: new Set() };
-      this.offer = null;
-    }
-    const f = this.suited;
-    if (this.suitsNext) {
-      this.suitsNext = false;
-      this.suits();
-    }
-    f.now = f.at.get(step) ?? f.now;
-    // Members may still be on their way when editing begins.
-    if (
-      f.now.geo !== this.ds.geoRev &&
-      (f.now.members === r.members || JSON.stringify(f.now.members) === JSON.stringify(r.members))
-    )
-      f.now = this.asItIs();
-    f.at.set(step, f.now);
-    if (f.rev !== r) {
-      f.rev = r;
-      this.offer = null;
-    } // positions in it may have moved
-    const quiet = this.tool === 'none' && !this.rest && !this.busy && !this.dialog,
-      k = quiet ? `${this.ds.rev}|${this.ds.geoRev}|${this.leftHand}` : '';
-    if (!quiet && !this.dialog && !this.busy) this.offer = null;
-    if (k === f.key) return;
-    f.key = k;
-    clearTimeout(this.thinking);
-    this.lookup?.abort();
-    if (k && f.now.members !== r.members) this.thinking = window.setTimeout(() => this.think(), 150);
-  }
-  private async think() {
-    const f = this.suited,
-      r = this.route,
-      ds = this.ds;
-    if (!f || !r || f.route !== r.id) return;
-    const was = f.now.shape,
-      a = (this.lookup = new AbortController()),
-      same = () => !a.signal.aborted && this.suited === f && this.route === r;
-    const within = (l: BBox[], b: BBox) => l.some(h => boxContains(h, b));
-    /** Read what is not known yet, once. Without it there is just less to suggest. */
-    const read = async (what: string, b: BBox, ask: () => Promise<OsmElement[]>) => {
-      const k = `${what}|${b}`;
-      if (f.asked.has(k)) return;
-      try {
-        const got = await ask();
-        if (a.signal.aborted || ds !== this.ds) return;
-        f.asked.add(k);
-        ds.load(got, 'overpass');
-      } catch {
-        if (!a.signal.aborted) f.asked.add(k);
-      }
-    };
-    const roads = whereRoads(ds, r, was),
-      mode = roadMode(r.tags);
-    if (
-      roads &&
-      !within(
-        this.roadsHave.filter(h => h.mode === mode || h.mode === ANY).map(h => h.bbox),
-        boxOf(roads, 0.002),
-      )
-    )
-      await read('roads', boxOf(roads, 0.002), () => this.backend.roadsAlong(roads, mode, a.signal));
-    if (!same()) return;
-    let o: Offer | null = offerPath(ds, r, was, this.leftHand);
-    const fresh = o ? null : whereNew(ds, r, was),
-      b = fresh && boxOf(fresh, 0.0006);
-    if (b && b[2] - b[0] < 0.4 && b[3] - b[1] < 0.4 && !within(this.stopsHave, b)) {
-      await read('stops', b, () => this.backend.stopsAlong(fresh!, a.signal));
-      if (!same()) return;
-    }
-    o ??= offerStops(ds, r, was, this.leftHand);
-    if (!o && isSettled(ds, r, was)) {
-      f.at.set(ds.past.at(-1), this.asItIs());
-      f.now = f.at.get(ds.past.at(-1))!;
-    }
-    const said = JSON.stringify(o);
-    if (said !== JSON.stringify(this.offer)) {
-      this.offer = o;
-      this.offerOff = new Set();
-    }
-    this.emit();
-  }
-  skipOffer(k: string) {
-    const s = new Set(this.offerOff);
-    s.has(k) ? s.delete(k) : s.add(k);
-    this.offerOff = s;
-    this.emit();
-  }
-  dismissOffer() {
-    this.suits();
-    this.offer = null;
-    this.emit();
-  }
-  async takeOffer() {
-    const o = this.offer,
-      id = this.selected,
-      was = this.suited?.now.shape;
-    if (!o || !was || id === null) return;
-    this.retry('path');
-    if (o.kind === 'stops') {
-      const on = (l: StopChange[]) => l.filter(x => !this.offerOff.has(keyOf(x.member.type, x.member.ref))),
-        add = on(o.add),
-        drop = on(o.drop);
-      if (add.length + drop.length)
-        await this.edit([id], 'Change stops to suit the path', tx => {
-          this.suitsNext = true;
-          this.member = null;
-          tx.members(id, () => withStops(tx.ds, tx.ds.relation(id)!, add, drop));
-        });
-      return add.length + drop.length ? undefined : this.dismissOffer();
-    }
-    const plan = await this.confirmSplits<PathOffer>(() => {
-      const r = this.ds.relation(id),
-        p = r && offerPath(this.ds, r, was, this.leftHand);
-      return p ? { plan: p, cuts: p.cuts } : null;
-    });
-    if (!plan || this.selected !== id || !this.editing) return;
-    await this.edit([id], 'Change path to suit the stops', tx => {
-      this.member = null;
-      applyGap(tx, id, plan.plan, plan.plan.loose);
-    });
-    const f = this.suited;
-    if (f && this.route) {
-      f.at.set(this.ds.past.at(-1), { ...this.asItIs(), members: [], shape: afterPath(this.ds, this.route, was) });
-      f.key = '';
-    }
-    this.emit();
   }
 
   // ---- Creating routes ----------------------------------------------------
@@ -3483,7 +2749,7 @@ export class App {
       return { ids: applyV2(tx, id, p, path => realisePath(tx, path, false)), stops: p.unused, ways: p.leftWays };
     });
     if (!res) return;
-    this.suits();
+    this.suggestions.suits();
     if (res.ids[1] !== null) this.listed = [...this.listed, res.ids[1]];
     const n = res.stops.length,
       names = [...new Set(res.stops.map(m => memberName(this.ds, m)).filter(Boolean))].slice(0, 3).join(', ');
@@ -3539,7 +2805,7 @@ export class App {
       );
     });
     if (!made) return;
-    this.suits();
+    this.suggestions.suits();
     this.listed = [...this.listed, made[1]!];
     this.say(
       'Split into two routes, one for each direction. This is the original, and the new one is next to it in the line',
@@ -3579,10 +2845,9 @@ export class App {
     if (!(await this.refresh([id])) || !(await this.readParents(id))) return;
     const line = masterOf(this.ds, id)?.id;
     if (
-      (await this.edit([id], 'Delete route', tx => {
+      !(await this.change([id], 'Delete route', tx => {
         removeRelation(tx, id);
-        return true;
-      })) === undefined
+      }))
     )
       return;
     const m = line === undefined ? undefined : this.ds.relation(line),
@@ -3598,10 +2863,9 @@ export class App {
   async deleteLine(id: number) {
     if (!(await this.refresh([id])) || !(await this.readParents(id)) || !isEmptyLine(this.ds.relation(id))) return;
     if (
-      (await this.edit([id], 'Delete line', tx => {
+      !(await this.change([id], 'Delete line', tx => {
         removeRelation(tx, id);
-        return true;
-      })) === undefined
+      }))
     )
       return;
     this.say(`Line marked for deletion${this.canSave ? '. Nothing changes in OSM until you save' : ''}`);
@@ -3708,71 +2972,9 @@ export class App {
     if (n !== undefined) this.say(`Segment applied to ${counted(n, 'route')}`);
   }
 
-  // ---- Drafts, sign-in, saving ---------------------------------------------
+  // ---- Sign-in and settings ------------------------------------------------
   /** The page is left to sign in, with the changes kept, so the browser need not ask. */
   leaving = false;
-  private saveDraft() {
-    if (this.backend.name === 'demo') return;
-    store.set(
-      'draft:' + this.backend.name,
-      this.ds.edits.size
-        ? { edits: [...this.ds.edits], origins: [...this.ds.origins], splits: [...this.ds.splitSeen] }
-        : null,
-    );
-  }
-  /** Unsaved changes of the last visit are being read. */
-  private restoring: Promise<unknown> | null = null;
-  private restoreDraft() {
-    const d = store.get<{
-      edits: [string, OsmElement | null][];
-      origins: [string, OsmElement][];
-      splits?: [number, Record<number, number>][];
-    }>('draft:' + this.backend.name);
-    if (!d?.edits?.length) return;
-    for (const [k, e] of d.origins) this.ds.base.set(k, e);
-    this.ds.origins = new Map(d.origins);
-    this.ds.splitSeen = new Map(d.splits ?? []);
-    this.ds.edits = new Map(d.edits) as Edits;
-    this.ds.reserveIds();
-    this.ds.geoRev++;
-    this.ds.touch();
-    const rel = d.edits.flatMap(([, e]) =>
-      e?.type === 'relation' && (isRoute(e.tags) || isRest(e)) ? [e as OsmRelation] : [],
-    );
-    this.listed = rel.filter(r => !isRest(r)).map(r => r.id);
-    this.restoring = new Promise(f => setTimeout(f)).then(() =>
-      this.job('Restoring your unsaved changes', async () => {
-        const ways = [
-          ...new Set(rel.flatMap(r => r.members.filter(m => m.type === 'way' && m.ref > 0).map(m => m.ref))),
-        ];
-        const nodes = rel.flatMap(r => r.members.filter(m => m.type === 'node' && m.ref > 0).map(m => m.ref));
-        this.ds.load(await this.backend.current({ ways }), 'api');
-        this.ds.load(
-          await this.backend.current({ nodes: [...nodes, ...ways.flatMap(w => this.ds.way(w)?.nodes ?? [])] }),
-          'api',
-        );
-        this.say(`Restored ${this.changes} unsaved changes`);
-      }),
-    );
-  }
-  discardAll() {
-    this.ds.change('Discard all changes', tx => {
-      tx.ds.edits = new Map();
-    });
-    this.clampSelection();
-    this.suits();
-    this.saveDraft();
-    this.dialog = null;
-    this.say('All changes discarded. Undo brings them back');
-  }
-  blockers() {
-    return [...this.ds.edits].flatMap(([k, e]) =>
-      e ? apiBlockers(e).map(text => ({ key: k, text, name: e.tags?.name ?? e.tags?.ref ?? k })) : [],
-    );
-  }
-  osc() {
-    return toOsc(this.ds);
-  }
   async login() {
     this.retry('login');
     try {
@@ -3780,7 +2982,7 @@ export class App {
       else {
         // The page is left for a while. The map comes back by its address and the changes by the draft, if that could be kept.
         store.set('back', { hash: location.hash, save: this.dialog?.kind === 'save' });
-        this.saveDraft();
+        this.saving.keepDraft();
         this.leaving =
           JSON.stringify(store.get<{ edits: unknown[] }>('draft:' + this.backend.name)?.edits ?? []) ===
           JSON.stringify([...this.ds.edits]);
@@ -3805,7 +3007,7 @@ export class App {
       this.leaveTool();
       this.editId = null;
       this.stopEdit = null;
-      this.offer = null;
+      this.suggestions.offer = null;
       this.chosen = new Set();
       this.checked = new Set();
     }
@@ -3843,167 +3045,6 @@ export class App {
       }
     }
     this.onlyLook();
-    this.emit();
-  }
-  get lastSaved() {
-    return this.lastChangeset;
-  }
-
-  /** An upload whose answer got lost, and a mark of what was in it. Kept in the browser like the changes themselves. */
-  private get unsure() {
-    return store.get<{ changeset: number; mark: number }>('sent:' + this.backend.name);
-  }
-  private set unsure(u: { changeset: number; mark: number } | null) {
-    if (this.backend.name !== 'demo') store.set('sent:' + this.backend.name, u);
-  }
-  private mark() {
-    let h = 0;
-    for (const c of toOsc(this.ds)) h = (Math.imul(h, 31) + c.charCodeAt(0)) | 0;
-    return h;
-  }
-  /** Looks whether an upload without an answer has arrived after all. True when there is nothing left to save. */
-  private async arrivedBefore(): Promise<boolean> {
-    const u = this.unsure;
-    if (!u) return false;
-    const there = await this.backend.arrived?.(u.changeset),
-      same = u.mark === this.mark();
-    this.unsure = null;
-    if (!there) return false;
-    if (!same)
-      throw new Error(
-        `Your last save did arrive in OSM, as changeset ${u.changeset}, but you have changed more since. Look through the changes before you save again, or things may be added twice`,
-      );
-    const keys = [...this.ds.edits.keys()],
-      old = (t: string) =>
-        keys
-          .filter(k => k[0] === t)
-          .map(k => Number(k.slice(1)))
-          .filter(i => i > 0);
-    this.ds.forgetEdits();
-    this.askedUses.clear();
-    this.suited = null;
-    this.leaveTool();
-    this.saveDraft();
-    this.dialog = null;
-    this.lastChangeset = String(u.changeset);
-    try {
-      this.ds.load(await this.backend.current({ nodes: old('n'), ways: old('w'), relations: old('r') }), 'api');
-      this.keepEmptied(old('r'));
-    } catch {
-      /* read again when they are opened or fetched */
-    }
-    this.listed = this.listed.filter(i => this.ds.relation(i));
-    this.checked = new Set([...this.checked].filter(i => this.ds.relation(i)));
-    this.clampSelection();
-    if (this.selected === null) this.editId = null;
-    this.views = [];
-    this.loadedView = null;
-    this.say(
-      `Saved as changeset ${u.changeset}. New routes show up in the list once the area is fetched again, which can take a few minutes`,
-    );
-    return true;
-  }
-
-  async save(comment: string, source: string) {
-    if (this.blockers().length || !this.canSave || rerouted(this.ds).length) return;
-    const result = await this.job('Checking for changes by others', async () => {
-      if (await this.arrivedBefore()) return null;
-      const ids = { nodes: [] as number[], ways: [] as number[], relations: [] as number[] };
-      for (const k of this.ds.edits.keys()) {
-        const id = Number(k.slice(1));
-        if (id > 0) (k[0] === 'n' ? ids.nodes : k[0] === 'w' ? ids.ways : ids.relations).push(id);
-      }
-      this.ds.load(await this.backend.current(ids), 'api');
-      // Points that others have added to these roads.
-      const points = [
-        ...new Set(
-          ids.ways.flatMap(i => {
-            const w = this.ds.base.get(keyOf('way', i));
-            return w?.type === 'way' ? (w.nodes ?? []) : [];
-          }),
-        ),
-      ].filter(n => !this.ds.base.has(keyOf('node', n)));
-      if (points.length) this.ds.load(await this.backend.current({ nodes: points }), 'api');
-      // Has anyone put a road we split into another relation meanwhile? Then that relation needs the pieces too.
-      const split = [...this.ds.origins.values()]
-        .filter((o): o is OsmWay => o.type === 'way' && (piecesOf(this.ds, o)?.length ?? 0) > 1)
-        .map(o => o.id);
-      if (split.length) {
-        await loadParents(this.backend, this.ds, split, true);
-        await loadNeighbours(this.backend, this.ds, split);
-      }
-      const list = rebase(this.ds);
-      if (!list.length && split.length) this.ds.change('Repair relations changed meanwhile', tx => repairLate(tx));
-      this.saveDraft();
-      if (list.length) {
-        this.dialog = { kind: 'conflicts', list };
-        return null;
-      }
-      if (!this.changes) {
-        this.dialog = null;
-        this.clampSelection();
-        this.say('Nothing is left to save: someone else has already made the same changes');
-        return null;
-      }
-      this.busy = 'Saving to OSM';
-      this.emit();
-      if (this.backend instanceof DemoBackend) return this.backend.accept(this.ds.edits);
-      return this.backend
-        .upload(
-          c => toOsc(this.ds, c),
-          {
-            created_by: 'TREdi 0.1',
-            comment,
-            source,
-            imagery_used: this.layersUsed.join(';'),
-            locale: navigator.language,
-          },
-          signedFetch(this.settings),
-        )
-        .catch(e => {
-          if (e instanceof LostAnswer) this.unsure = { changeset: e.changeset, mark: this.mark() };
-          throw e instanceof HttpError && e.status === 401
-            ? new Error('Your sign-in has expired. Sign in again; your changes are kept')
-            : e instanceof HttpError && e.status === 409
-              ? new Error('Someone changed the same data just now. Press Save again to merge')
-              : e;
-        });
-    });
-    if (!result) return;
-    for (const [k, e] of this.ds.edits) {
-      this.askedUses.delete(k);
-      for (const x of [e, this.ds.base.get(k)])
-        if (x?.type === 'relation') for (const m of x.members) this.askedUses.delete(keyOf(m.type, m.ref));
-    }
-    const mine = [...this.ds.edits.keys()].filter(k => k[0] === 'r').map(k => Number(k.slice(1)));
-    const ids = commitUpload(this.ds, result.rows),
-      real = (i: number) => ids.get('r' + i) ?? i;
-    this.keepEmptied(mine.map(real));
-    this.viewIds = [...new Set([...this.viewIds, ...this.listed.filter(i => i < 0).map(real)])];
-    this.listed = this.listed.map(real).filter(i => this.ds.relation(i));
-    this.checked = new Set([...this.checked].map(real));
-    if (this.editId !== null) this.editId = real(this.editId);
-    if (this.selected !== null) this.selected = real(this.selected);
-    this.clampSelection();
-    this.suited = null;
-    this.dialog = null;
-    this.lastChangeset = String(result.changeset);
-    store.set('imagery-used', null);
-    this.saveDraft();
-    this.say(
-      this.backend.name === 'demo'
-        ? 'Saved in this sample only. Nothing was sent to OSM'
-        : `Saved as changeset ${result.changeset}`,
-    );
-  }
-  settle(c: Conflict, side: 'mine' | 'theirs') {
-    resolve(this.ds, c, side, this.dialog?.kind === 'conflicts' ? this.dialog.list.filter(x => x !== c) : []);
-    if (this.dialog?.kind === 'conflicts') {
-      const list = this.dialog.list.filter(x => x !== c);
-      this.dialog = list.length ? { kind: 'conflicts', list } : { kind: 'save' };
-    }
-    this.clampSelection();
-    this.saveDraft();
     this.emit();
   }
   stopNodes(): OsmNode[] {

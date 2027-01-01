@@ -145,9 +145,9 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
       if (app.tool === 'drive') {
         if (p.drive) {
           p.drive.key === 'join'
-            ? app.rejoin()
+            ? app.rerouting.rejoin()
             : p.drive.key === 'stay'
-              ? app.driveStay()
+              ? app.loops.endAhead()
               : app.driveOn(p.drive.key, p.drive.edges);
           return;
         }
@@ -165,8 +165,8 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
         return;
       }
       if (app.tool === 'loop') {
-        if (p.split !== undefined) app.loopPoint(p.split);
-        else if (p.drive) p.drive.key === 'stay' ? app.loopStay() : app.loopTake(p.drive.key);
+        if (p.split !== undefined) app.loops.point(p.split);
+        else if (p.drive) p.drive.key === 'stay' ? app.loops.stay() : app.loops.take(p.drive.key);
         return;
       }
       if (keys.current.shift && app.route) {
@@ -313,7 +313,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
 
   const login = () => (app.canSignIn ? app.login() : app.set({ dialog: { kind: 'settings' } }));
   const picking = app.tool === 'pick' || !!app.picked;
-  const n = app.changes,
+  const n = app.saving.changes,
     stepBack = app.lastLaid ? 'Add roads' : app.ds.past.at(-1)?.label,
     stepOn = app.ds.future.at(-1)?.label;
   return (
@@ -349,7 +349,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
             <button
               className="main go"
               disabled={!n}
-              onClick={() => app.review()}
+              onClick={() => app.saving.review()}
               data-tip="Review changes"
               data-key="Ctrl + Enter"
             >
@@ -434,14 +434,14 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
         </div>
         {app.asking ? (
           <SplitPanel app={app} d={app.asking} />
-        ) : app.loop ? (
-          <LoopPanel app={app} l={app.loop} />
+        ) : app.loops.current ? (
+          <LoopPanel app={app} l={app.loops.current} />
         ) : app.drive ? (
           <DrivePanel app={app} />
-        ) : app.rest && app.tool === 'none' ? (
+        ) : app.rerouting.rest && app.tool === 'none' ? (
           <ReroutePanel app={app} />
         ) : (
-          app.offer && !app.dialog && <OfferPanel app={app} />
+          app.suggestions.offer && !app.dialog && <OfferPanel app={app} />
         )}
         {app.editing && !app.asking && app.tool === 'none' && !app.busy && !app.reading && (
           <div className="reading">
@@ -600,9 +600,9 @@ function ContextMenu({ app, p, close, onStop }: { app: App; p: Pick; close: () =
       {may &&
         road &&
         pass !== undefined &&
-        !app.rest &&
+        !app.rerouting.rest &&
         pass !== last &&
-        item('Reroute from here', () => app.startReroute(pass))}
+        item('Reroute from here', () => app.rerouting.start(pass))}
       {may &&
         on &&
         item('New route from here', () => {

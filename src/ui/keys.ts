@@ -108,7 +108,7 @@ export function press(app: App, e: KeyboardEvent): boolean {
   const el = [...(menu ?? document).querySelectorAll<HTMLButtonElement | HTMLInputElement>('[data-key]')].find(
     x => x.dataset.key === key && !x.disabled && !x.closest('[inert]') && x.getClientRects().length > 0,
   );
-  const open = !menu && app.route && !app.rest && !app.onLine && app.mayEdit;
+  const open = !menu && app.route && !app.rerouting.rest && !app.onLine && app.mayEdit;
   const f = el
     ? () => {
         if (!(el instanceof HTMLInputElement)) return el.click();

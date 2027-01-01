@@ -933,18 +933,18 @@ export class MapView {
       );
     }
     const ask = app.dialog?.kind === 'split' ? app.dialog.roads : [];
-    const k2 = `${ds.rev}|${app.selected}|${app.member}|${[...app.chosen]}|${app.leftHand}|${app.picked?.type}${app.picked?.id}|${app.splitting}|${ask.map(r => r.way)}|${app.drive?.laid.at(-1)?.stand.node}|${app.rest?.id}|${app.onLine ? app.line?.members.map(m => m.ref) : ''}`;
+    const k2 = `${ds.rev}|${app.selected}|${app.member}|${[...app.chosen]}|${app.leftHand}|${app.picked?.type}${app.picked?.id}|${app.splitting}|${ask.map(r => r.way)}|${app.drive?.laid.at(-1)?.stand.node}|${app.rerouting.rest?.id}|${app.onLine ? app.line?.members.map(m => m.ref) : ''}`;
     if (k2 !== this.last.sel) {
       this.last.sel = k2;
       this.renderSelected();
     } else if (Math.abs(m.getZoom() - this.route.zoom) > 0.02) this.drawLine();
     this.renderDrive();
-    const o = app.offer;
-    if (o !== this.last.offer || app.offerOff !== this.last.offerOff) {
+    const o = app.suggestions.offer;
+    if (o !== this.last.offer || app.suggestions.skipped !== this.last.offerOff) {
       this.last.offer = o;
-      this.last.offerOff = app.offerOff;
+      this.last.offerOff = app.suggestions.skipped;
       const dot = (part: string) => (x: { at: LonLat; member: { type: 'node' | 'way' | 'relation'; ref: number } }) =>
-        app.offerOff.has(keyOf(x.member.type, x.member.ref)) ? [] : [point(x.at, { part })];
+        app.suggestions.skipped.has(keyOf(x.member.type, x.member.ref)) ? [] : [point(x.at, { part })];
       // What goes lies where the line of the route is or was.
       const off = (app.leftHand ? -1 : 1) * 0.8;
       this.put(
@@ -962,7 +962,7 @@ export class MapView {
       ? `ask|${ask.map(r => r.way)}`
       : app.splitting === null
         ? ''
-        : `${ds.rev}|${app.splitting}|${app.loop?.pointing}|${app.firstCut}`;
+        : `${ds.rev}|${app.splitting}|${app.loops.current?.pointing}|${app.firstCut}`;
     if (pk !== this.last.split) {
       this.last.split = pk;
       this.put(
@@ -980,7 +980,7 @@ export class MapView {
     const { app, map: m } = this,
       v = app.drive,
       ds = app.ds;
-    if (app.loop) return this.renderLoop();
+    if (app.loops.current) return this.renderLoop();
     // Keys sit at a fixed distance on the screen, so they move with the zoom.
     const k = v
       ? `${ds.rev}|${v.laid.length}|${v.choices.map(c => c.edges.at(-1)?.id).join()}|${m.getZoom().toFixed(2)}`
@@ -1026,10 +1026,10 @@ export class MapView {
       );
     }
     const head = last ? ds.coord(last.stand.node) : (v.start?.at ?? v.choices[0]?.edges[0].coords[0]);
-    const j = v.reroute ? app.join() : null;
+    const j = v.reroute ? app.rerouting.join() : null;
     if (head) pts.push(point(head, { kind: 'head', color }));
     if (j?.at) pts.push(point(j.at, { kind: 'join', key: 'join', edges: 0 }));
-    const stay = app.stayTip();
+    const stay = app.loops.stayTip();
     if (stay) keys.push(this.stayKey(stay));
     this.put('drive', lines);
     this.put(
@@ -1045,8 +1045,8 @@ export class MapView {
   /** The exits of a roundabout, or both ways round a loop, and the points that are settled. */
   private renderLoop() {
     const { app, map: m } = this,
-      l = app.loop!,
-      choices = app.loopChoices(),
+      l = app.loops.current!,
+      choices = app.loops.choices(),
       k = `loop|${app.ds.rev}|${l.place.way}|${l.points}|${l.pointing}|${l.busy}|${choices.length}|${m.getZoom().toFixed(2)}`;
     if (k === this.last.drive) return;
     this.last.drive = k;
@@ -1060,7 +1060,7 @@ export class MapView {
       'drive',
       choices.map(c => line(c.coords, { part: 'near', key: c.key, edges: 0 })),
     );
-    const stay = app.stayTip();
+    const stay = app.loops.stayTip();
     this.put(
       'drivekeys',
       l.busy
@@ -1276,7 +1276,7 @@ export class MapView {
     this.drawLine();
     this.put(
       'old',
-      app
+      app.rerouting
         .oldRoads()
         .filter(l => !l.missing)
         .map(l => line(legWhole(ds, l), { way: l.way, color: mix(color), off: offOf(l) })),
@@ -1285,8 +1285,8 @@ export class MapView {
     const cutting =
       app.splitting === null
         ? []
-        : (app.loop?.arcs
-            ? [...new Set([...app.loop.arcs.values()].flatMap(es => es.map(e => e.way)))]
+        : (app.loops.current?.arcs
+            ? [...new Set([...app.loops.current.arcs.values()].flatMap(es => es.map(e => e.way)))]
             : [app.splitting]
           )
             .map(w => wayCoords(ds, w))

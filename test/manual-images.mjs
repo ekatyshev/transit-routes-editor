@@ -233,7 +233,7 @@ await picture('rerouting', async h => {
   await go(0, -1);
   await go(1, 0);
   await go(1, 0);
-  for (let i = 0; i < 4 && !(await h.q.evaluate(() => !!app.join())); i++) await go(0, 1);
+  for (let i = 0; i < 4 && !(await h.q.evaluate(() => !!app.rerouting.join())); i++) await go(0, 1);
   await h.aside(70, 0, 14.9);
 });
 const detour = async h => {
@@ -298,7 +298,7 @@ await picture('review', async h => {
   await h.open('5', true);
   await h.q.evaluate(() => app.changeTags(app.selected, { operator: 'Town Transit Ltd', interval: '15' }));
   await h.q.evaluate(() => app.remove([2]));
-  await h.q.evaluate(() => app.dismissOffer());
+  await h.q.evaluate(() => app.suggestions.dismiss());
   await h.button(/^Review/, false).click();
   return 'dialog';
 });

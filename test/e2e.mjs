@@ -1218,7 +1218,7 @@ try {
     await p.getByRole('button', { name: /^Review/ }).click();
     assert.equal(await p.locator('dialog').count(), 0);
     await p.getByRole('button', { name: 'Done', exact: true }).click();
-    assert.ok(await st(() => app.editing && !!app.rest));
+    assert.ok(await st(() => app.editing && !!app.rerouting.rest));
     const go = async (x, y) => {
       const k = await p.evaluate(
         ([x, y]) =>
@@ -1247,15 +1247,15 @@ try {
     assert.equal(await p.getByRole('button', { name: /^Join the old route/ }).count(), 0);
     await go(1, 0);
     await go(1, 0);
-    for (let i = 0; i < 4 && !(await st(() => !!app.join())); i++) await go(0, 1);
+    for (let i = 0; i < 4 && !(await st(() => !!app.rerouting.join())); i++) await go(0, 1);
     await shot('52-meet');
-    const meet = await st(() => ({ ...app.join(), old: app.oldRoads().length }));
+    const meet = await st(() => ({ ...app.rerouting.join(), old: app.rerouting.oldRoads().length }));
     assert.ok(meet.dropped > 0 && meet.next !== null);
     // The first offer can be passed by. Back brings it again.
     await go(0, 1);
-    assert.equal(await st(() => !!app.join()), false);
+    assert.equal(await st(() => !!app.rerouting.join()), false);
     await p.keyboard.press('Backspace');
-    await p.waitForFunction(() => app.join());
+    await p.waitForFunction(() => app.rerouting.join());
     await p.waitForTimeout(500);
     await p.keyboard.press('Enter');
     await p.waitForTimeout(500);
@@ -1263,7 +1263,7 @@ try {
       const ok = p.getByRole('button', { name: 'Split and continue' });
       if (await ok.isVisible()) await ok.click();
     }
-    await p.waitForFunction(() => !app.rest);
+    await p.waitForFunction(() => !app.rerouting.rest);
     await p.waitForTimeout(600);
     await shot('53-joined');
     const after = await path();
@@ -1273,11 +1273,11 @@ try {
     assert.equal(new Set(after).has(before[kept]), false);
     assert.equal(await st(() => app.tool), 'none');
     await p.keyboard.press('Control+z');
-    await p.waitForFunction(() => app.rest && !app.drive);
+    await p.waitForFunction(() => app.rerouting.rest && !app.drive);
     assert.ok(await p.getByRole('button', { name: /^Join the old route/ }).isVisible());
     await shot('54-reroute-idle');
     await p.locator('.card').getByRole('button', { name: 'Cancel' }).click();
-    await p.waitForFunction(() => !app.rest);
+    await p.waitForFunction(() => !app.rerouting.rest);
     assert.deepEqual(await path(), before);
     assert.equal(await st(() => app.ds.edits.size), edits);
     // The same with clicks: an old road, from the list and from the map, is taken into the new part.
@@ -1290,9 +1290,9 @@ try {
     await p.locator('.ways li.old .text').first().click();
     await p.waitForFunction(n => app.route.members.filter(m => m.type === 'way').length === n, 3);
     await p.waitForTimeout(900);
-    assert.ok(await st(() => !!app.join()));
+    assert.ok(await st(() => !!app.rerouting.join()));
     const next = await st(() => {
-      const c = app.oldRoads()[1].nodes.map(n => app.ds.coord(n)),
+      const c = app.rerouting.oldRoads()[1].nodes.map(n => app.ds.coord(n)),
         a = c[0],
         b = c[1];
       return [(a[0] * 2 + b[0]) / 3, (a[1] * 2 + b[1]) / 3];
@@ -1304,7 +1304,7 @@ try {
     assert.deepEqual(await path(), before.slice(0, 4));
     await p.waitForTimeout(600);
     await p.keyboard.press('Enter');
-    await p.waitForFunction(() => !app.rest);
+    await p.waitForFunction(() => !app.rerouting.rest);
     assert.deepEqual(await path(), before);
     assert.equal(await st(() => app.ds.edits.size), edits);
     await p.evaluate(() => app.setEditing(false));
@@ -2425,7 +2425,7 @@ try {
     /** To the roundabout, where the road is open at both ends. */
     const reach = async () => {
       await q.waitForFunction(() => app.drive?.choices.length && !app.drive.busy);
-      for (let i = 0; i < 3 && !(await q.evaluate(() => app.driveLoop())); i++) {
+      for (let i = 0; i < 3 && !(await q.evaluate(() => app.loops.ahead())); i++) {
         await q.keyboard.press('Space');
         await q.waitForTimeout(900);
       }
@@ -2468,10 +2468,10 @@ try {
       if (shots) await q.screenshot({ path: `${shots}/${pic}-point.png` });
       const to = await q.evaluate(
         k =>
-          app.loop.arcs
-            ? [...app.loop.arcs.keys()][k]
-            : (w => w[(w.indexOf(app.loop.place.at) + k + 1) % w.length])(
-                app.ds.way(app.loop.place.way).nodes.slice(0, -1),
+          app.loops.current.arcs
+            ? [...app.loops.current.arcs.keys()][k]
+            : (w => w[(w.indexOf(app.loops.current.place.at) + k + 1) % w.length])(
+                app.ds.way(app.loops.current.place.way).nodes.slice(0, -1),
               ),
         k,
       );
@@ -2493,7 +2493,7 @@ try {
     // Now it is drawn in several ways, and still one roundabout.
     await start('Airport Road');
     await reach();
-    assert.ok(await q.evaluate(() => !app.driveLoop().whole));
+    assert.ok(await q.evaluate(() => !app.loops.ahead().whole));
     assert.equal(await ending(4, 65), 11);
     await q.close();
   });
