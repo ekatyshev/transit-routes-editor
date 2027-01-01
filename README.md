@@ -8,7 +8,7 @@ Open it: **https://ekatyshev.github.io/tredi/**, or try the [sample town](https:
 How to use it is in the [user manual](docs/manual/README.md).
 
 It is an early version. Routes that do not follow PTv2 open too: problems are shown and do not stop you from working. Changes to the real map can be
-downloaded and uploaded with JOSM; saving from the editor works on the practice server only for now.
+downloaded and uploaded with JOSM; saving from the editor works too, on the practice server and, with "OSM with saving" chosen, on the real map.
 
 ## Try it safely
 
@@ -24,7 +24,7 @@ The practice server is a separate copy of OpenStreetMap for testing. Nothing sav
 - **Look at a route you know.** Is a problem missing from its list, or is something marked that is fine? [Report it](https://github.com/ekatyshev/tredi/issues/new?template=problem.yml) with the address from your browser, which holds the place on the map.
 - **Try what is less tested:** trams, trains, round trips, and routes with both directions in one relation.
 - **Tell how routes are named in your country**, so that its wording can join the [name templates](#names-of-routes).
-- **Change the code.** Run `npm test` before a pull request. For anything large, open an issue first.
+- **Change the code.** Run `npm run format` and `npm test` before a pull request. For anything large, open an issue first.
 
 ## How it is made
 
@@ -42,6 +42,7 @@ Add `?demo` to the address to use an invented sample town; nothing leaves the br
 
 ```sh
 npm test                               # logic
+npm run lint                           # layout of the code and common mistakes; npm run format puts right what it can
 npm run build && npm run preview &     # then, in the same place:
 npm run e2e                            # the whole app in Chrome, on the sample town
 ONLY="laid by keyboard" npm run e2e     # one step of it, by a part of its name
@@ -221,6 +222,8 @@ A private repository needs a paid GitHub plan for this, and the variable `PUBLIS
 | --- | --- |
 | `src/osm` | Data store with undo, OSM and Overpass access, conflict merging, change files |
 | `src/model` | Member classification, route tracing, checks and fixes, routing, splitting, creating routes |
+| `src/app.ts` | The state of the editor and what the panels ask of it |
+| `src/editor` | Its larger parts, one to a file: roundabouts, rerouting, suggestions, saving |
 | `src/ui` | Map and panels |
 | `src/ui/tokens.css` | Every colour by its name, listed in [docs/colours.md](docs/colours.md) |
 | `src/sandbox` | Copying data to the practice server |

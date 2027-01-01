@@ -1,7 +1,22 @@
-import { elKey, keyOf, type Key, type Kind, type LonLat, type OsmElement, type OsmNode, type OsmRelation, type OsmWay, type Tags } from './types';
+import {
+  elKey,
+  type Key,
+  type Kind,
+  keyOf,
+  type LonLat,
+  type OsmElement,
+  type OsmNode,
+  type OsmRelation,
+  type OsmWay,
+  type Tags,
+} from './types';
 
 export type Edits = Map<Key, OsmElement | null>;
-interface Step { label: string; before: Edits; after: Edits }
+interface Step {
+  label: string;
+  before: Edits;
+  after: Edits;
+}
 
 /** Raw element as Overpass prints it: ways may carry inline geometry. */
 export type Incoming = OsmElement & { geometry?: ({ lat: number; lon: number } | null)[] };
@@ -36,7 +51,8 @@ export class Dataset {
       const { geometry, ...el } = raw;
       if (raw.type === 'way' && geometry) {
         raw.nodes?.forEach((id, i) => {
-          const g = geometry[i], nk = keyOf('node', id);
+          const g = geometry[i],
+            nk = keyOf('node', id);
           if (g && !this.base.has(nk)) this.base.set(nk, { type: 'node', id, lat: g.lat, lon: g.lon });
         });
       }
@@ -57,11 +73,17 @@ export class Dataset {
     this.touch();
   }
   private shapeChanged(a: Edits, b: Edits) {
-    const differs = (x: Edits, y: Edits) => { for (const [k, v] of x) if (k[0] !== 'r' && y.get(k) !== v) return true; return false; };
+    const differs = (x: Edits, y: Edits) => {
+      for (const [k, v] of x) if (k[0] !== 'r' && y.get(k) !== v) return true;
+      return false;
+    };
     if (differs(a, b) || differs(b, a)) this.geoRev++;
   }
 
-  touch() { this.rev++; this.wayUse = this.relUse = null; }
+  touch() {
+    this.rev++;
+    this.wayUse = this.relUse = null;
+  }
 
   get(k: Key): OsmElement | undefined {
     const e = this.edits.get(k);
@@ -69,16 +91,31 @@ export class Dataset {
     const el = e ?? this.base.get(k);
     return el && el.visible === false ? undefined : el;
   }
-  node(id: number) { return this.get('n' + id) as OsmNode | undefined; }
-  way(id: number) { return this.get('w' + id) as OsmWay | undefined; }
-  relation(id: number) { return this.get('r' + id) as OsmRelation | undefined; }
+  node(id: number) {
+    return this.get('n' + id) as OsmNode | undefined;
+  }
+  way(id: number) {
+    return this.get('w' + id) as OsmWay | undefined;
+  }
+  relation(id: number) {
+    return this.get('r' + id) as OsmRelation | undefined;
+  }
   /** True when OSM says the element is gone, as opposed to simply not downloaded. */
-  isDeleted(k: Key) { return this.edits.get(k) === null || (!this.edits.has(k) && this.base.get(k)?.visible === false); }
-  coord(id: number): LonLat | undefined { const n = this.node(id); return n && [n.lon, n.lat]; }
+  isDeleted(k: Key) {
+    return this.edits.get(k) === null || (!this.edits.has(k) && this.base.get(k)?.visible === false);
+  }
+  coord(id: number): LonLat | undefined {
+    const n = this.node(id);
+    return n && [n.lon, n.lat];
+  }
 
   *all(kind: Kind): Generator<OsmElement> {
     const p = kind[0];
-    for (const k of this.base.keys()) if (k[0] === p && !this.edits.has(k)) { const e = this.get(k); if (e) yield e; }
+    for (const k of this.base.keys())
+      if (k[0] === p && !this.edits.has(k)) {
+        const e = this.get(k);
+        if (e) yield e;
+      }
     for (const [k, e] of this.edits) if (k[0] === p && e) yield e;
   }
 
@@ -90,11 +127,12 @@ export class Dataset {
       if (!use) {
         use = this[slot] = new Map();
         for (const r of this.all('relation') as Generator<OsmRelation>)
-          for (const m of r.members) if (m.type === type) {
-            let s = use.get(m.ref);
-            if (!s) use.set(m.ref, (s = new Set()));
-            s.add(r.id);
-          }
+          for (const m of r.members)
+            if (m.type === type) {
+              let s = use.get(m.ref);
+              if (!s) use.set(m.ref, (s = new Set()));
+              s.add(r.id);
+            }
       }
       return [...(use.get(id) ?? [])].map(i => this.relation(i)!).filter(Boolean);
     }
@@ -104,15 +142,30 @@ export class Dataset {
     return out;
   }
 
-  newId() { return this.nextId--; }
-  reserveIds() { for (const k of this.edits.keys()) this.nextId = Math.min(this.nextId, Number(k.slice(1)) - 1); }
+  /** For data that is complete in itself, such as the sample town: nothing outside it uses its roads. */
+  parentsComplete() {
+    for (const w of this.all('way')) this.parentsKnown.add(w.id);
+  }
+
+  newId() {
+    return this.nextId--;
+  }
+  reserveIds() {
+    for (const k of this.edits.keys()) this.nextId = Math.min(this.nextId, Number(k.slice(1)) - 1);
+  }
 
   /** Run a group of changes as one undo step, or with `join` as part of the last one. Throwing inside leaves everything as it was. */
   change<T>(label: string, fn: (tx: Tx) => T, join = false): T {
     const before = this.edits;
     this.edits = new Map(before);
     let out: T;
-    try { out = fn(new Tx(this)); } catch (e) { this.edits = before; this.touch(); throw e; }
+    try {
+      out = fn(new Tx(this));
+    } catch (e) {
+      this.edits = before;
+      this.touch();
+      throw e;
+    }
     for (const k of this.edits.keys()) {
       const b = this.base.get(k);
       if (!before.has(k) && b && !this.origins.has(k)) this.origins.set(k, b);
@@ -120,33 +173,77 @@ export class Dataset {
       if (e && b && sameElement(e, b)) this.edits.delete(k); // edited back to the original
     }
     const changed = this.edits.size !== before.size || [...this.edits].some(([k, v]) => before.get(k) !== v);
-    if (changed) { this.shapeChanged(before, this.edits); const last = join ? this.past.pop() : undefined; this.past.push({ label, before: last?.before ?? before, after: this.edits }); this.future = []; }
+    if (changed) {
+      this.shapeChanged(before, this.edits);
+      const last = join ? this.past.pop() : undefined;
+      this.past.push({ label, before: last?.before ?? before, after: this.edits });
+      this.future = [];
+    }
     this.touch();
     return out;
   }
-  undo() { const s = this.past.pop(); if (s) { this.edits = s.before; this.shapeChanged(s.before, s.after); this.future.push(s); this.touch(); } return s?.label; }
-  redo() { const s = this.future.pop(); if (s) { this.edits = s.after; this.shapeChanged(s.before, s.after); this.past.push(s); this.touch(); } return s?.label; }
+  undo() {
+    const s = this.past.pop();
+    if (s) {
+      this.edits = s.before;
+      this.shapeChanged(s.before, s.after);
+      this.future.push(s);
+      this.touch();
+    }
+    return s?.label;
+  }
+  redo() {
+    const s = this.future.pop();
+    if (s) {
+      this.edits = s.after;
+      this.shapeChanged(s.before, s.after);
+      this.past.push(s);
+      this.touch();
+    }
+    return s?.label;
+  }
   /** Everything was saved, but the ids and versions it got are not known. What was changed has to be read again. */
   forgetEdits() {
-    for (const k of this.edits.keys()) { this.base.delete(k); this.fresh.delete(k); }
-    this.edits = new Map(); this.origins.clear(); this.splitSeen.clear(); this.parentsKnown.clear(); this.clearHistory(); this.geoRev++; this.touch();
+    for (const k of this.edits.keys()) {
+      this.base.delete(k);
+      this.fresh.delete(k);
+    }
+    this.edits = new Map();
+    this.origins.clear();
+    this.splitSeen.clear();
+    this.parentsKnown.clear();
+    this.clearHistory();
+    this.geoRev++;
+    this.touch();
   }
-  clearHistory() { this.past = []; this.future = []; }
+  clearHistory() {
+    this.past = [];
+    this.future = [];
+  }
 }
 
 export class Tx {
   /** Collects turn rules that a split could not place for certain. */
   unsure?: Set<number>;
   constructor(public ds: Dataset) {}
-  put(el: OsmElement) { this.ds.edits.set(elKey(el), el); this.ds.touch(); }
-  create(el: { type: 'node'; lat: number; lon: number; tags: Tags } | { type: 'way'; nodes: number[]; tags: Tags } | { type: 'relation'; members: OsmRelation['members']; tags: Tags }): number {
+  put(el: OsmElement) {
+    this.ds.edits.set(elKey(el), el);
+    this.ds.touch();
+  }
+  create(
+    el:
+      | { type: 'node'; lat: number; lon: number; tags: Tags }
+      | { type: 'way'; nodes: number[]; tags: Tags }
+      | { type: 'relation'; members: OsmRelation['members']; tags: Tags },
+  ): number {
     const id = this.ds.newId();
     this.put({ ...el, id } as OsmElement);
     return id;
   }
   remove(type: Kind, id: number) {
     const k = keyOf(type, id);
-    if (id < 0) this.ds.edits.delete(k); else this.ds.edits.set(k, null);
+    if (id < 0) this.ds.edits.delete(k);
+    else this.ds.edits.set(k, null);
     this.ds.touch();
   }
   tags(type: Kind, id: number, fn: (t: Tags) => Tags) {
@@ -169,7 +266,8 @@ export function sameMembers(a: OsmRelation['members'], b: OsmRelation['members']
 export function sameElement(a: OsmElement, b: OsmElement): boolean {
   if (!sameTags(a.tags, b.tags)) return false;
   if (a.type === 'node' && b.type === 'node') return a.lat === b.lat && a.lon === b.lon;
-  if (a.type === 'way' && b.type === 'way') return a.nodes.length === b.nodes.length && a.nodes.every((n, i) => n === b.nodes[i]);
+  if (a.type === 'way' && b.type === 'way')
+    return a.nodes.length === b.nodes.length && a.nodes.every((n, i) => n === b.nodes[i]);
   if (a.type === 'relation' && b.type === 'relation') return sameMembers(a.members, b.members);
   return false;
 }

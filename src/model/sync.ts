@@ -1,9 +1,10 @@
 import type { Dataset, Tx } from '../osm/dataset';
 import type { OsmRelation, Tags } from '../osm/types';
+import { isMaster } from './modes';
 
 /** Tags that describe the line as a whole. Names, ends and tags of one direction are not among them. */
 const SHARED = /^(ref|colour|tourism|school|by_night)$|^(operator|network)(:|$)/;
-const typeKey = (t: Tags = {}) => (t.type === 'route_master' ? 'route_master' : 'route');
+const typeKey = (t: Tags = {}) => (isMaster(t) ? 'route_master' : 'route');
 
 export interface SharedTag {
   /** The tag, or 'route' for the type of vehicle, which a route_master has under its own key. */
@@ -16,21 +17,40 @@ export interface SharedTag {
   /** Worth a word without being asked: a clash, or variants of which only some have the tag. */
   notable: boolean;
 }
-export const variantsOf = (ds: Dataset, master: OsmRelation) => master.members.flatMap(m => { const r = m.type === 'relation' ? ds.relation(m.ref) : undefined; return r?.tags?.type === 'route' ? [r] : []; });
+export const variantsOf = (ds: Dataset, master: OsmRelation) =>
+  master.members.flatMap(m => {
+    const r = m.type === 'relation' ? ds.relation(m.ref) : undefined;
+    return r?.tags?.type === 'route' ? [r] : [];
+  });
 
 /** Tags that should be the same on a route_master and its variants but are not. Only relations that have been read count. */
 export function unevenTags(ds: Dataset, master: OsmRelation): SharedTag[] {
-  const variants = variantsOf(ds, master), all = [master, ...variants];
+  const variants = variantsOf(ds, master),
+    all = [master, ...variants];
   if (!variants.length) return [];
   const get = (r: OsmRelation, k: string) => r.tags?.[k === 'route' ? typeKey(r.tags) : k];
   const keys = ['route', ...new Set(all.flatMap(r => Object.keys(r.tags ?? {}).filter(k => SHARED.test(k))).sort())];
   return keys.flatMap((key): SharedTag[] => {
-    const by = new Map<string, number[]>(), missing: number[] = [];
+    const by = new Map<string, number[]>(),
+      missing: number[] = [];
     // The route_master comes first, so its value wins a tie.
-    for (const r of all) { const v = get(r, key); if (v) by.set(v, [...(by.get(v) ?? []), r.id]); else missing.push(r.id); }
+    for (const r of all) {
+      const v = get(r, key);
+      if (v) by.set(v, [...(by.get(v) ?? []), r.id]);
+      else missing.push(r.id);
+    }
     if (!by.size || (by.size === 1 && !missing.length)) return [];
-    const having = variants.filter(r => get(r, key)).length, clash = by.size > 1;
-    return [{ key, values: [...by].map(([value, ids]) => ({ value, ids })).sort((a, b) => b.ids.length - a.ids.length), missing, clash, notable: clash || (having > 0 && having < variants.length) }];
+    const having = variants.filter(r => get(r, key)).length,
+      clash = by.size > 1;
+    return [
+      {
+        key,
+        values: [...by].map(([value, ids]) => ({ value, ids })).sort((a, b) => b.ids.length - a.ids.length),
+        missing,
+        clash,
+        notable: clash || (having > 0 && having < variants.length),
+      },
+    ];
   });
 }
 /** Set the chosen values on the route_master and every variant that has been read. */
