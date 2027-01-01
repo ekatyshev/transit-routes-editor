@@ -3,7 +3,7 @@
 TREdi (Transit Route Editor) is a web editor for public transport route relations in OpenStreetMap: browse what exists in the map view or in an
 administrative unit, repair it, change many routes at once, and create new ones. It is a static site with no server of its own.
 
-Open it: **https://ekatyshev.github.io/transit-routes-editor/**, or try the [sample town](https://ekatyshev.github.io/transit-routes-editor/?demo), where nothing leaves the browser.
+Open it: **https://ekatyshev.github.io/tredi/**, or try the [sample town](https://ekatyshev.github.io/tredi/?demo), where nothing leaves the browser.
 
 It is an early version. Routes that do not follow PTv2 open too: problems are shown and do not stop you from working. Changes to the real map can be
 downloaded and uploaded with JOSM; saving from the editor works on the practice server only for now.
@@ -19,7 +19,7 @@ The practice server is a separate copy of OpenStreetMap for testing. Nothing sav
 
 ## How to help
 
-- **Look at a route you know.** Is a problem missing from its list, or is something marked that is fine? [Report it](https://github.com/ekatyshev/transit-routes-editor/issues/new?template=problem.yml) with the address from your browser, which holds the place on the map.
+- **Look at a route you know.** Is a problem missing from its list, or is something marked that is fine? [Report it](https://github.com/ekatyshev/tredi/issues/new?template=problem.yml) with the address from your browser, which holds the place on the map.
 - **Try what is less tested:** trams, trains, round trips, and routes with both directions in one relation.
 - **Tell how routes are named in your country**, so that its wording can join the [name templates](#names-of-routes).
 - **Change the code.** Run `npm test` before a pull request. For anything large, open an issue first.

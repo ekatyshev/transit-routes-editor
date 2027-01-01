@@ -22,7 +22,7 @@ export function SettingsForm({ app, close }: { app: App; close: () => void }) {
   );
 }
 
-const REPO = 'https://github.com/ekatyshev/transit-routes-editor';
+const REPO = 'https://github.com/ekatyshev/tredi';
 const Out = ({ to, children }: { to: string; children: ReactNode }) => <a href={to} target="_blank" rel="noreferrer">{children}</a>;
 const About = () => <div className="about">
   <p><b>TREdi</b> is an editor for public transport routes in OpenStreetMap. It shows the routes that exist, finds problems in them, and helps to fix them and to add new ones.</p>
