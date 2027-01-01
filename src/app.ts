@@ -125,7 +125,7 @@ import {
   type Target,
   type Wanted,
 } from './osm/backend';
-import { Dataset, type Edits, sameMembers, type Tx } from './osm/dataset';
+import { Dataset, type Edits, type Incoming, sameMembers, type Tx } from './osm/dataset';
 import { type Link, linkTo } from './osm/link';
 import { type Conflict, rebase, resolve } from './osm/merge';
 import { commitUpload, toOsc } from './osm/osc';
@@ -491,9 +491,9 @@ export class App {
     if (OLD_OVERPASS.some(o => o.join() === this.settings.overpass.join())) this.settings.overpass = DEFAULT_OVERPASS;
     setNameRules(() => this.settings.names ?? this.areaRules());
     this.setLanguage(store.get<string>('lang') ?? '');
-    this.useBackend(demo);
+    this.connect(demo);
   }
-  private useBackend(b?: Backend) {
+  private connect(b?: Backend) {
     this.backend =
       b ?? (this.settings.server === 'sandbox' ? new SandboxBackend(this.settings) : new LiveBackend(this.settings));
     this.ds = new Dataset();
@@ -957,7 +957,7 @@ export class App {
   private async readAreas() {
     if (this.readingAreas) return;
     this.readingAreas = true;
-    for (let a; (a = this.areas.find(x => x.state === 'waiting')); ) {
+    for (let a: Chosen | undefined; (a = this.areas.find(x => x.state === 'waiting')); ) {
       const { id, name } = a.area,
         errors = this.errors;
       this.changeArea(id, { state: 'reading' });
@@ -1077,7 +1077,7 @@ export class App {
   private async drawAll(signal: AbortSignal) {
     const tried = new Set<number>();
     // Again while types are switched on in the filter meanwhile.
-    for (let ids; (ids = this.undrawn().filter(i => !tried.has(i))).length; ) {
+    for (let ids: number[]; (ids = this.undrawn().filter(i => !tried.has(i))).length; ) {
       const want: Wanted = { routes: ids, node: [], way: [], relation: [] },
         asked = new Set<string>();
       for (const id of ids) {
@@ -1242,7 +1242,7 @@ export class App {
       'Opening the route of the link',
       async () => {
         const where = this.backend.name === 'sandbox' ? 'on the practice server' : 'in OpenStreetMap';
-        let got;
+        let got: Incoming[] | undefined;
         try {
           got = await this.backend.current({ relations: [id] });
         } catch (e) {
@@ -1287,7 +1287,7 @@ export class App {
       async () => {
         const where = this.backend.name === 'sandbox' ? 'on the practice server' : 'in OpenStreetMap';
         if (!this.place(type, id)) {
-          let got;
+          let got: Incoming[] | undefined;
           try {
             got =
               type === 'relation' ? await this.backend.full(id) : await this.backend.current({ [`${type}s`]: [id] });
@@ -1776,7 +1776,7 @@ export class App {
     const id = this.selected!;
     return this.edit([id], i.fix!.label, tx => {
       const now = validateRoute(tx.ds, tx.ds.relation(id)!).find(x => x.code === i.code && x.fix);
-      now?.fix!.run(tx);
+      now?.fix?.run(tx);
       this.suitsNext = true;
     });
   }
@@ -3472,7 +3472,7 @@ export class App {
         normaliseV2(tx, id);
         validateRoute(tx.ds, tx.ds.relation(id)!)
           .find(x => x.code === 'jumbled')
-          ?.fix!.run(tx);
+          ?.fix?.run(tx);
       });
       return this.say('Converted to PTv2. It already runs in one direction, so it stays one route');
     }
@@ -3831,7 +3831,7 @@ export class App {
     this.issues.clear();
     this.dialog = null;
     if (moved || this.backend.name !== 'demo') {
-      if (moved) this.useBackend();
+      if (moved) this.connect();
       else {
         this.backend = s.server === 'sandbox' ? new SandboxBackend(s) : new LiveBackend(s);
         whoAmI(s)

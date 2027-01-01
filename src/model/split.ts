@@ -6,7 +6,7 @@ import { ends, isClosed, onewayFor, traceRoute, walkRing } from './trace';
 
 const firstOf = (w: OsmWay) => w.nodes[0],
   lastOf = (w: OsmWay) => w.nodes[w.nodes.length - 1];
-const endsOf = (w?: OsmWay): number[] => (!w || !w.nodes.length ? [] : isClosed(w) ? w.nodes : [firstOf(w), lastOf(w)]);
+const endsOf = (w?: OsmWay): number[] => (!w?.nodes.length ? [] : isClosed(w) ? w.nodes : [firstOf(w), lastOf(w)]);
 
 /**
  * Split a way at the given node positions and repair every loaded relation that uses it.

@@ -8,7 +8,6 @@ import { LayersMenu } from './Layers';
 import { label, languageName } from './lang';
 import { MapView, type Pick } from './map';
 import { CROSS, count, HELP, INFO, icon, Sign, Spinner, useApp } from './parts';
-import { RouteItem } from './RouteItem';
 import { RouteList } from './RouteList';
 import { finish, RoutePanel } from './RoutePanel';
 import { DrivePanel, driveKey, LoopPanel, loopKey, OfferPanel, PickPanel, ReroutePanel, SplitPanel } from './Start';

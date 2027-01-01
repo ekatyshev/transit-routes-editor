@@ -24,7 +24,7 @@ const ONLY = process.env.ONLY,
   wanted =
     ONLY &&
     readFileSync(new URL(import.meta.url), 'utf8')
-      .split(/^  await step\('/m)
+      .split(/^ {2}await step\('/m)
       .slice(1)
       .find(s => s.split("'")[0].includes(ONLY));
 if (ONLY && !wanted) {
@@ -693,13 +693,13 @@ try {
     await st(() => release());
     await p.waitForFunction(() => !app.picked.checking);
     // An error goes away as soon as the same is tried again.
-    await p.evaluate(w => {
+    await p.evaluate(() => {
       app.askedUses.clear();
       window.good = app.backend.parents;
       app.backend.parents = async () => {
         throw new Error('no answer');
       };
-    }, 0);
+    });
     await again();
     await p.locator('.toasts .error').waitFor();
     await st(() => {
@@ -1183,7 +1183,7 @@ try {
     await p.getByRole('button', { name: 'Undo', exact: true }).click();
   });
   await step('reroutes from a road, and joins the old route where the new roads meet it', async () => {
-    const id = await st(() => {
+    await st(() => {
       const r = [...app.ds.all('relation')].find(r => r.tags?.type === 'route' && r.tags.ref === '1');
       app.open(r.id, true);
       return r.id;
@@ -1788,7 +1788,7 @@ try {
       for (const i of app.listed)
         for (const m of app.ds.relation(i).members) {
           const w = m.type === 'way' && !own.has(m.ref) && app.ds.way(m.ref);
-          if (w && w.tags?.highway && w.tags.highway !== 'platform') {
+          if (w?.tags?.highway && w.tags.highway !== 'platform') {
             const a = app.ds.coord(w.nodes[0]),
               b = app.ds.coord(w.nodes[1]);
             return { id: w.id, q: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] };

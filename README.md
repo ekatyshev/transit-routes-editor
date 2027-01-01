@@ -24,7 +24,7 @@ The practice server is a separate copy of OpenStreetMap for testing. Nothing sav
 - **Look at a route you know.** Is a problem missing from its list, or is something marked that is fine? [Report it](https://github.com/ekatyshev/tredi/issues/new?template=problem.yml) with the address from your browser, which holds the place on the map.
 - **Try what is less tested:** trams, trains, round trips, and routes with both directions in one relation.
 - **Tell how routes are named in your country**, so that its wording can join the [name templates](#names-of-routes).
-- **Change the code.** Run `npm test` before a pull request. For anything large, open an issue first.
+- **Change the code.** Run `npm run format` and `npm test` before a pull request. For anything large, open an issue first.
 
 ## How it is made
 
@@ -42,6 +42,7 @@ Add `?demo` to the address to use an invented sample town; nothing leaves the br
 
 ```sh
 npm test                               # logic
+npm run lint                           # layout of the code and common mistakes; npm run format puts right what it can
 npm run build && npm run preview &     # then, in the same place:
 npm run e2e                            # the whole app in Chrome, on the sample town
 ONLY="laid by keyboard" npm run e2e     # one step of it, by a part of its name

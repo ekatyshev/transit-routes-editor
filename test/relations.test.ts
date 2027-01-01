@@ -6,7 +6,7 @@ import { DemoBackend } from '../src/demo/backend';
 import { splitWay, unsureTurns } from '../src/model/split';
 import { Dataset } from '../src/osm/dataset';
 import type { Member, OsmElement, OsmRelation, Tags } from '../src/osm/types';
-import { m, N, Rel, W, world } from './helpers';
+import { N, Rel, W, world } from './helpers';
 
 const turnRole = (x: Member) => x.type === 'way' && (x.role === 'from' || x.role === 'to');
 const show = (d: Dataset, id: number) =>

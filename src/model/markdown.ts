@@ -63,7 +63,7 @@ export function blocks(md: string): Block[] {
     } else if (item) {
       const ordered = item[1] !== '-',
         items: { text: Inline[]; more: Block[] }[] = [];
-      for (let m; (m = lines[i]?.match(ITEM)) && (m[1] !== '-') === ordered; ) {
+      for (let m: RegExpMatchArray | null | undefined; (m = lines[i]?.match(ITEM)) && (m[1] !== '-') === ordered; ) {
         const inner: string[] = [];
         i++;
         // What is indented belongs to the item, also after an empty line.

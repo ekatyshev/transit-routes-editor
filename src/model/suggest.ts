@@ -543,7 +543,7 @@ export function offerPath(ds: Dataset, r: OsmRelation, was: Shape, leftHand: boo
     ];
     const res = new Router(ds, modeOf(r.tags), new Set(f.legs.map(l => l.way))).through(points, leftHand);
     const o = 'path' in res ? splice(ds, f.legs, res.path, f.prev, f.next) : null;
-    return o && o.add.length ? { ...o, off: names(f.group.map(g => g.stop)) } : null;
+    return o?.add.length ? { ...o, off: names(f.group.map(g => g.stop)) } : null;
   }
   return offerShorter(ds, r, was, leftHand);
 }

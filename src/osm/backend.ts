@@ -4,7 +4,7 @@ import type { NameRule } from '../model/names';
 import { RAIL_FOR, ROAD_CLASSES } from '../model/router';
 import type { Dataset, Incoming } from './dataset';
 import { changesetXml, type DiffRow, parseDiff } from './osc';
-import { type BBox, keyOf, type LonLat, type OsmElement, type OsmWay } from './types';
+import { type BBox, keyOf, type LonLat, type OsmElement } from './types';
 
 export interface Area {
   id: number;

@@ -94,9 +94,9 @@ export class Router {
   private banned = new Set<string>(); // fromWay|via|toWay
   private only = new Map<string, Set<number>>(); // fromWay|via -> allowed ways
   constructor(
-    private ds: Dataset,
+    ds: Dataset,
     private mode: Mode,
-    private prefer: Set<number> = new Set(),
+    prefer: Set<number> = new Set(),
     restrictTo?: Set<number>,
   ) {
     const ways: OsmWay[] = [],
@@ -239,7 +239,7 @@ export class Router {
         prev[s.edge.id] = null;
         heap.push(s.cost, s.edge);
       }
-    for (let top; (top = heap.pop()); ) {
+    for (let top: [number, Edge] | undefined; (top = heap.pop()); ) {
       const [c, e] = top;
       if (closed[e.id]) continue;
       closed[e.id] = 1;
@@ -264,7 +264,11 @@ export class Router {
       .filter(e => e.way !== notBackOver)
       .map(edge => ({ edge, cost: edge.cost }));
     let end: Edge | null = null;
-    const { prev } = this.search(starts, e => (e.to === to ? ((end = e), true) : false));
+    const { prev } = this.search(starts, e => {
+      if (e.to !== to) return false;
+      end = e;
+      return true;
+    });
     if (!end) return null;
     const list: Edge[] = [];
     for (let e: Edge | null | undefined = end; e; e = prev[(e as Edge).id]) list.unshift(e);
@@ -365,7 +369,7 @@ export class Router {
         if (!o || cost < o.cost) nextLayer.set(seat, { seat, cost, back: { state, edges } });
       }
     }
-    let end = layer.reduce((a, b) => (b.cost < a.cost ? b : a));
+    const end = layer.reduce((a, b) => (b.cost < a.cost ? b : a));
     const parts: Edge[][] = [];
     for (let s: State | undefined = end; s; s = s.back?.state) parts.unshift(s.back ? s.back.edges : [s.seat.edge]);
     return { path: toPath(parts.flat()) };

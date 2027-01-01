@@ -110,7 +110,11 @@ export function press(app: App, e: KeyboardEvent): boolean {
   );
   const open = !menu && app.route && !app.rest && !app.onLine && app.mayEdit;
   const f = el
-    ? () => (el instanceof HTMLInputElement ? (el.focus(), el.select()) : el.click())
+    ? () => {
+        if (!(el instanceof HTMLInputElement)) return el.click();
+        el.focus();
+        el.select();
+      }
     : menu && !(key === 'I' && app.layersOpen)
       ? undefined
       : key === '?'

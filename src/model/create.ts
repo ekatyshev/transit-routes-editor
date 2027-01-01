@@ -306,8 +306,7 @@ export function planV2(ds: Dataset, r: OsmRelation, leftHand: boolean): V2Plan |
           a = p && memberName(ds, p.m),
           b = memberName(ds, x.m);
         if (
-          p &&
-          p.m.role.startsWith('platform') &&
+          p?.m.role.startsWith('platform') &&
           x.m.role.startsWith('stop') &&
           x.along - p.along < 30 &&
           (!a || !b || a === b)

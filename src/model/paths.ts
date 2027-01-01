@@ -152,7 +152,7 @@ export function planGap(
     for (const q of ends) {
       if (p === q) continue;
       const path = router.between(p, q);
-      if (!path || !path.spans.some(s => s.way === a.way) || !path.spans.some(s => s.way === b.way)) continue;
+      if (!path?.spans.some(s => s.way === a.way) || !path.spans.some(s => s.way === b.way)) continue;
       if (!best || path.length < best.path.length) best = { path, first: a.index, last: b.index };
     }
   if (best) {
@@ -196,10 +196,10 @@ export function planTurn(
   if (isClosed(wa) || isClosed(wb)) return null;
   const rail = modeOf(r.tags).rail,
     stops = servedStops(ds, r).filter(s => s.at);
-  const outer = (l: Leg, w: OsmWay, o: Leg | undefined, gap: boolean, node: number) =>
+  const outer = (w: OsmWay, o: Leg | undefined, gap: boolean, node: number) =>
     !o || o.missing || gap ? [w.nodes[0], w.nodes[w.nodes.length - 1]] : [node];
-  const starts = outer(a, wa, legs[legIndex - 2], a.gapBefore, a.nodes[0]);
-  const ends = outer(b, wb, legs[legIndex + 1], !!legs[legIndex + 1]?.gapBefore, b.nodes[b.nodes.length - 1]);
+  const starts = outer(wa, legs[legIndex - 2], a.gapBefore, a.nodes[0]);
+  const ends = outer(wb, legs[legIndex + 1], !!legs[legIndex + 1]?.gapBefore, b.nodes[b.nodes.length - 1]);
   const cost = (w: OsmWay, from: number, to: number, stop?: LonLat) => {
     const c = w.nodes
         .slice(Math.min(from, to), Math.max(from, to) + 1)
