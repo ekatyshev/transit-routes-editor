@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { App } from '../app';
-import { isClosed, traceRoute } from '../model/trace';
+import { isClosed, isRing, traceRoute } from '../model/trace';
 import { keyOf, type LonLat } from '../osm/types';
 import { Dialogs } from './Dialogs';
 import { MapView, type Pick } from './map';
@@ -23,6 +23,8 @@ const GEAR = (() => { // eight teeth around a hub
 })();
 const HINT = {
   split: 'Click the point where the road should be split. Yellow points are intersections',
+  loop: 'Click the two points where the loop should be split. Yellow points are intersections',
+  second: 'Click the second point, or the first one again to choose another',
   newstop: 'Click where the new platform should be',
 };
 
@@ -158,7 +160,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
       <main>
         <div className="map" ref={el} />
         <div className="atop">
-          {!app.asking && (app.tool === 'split' || app.tool === 'newstop') && <div className="hint"><span>{HINT[app.tool]}</span><button onClick={() => app.setTool('none')}>Done</button></div>}
+          {!app.asking && (app.tool === 'split' || app.tool === 'newstop') && <div className="hint"><span>{HINT[app.tool === 'split' && app.ds.way(app.splitting!) && isClosed(app.ds.way(app.splitting!)!) ? (app.firstCut === null ? 'loop' : 'second') : app.tool]}</span><button onClick={() => app.setTool('none')}>Done</button></div>}
           {!app.asking && <Fetch app={app} />}
         </div>
         {app.asking ? <SplitPanel app={app} d={app.asking} /> : app.loop ? <LoopPanel app={app} l={app.loop} /> : app.drive ? <DrivePanel app={app} /> : app.rest && app.tool === 'none' ? <ReroutePanel app={app} /> : app.offer && !app.dialog && <OfferPanel app={app} />}
@@ -216,7 +218,7 @@ function ContextMenu({ app, p, close, onStop }: { app: App; p: Pick; close: () =
       {on && <p className="what">{label(app.ds.get(keyOf(on.type, on.id))?.tags) ?? (p.stop ? 'Unnamed stop' : 'Unnamed road')}</p>}
       {/* First what is done to the road or stop itself, then what is done to a route. Only what can be done here and now. */}
       {may && p.stop && item('Edit stop', () => app.editStop(p.stop!.type, p.stop!.id))}
-      {may && n > 2 && !isClosed(road!) && item('Split', () => app.startSplit(p.way!))}
+      {may && n > 2 && (!isClosed(road!) || isRing(road!)) && item('Split', () => app.startSplit(p.way!))}
       {url && item('Copy link', () => app.copyLink(url))}
       {may && on && <hr />}
       {may && road && pass !== undefined && !app.rest && pass !== last && item('Reroute from here', () => app.startReroute(pass))}

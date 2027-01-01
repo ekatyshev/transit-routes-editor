@@ -149,3 +149,47 @@ export function traceLine(ds: Dataset, legs: Leg[]): LonLat[] {
 }
 /** Gap checks assume one direction of travel, which is not how PTv1 relations are built. */
 export const isDirectional = (ds: Dataset, r: OsmRelation) => guessSchema(ds, r) !== 'v1';
+
+/** A road of the route as it is shown: a closed way entirely, from where the route comes on to it and in the direction it is driven. */
+export function legWhole(ds: Dataset, l: Leg): LonLat[] {
+  const w = ds.way(l.way);
+  if (!w || !isRing(w) || !l.nodes.length) return legCoords(ds, l);
+  const ring = w.nodes.slice(0, -1), i = ring.indexOf(l.nodes[0]), on = [...ring.slice(i), ...ring.slice(0, i), ring[i]];
+  return (l.dir === 1 ? on : on.reverse()).map(n => ds.coord(n)).filter(Boolean) as LonLat[];
+}
+/** How many lines further from the road this pass is drawn. On a roundabout or another loop all passes lie on one circle, so that they meet the roads beside it. */
+export const shiftOf = (ds: Dataset, l: Leg) => { const w = ds.way(l.way); return w && (isRing(w) || /^(roundabout|circular)$/.test(w.tags?.junction ?? '')) ? 0 : l.lane; };
+/** The change of heading at b, in degrees. */
+const turnAt = (a: LonLat, b: LonLat, c: LonLat) => {
+  const k = Math.cos((b[1] * Math.PI) / 180), h = (p: LonLat, q: LonLat) => Math.atan2(q[1] - p[1], (q[0] - p[0]) * k);
+  const d = Math.abs(h(a, b) - h(b, c)) * 180 / Math.PI;
+  return Math.min(d, 360 - d);
+};
+/**
+ * Roads that follow each other joined to one line each, so that it turns corners cleanly although it is drawn beside the road.
+ * `same` tells which may be joined. Where the line turns back, it ends and a new one begins.
+ */
+export function joinLines<T extends { c: LonLat[] }>(list: T[], same: (a: T, b: T) => boolean, back = 150): T[] {
+  const out: T[] = [], eq = (a: LonLat, b: LonLat) => a[0] === b[0] && a[1] === b[1];
+  for (const x of list) {
+    const last = out.at(-1), on = last && x.c.length && same(last, x) && eq(last.c.at(-1)!, x.c[0]);
+    let cur = on ? last : undefined;
+    for (const p of x.c) {
+      if (cur && eq(cur.c.at(-1)!, p)) continue;
+      const n = cur?.c.length ?? 0;
+      if (cur && (n < 2 || turnAt(cur.c[n - 2], cur.c[n - 1], p) <= back)) cur.c.push(p);
+      else out.push((cur = { ...x, c: cur ? [cur.c[n - 1], p] : [p] }));
+    }
+  }
+  return out.filter(x => x.c.length > 1);
+}
+type Px = { x: number; y: number };
+/**
+ * Two lines drawn a and b pixels to the right of a road that turns at p, where the second starts because the distance changes.
+ * How far the first has to go on, and the second to start later, for them to meet in a corner. Null where the road goes nearly straight on or turns back.
+ */
+export function cornerOf(from: Px, p: Px, to: Px, a: number, b: number): [number, number] | null {
+  const unit = (q: Px, r: Px) => { const d = Math.hypot(r.x - q.x, r.y - q.y) || 1; return { x: (r.x - q.x) / d, y: (r.y - q.y) / d }; };
+  const u = unit(from, p), v = unit(p, to), sin = u.x * v.y - u.y * v.x, cos = u.x * v.x + u.y * v.y; // y points down, so a turn to the right is positive
+  return Math.abs(sin) < 0.4 ? null : [(a * cos - b) / sin, (a - b * cos) / sin];
+}

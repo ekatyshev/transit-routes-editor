@@ -14,8 +14,8 @@ import { learnRules, nameParts, PLAIN, setNameRules, type NameRule } from './mod
 import { applyGap, applySegment, countGaps, cutsFor, moveMember, planGap, planSegment, planTurn, realisePath, removeMembers, setPath, stopInsertIndex, wayInsertIndex, type SegmentPlan } from './model/paths';
 import { Router, type Edge, type Path } from './model/router';
 import { applyLoop, armsOf, around, coordsOf, isRoundabout, lengthOf, loopDirs, placeLoop, planExit, planPart, type Arm, type LoopPlace, type LoopPlan } from './model/loops';
-import { piecesOf, repairLate, splitWay, undoSplits, unsureTurns } from './model/split';
-import { isClosed, traceRoute, type Leg } from './model/trace';
+import { loopCuts, piecesOf, repairLate, splitWay, undoSplits, unsureTurns } from './model/split';
+import { isClosed, isRing, traceRoute, type Leg } from './model/trace';
 import { apiBlockers, fixSafe, validateRoute, worst, type Issue } from './model/validate';
 import { finishSignIn, inOwnTab, leaveToSignIn, signedFetch, signIn, signOut, whoAmI, type User } from './osm/auth';
 import { canSave, DEFAULT_OVERPASS, OLD_OVERPASS, SERVERS, SMALL, HttpError, LiveBackend, LostAnswer, loadNeighbours, loadParents, prepareSplit, SandboxBackend, type Area, type Backend, type Settings, type Target, type Wanted } from './osm/backend';
@@ -167,6 +167,8 @@ export class App {
   drive: Drive | null = null;
   /** The road being split by hand. */
   splitting: number | null = null;
+  /** A closed way is split at two points. This is the one chosen first. */
+  firstCut: number | null = null;
   loop: Loop | null = null;
   /** Streets are being read in the background, without holding anything up. */
   reading = false;
@@ -883,7 +885,7 @@ export class App {
   }
   /** Where drawing was left, to go on from there and not from the far end of the last road. */
   private leftAt: { route: number; stand: Stand } | null = null;
-  private leaveTool() { const l = this.drive?.laid.at(-1); if (l) this.leftAt = { route: this.drive!.route, stand: l.stand }; this.tool = 'none'; this.drive = null; this.picked = null; this.splitting = null; this.loop = null; }
+  private leaveTool() { const l = this.drive?.laid.at(-1); if (l) this.leftAt = { route: this.drive!.route, stand: l.stand }; this.tool = 'none'; this.drive = null; this.picked = null; this.splitting = this.firstCut = null; this.loop = null; }
   /** The route type whose roads the current tool works with. */
   get toolMode() { const m = this.tool === 'pick' || !this.route ? this.startMode : modeOf(this.route.tags).id; return m === 'other' ? 'bus' : m; }
   /** Stops and roads are fetched only while a tool needs them and the view is close enough. */
@@ -1014,7 +1016,7 @@ export class App {
   startSplit(way: number) {
     const w = this.ds.way(way);
     if (!w) return;
-    if (isClosed(w)) return void (this.askLoop(way) || this.say('A closed loop is split where a route starts or ends on it'));
+    if (isClosed(w) && !isRing(w)) return this.say('An area can not be split');
     if (w.nodes.length < 3) return this.say('This road has no point in the middle to split at');
     this.leaveTool(); this.tool = 'split'; this.splitting = way;
     const c = w.nodes.map(n => this.ds.coord(n)).filter(Boolean) as LonLat[], { bbox: b } = this.view();
@@ -1030,7 +1032,8 @@ export class App {
     return [...inner].flatMap(node => { const at = this.ds.coord(node); return at ? [{ node, at, junction: met.has(node) }] : []; });
   }
   async splitAt(node: number) {
-    const way = this.splitting!, index = () => this.ds.way(way)?.nodes.indexOf(node) ?? -1;
+    const way = this.splitting!, w = this.ds.way(way), index = () => this.ds.way(way)?.nodes.indexOf(node) ?? -1;
+    if (w && isClosed(w)) return this.splitLoop(way, node);
     const plan = await this.confirmSplits(() => { const i = index(); return i > 0 && i < this.ds.way(way)!.nodes.length - 1 ? { plan: true, cuts: new Map([[way, [i]]]) } : null; }, false);
     if (!plan) return;
     const ids = await this.edit(this.selected === null ? [] : [this.selected], 'Split road', tx => splitWay(tx, way, [index()]));
@@ -1040,9 +1043,23 @@ export class App {
     this.say(used ? 'Road split. Both parts are still in the route: click the one it does not use and press Delete' : 'Road split. Every relation on it now has both parts');
   }
 
+  /** One cut does not divide a loop, so it takes two points. Each route keeps the parts it runs over, which may need cuts where others come and go. */
+  private async splitLoop(way: number, node: number) {
+    const a = this.firstCut;
+    if (a === null || a === node) { this.firstCut = a === null ? node : null; return this.emit(); }
+    const cuts = () => { const w = this.ds.way(way); return w && isClosed(w) ? loopCuts(this.ds, way, [a, node]) : []; };
+    const plan = await this.confirmSplits(() => { const at = cuts(); return at.length > 1 ? { plan: true, cuts: new Map([[way, at]]) } : null; }, false);
+    if (!plan) return;
+    const ids = await this.edit(this.selected === null ? [] : [this.selected], 'Split road', tx => splitWay(tx, way, cuts()));
+    if (!ids) return;
+    this.leaveTool();
+    const n = new Set(this.route?.members.flatMap(m => (m.type === 'way' && ids.includes(m.ref) ? [m.ref] : []))).size, what = isRoundabout(this.ds.way(ids[0])!) ? 'Roundabout' : 'Loop';
+    this.say(n === ids.length ? `${what} split. All parts are still in the route: click one it does not use and press Delete` : n ? `${what} split. The route keeps only what it drives` : `${what} split. Every route on it keeps what it drives`);
+  }
+
   // ---- Loops ----------------------------------------------------------------
   /** Asks how the route runs over a closed way. False when nothing has to be asked. */
-  private askLoop(way: number, stay = false): boolean {
+  askLoop(way: number, stay = false): boolean {
     const r = this.route, p = r && placeLoop(this.ds, r, way, this.stand, !!this.rest);
     // A roundabout away from the ends of the route is only the first road of what comes next.
     if (!p || (p.round && p.side === 'none' && !p.replace)) return false;

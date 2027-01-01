@@ -18,6 +18,8 @@ If no route needs a split any more and it has not been saved yet, TREdi undoes i
 
 If the road is in the open route, both parts stay in it. Remove the one that is not used.
 
+A closed way, such as a roundabout, is split at two points, because one cut does not divide it. Click one after the other. To choose another first point, click the first one again. Each route keeps the parts it runs over. Where a route enters or leaves the loop at other points, the loop is split there too, so that the route stays connected. If the open route ends on the loop, all parts stay in it, and you remove those it does not use.
+
 ## Roundabouts
 
 When you click a roundabout at the end of a route, TREdi asks which exit the route takes.
@@ -25,6 +27,8 @@ When you click a roundabout at the end of a route, TREdi asks which exit the rou
 ![The exits of a roundabout](images/roundabout.png)
 
 Choose an exit on the map or in the panel, or press its number. The roundabout and the exit road are both added, and the roundabout stays in one piece.
+
+On the map a route shows the whole roundabout, because all of it is in the route. The arrows are only on the part that is driven. Every other closed way is shown in the same way.
 
 If the route ends there, choose **Finishes on the roundabout** and click the point. At the start of a route it works the same way, backwards: you choose where the route comes from, or **Starts on the roundabout**.
 
