@@ -25,13 +25,13 @@ Open **Settings** and choose the **Server**:
 
 - **Test** is the practice server, which has data of its own. Nothing saved there reaches the real map. You need to log in before you can edit.
 - **OSM read-only** is the real map. You can look at everything, edit it and download your changes, but not save them. There is no login.
-- **OSM with saving** is the real map too, and your changes are saved to it. You need to log in before you can edit. This choice is not offered yet, because TREdi first has to be registered at OpenStreetMap.
+- **OSM with saving** is the real map too, and your changes are saved to it. You need to log in before you can edit.
 
 Save or discard your changes before you switch between the practice server and the real map.
 
 ## Log in
 
-1. For the practice server, create an account on the [practice server](https://master.apis.dev.openstreetmap.org/user/new). Your usual OpenStreetMap account does not work there.
+1. For the practice server, create an account on the [practice server](https://master.apis.dev.openstreetmap.org/user/new). Your usual OpenStreetMap account does not work there, only on the real map.
 2. In **Settings** choose the **Server** and press **Save settings**.
 3. Press **Log in** at the top right and allow TREdi to use your account. On a computer this opens in a window of its own. On a phone it happens in the same tab, and your place on the map and your changes come back afterwards.
 
