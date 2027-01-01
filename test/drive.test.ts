@@ -6,7 +6,7 @@ import { MODES } from '../src/model/modes';
 import { appendPath, countGaps, cutsFor } from '../src/model/paths';
 import { Router } from '../src/model/router';
 import { traceRoute } from '../src/model/trace';
-import { Dataset } from '../src/osm/dataset';
+import type { Dataset } from '../src/osm/dataset';
 import type { OsmElement, OsmRelation, OsmWay } from '../src/osm/types';
 import { N, Rel, W, ways, world } from './helpers';
 
@@ -108,7 +108,7 @@ it('random drives give an unbroken route and leave every other route as it was',
   const nodes = (d: Dataset, r: OsmRelation) => { const out: number[] = []; for (const l of traceRoute(d, r)) for (const n of l.nodes) if (out.at(-1) !== n) out.push(n); return out; };
   let splits = 0;
   for (let round = 0; round < 150; round++) {
-    const d = new Dataset(); d.load(structuredClone(town), 'api');
+    const d = world(...structuredClone(town));
     const others = ([...d.all('relation')] as OsmRelation[]).filter(r => r.tags?.type === 'route');
     const before = others.map(r => [r.id, nodes(d, r).join(), countGaps(traceRoute(d, r))] as const);
     const { dr, router } = drive(d), roads = ([...d.all('way')] as OsmWay[]).filter(w => w.tags?.highway && w.nodes[0] !== w.nodes.at(-1)), w = roads[rnd(roads.length)];
@@ -151,7 +151,7 @@ it('random steps give an unbroken route at every step, and can be taken back one
   const has = (all: number[], part: number[]) => `,${all.join()},`.includes(`,${part.join()},`);
   let splits = 0, whole = 0;
   for (let round = 0; round < 150; round++) {
-    const d = new Dataset(); d.load(structuredClone(town), 'api');
+    const d = world(...structuredClone(town));
     const before = ([...d.all('relation')] as OsmRelation[]).filter(r => r.tags?.type === 'route').map(r => [r.id, nodes(d, r).join(), countGaps(traceRoute(d, r))] as const);
     const roads = ([...d.all('way')] as OsmWay[]).filter(w => w.tags?.highway), w = roads[rnd(roads.length)], id = d.change('new', tx => tx.create({ type: 'relation', tags: { type: 'route', route: 'bus' }, members: [] }));
     let stand: Stand | null = null, want: number[] = [], states = [d.edits];

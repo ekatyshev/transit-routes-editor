@@ -1,3 +1,4 @@
+import { boxOf } from '../model/geo';
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { App, Loop } from '../app';
 import type { Choice } from '../model/drive';
@@ -51,7 +52,7 @@ export function SplitPanel({ app, d }: { app: App; d: NonNullable<App['asking']>
     main.current?.focus();
     return () => { setTimeout(() => { if (!app.drive && was?.isConnected && (!document.activeElement || document.activeElement === document.body)) was.focus(); }); };
   }, []);
-  const show = (r: typeof d.roads[number]) => { const x = r.cuts.map(c => c.at[0]), y = r.cuts.map(c => c.at[1]), m = 0.0004; if (x.length) app.flyTo([Math.min(...x) - m, Math.min(...y) - m, Math.max(...x) + m, Math.max(...y) + m], 17); };
+  const show = (r: typeof d.roads[number]) => { if (r.cuts.length) app.flyTo(boxOf(r.cuts.map(c => c.at), 0.0004), 17); };
   return (
     <section className="card fixed" role="dialog" aria-label={title}>
       <h2>{title}</h2>

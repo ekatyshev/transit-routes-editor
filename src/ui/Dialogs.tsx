@@ -1,11 +1,11 @@
 import { Component, lazy, Suspense, useMemo, useState, type ReactNode } from 'react';
 import type { App, Dialog } from '../app';
 import type { TagOp } from '../model/bulk';
-import type { Match } from '../model/create';
+import { isLine, type Match } from '../model/create';
 import { planDirections, withStop, type Directions } from '../model/directions';
 import { isPlatformTags, servedStops, type ServedStop } from '../model/members';
 import { hexOf } from '../model/colours';
-import { MODES } from '../model/modes';
+import { isMaster } from '../model/modes';
 import { unevenTags, variantsOf } from '../model/sync';
 import { dist, lineLength } from '../model/geo';
 import { sameMembers } from '../osm/dataset';
@@ -58,7 +58,7 @@ const Keys = () => <div className="hotkeys">{HOTKEYS.map(([group, keys]) => <sec
 function diffTags(a: Tags = {}, b: Tags = {}) {
   return [...new Set([...Object.keys(a), ...Object.keys(b)])].sort().filter(k => a[k] !== b[k]).map(k => <li key={k}><code>{k}</code> {a[k] !== undefined && <del>{a[k]}</del>} {b[k] !== undefined && <ins>{b[k]}</ins>}</li>);
 }
-const title = (e: OsmElement) => (e.type === 'relation' && (e.tags?.type === 'route' || e.tags?.type === 'route_master') ? <div className="item"><RouteLabel r={e} />{e.tags.type === 'route_master' && <small>line</small>}</div> : `${e.type === 'node' ? 'Point' : e.type === 'way' ? 'Road' : 'Relation'} ${label(e.tags) ?? (e.id > 0 ? e.id : '')}`);
+const title = (e: OsmElement) => (e.type === 'relation' && (e.tags?.type === 'route' || isMaster(e.tags)) ? <div className="item"><RouteLabel r={e} />{isMaster(e.tags) && <small>line</small>}</div> : `${e.type === 'node' ? 'Point' : e.type === 'way' ? 'Road' : 'Relation'} ${label(e.tags) ?? (e.id > 0 ? e.id : '')}`);
 const download = (text: string, name: string) => { const u = URL.createObjectURL(new Blob([text], { type: 'application/xml' })), a = document.createElement('a'); a.href = u; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 1000); };
 function Save({ app, close }: { app: App; close: () => void }) {
   const [typed, setTyped] = useState<string | null>(null), [source, setSource] = useState(''), [osc, setOsc] = useState<string | null>(null);
@@ -149,7 +149,7 @@ function TwoDirections({ app, d, close }: { app: App; d: Extract<Dialog, { kind:
 function Sync({ app, master, close }: { app: App; master: number; close: () => void }) {
   const m = app.ds.relation(master)!, variants = variantsOf(app.ds, m), [rows] = useState(() => unevenTags(app.ds, m)), unread = app.unreadVariants().length;
   // A value set in this session is the one wanted, even when most of the line still has the old one.
-  const justSet = (id: number, k: string) => { const get = (t: Tags = {}) => t[k === 'route' && t.type === 'route_master' ? 'route_master' : k], was = app.ds.base.get(`r${id}`); return !!was && get(was.tags) !== get(app.ds.relation(id)?.tags); };
+  const justSet = (id: number, k: string) => { const get = (t: Tags = {}) => t[k === 'route' && isMaster(t) ? 'route_master' : k], was = app.ds.base.get(`r${id}`); return !!was && get(was.tags) !== get(app.ds.relation(id)?.tags); };
   // What clashes is ticked. Tags that are only missing somewhere are offered, since not repeating them is fine too.
   const [on, setOn] = useState(() => new Set(rows.filter(r => r.notable).map(r => r.key))), [value, setValue] = useState<Record<string, string>>(() => Object.fromEntries(rows.map(r => [r.key, (r.values.find(v => v.ids.some(i => justSet(i, r.key))) ?? r.values[0]).value])));
   const who = (ids: number[]) => {
@@ -197,7 +197,7 @@ function Bulk({ app, close }: { app: App; close: () => void }) {
   try { prev = app.previewTags(op); } catch { err = 'This pattern is not valid'; }
   const fixes = app.bulkFixes(), [on, setOn] = useState(() => new Set<string>()), ids = [...app.checked];
   const values = [...new Set(ids.map(i => app.ds.relation(i)?.tags?.[key]).filter(Boolean))].slice(0, 30) as string[];
-  const alone = ids.filter(i => !app.ds.parents('relation', i).some(p => p.tags?.type === 'route_master'));
+  const alone = ids.filter(i => !app.ds.parents('relation', i).some(isLine));
   const canLine = ids.length > 1 && alone.length === ids.length, [tab, setTab] = useState<'tags' | 'fixes' | 'line'>('tags'), now = tab === 'line' && !canLine ? 'tags' : tab;
   return (
     <Modal wide title={`Edit ${app.checkedLines === ids.length ? count(ids.length, 'route') : `${count(app.checkedLines, 'line')}, ${count(ids.length, 'variant')}`}`} onClose={close} foot={<><button onClick={close}>Cancel</button>

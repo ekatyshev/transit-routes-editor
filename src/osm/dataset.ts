@@ -104,6 +104,9 @@ export class Dataset {
     return out;
   }
 
+  /** For data that is complete in itself, such as the sample town: nothing outside it uses its roads. */
+  parentsComplete() { for (const w of this.all('way')) this.parentsKnown.add(w.id); }
+
   newId() { return this.nextId--; }
   reserveIds() { for (const k of this.edits.keys()) this.nextId = Math.min(this.nextId, Number(k.slice(1)) - 1); }
 

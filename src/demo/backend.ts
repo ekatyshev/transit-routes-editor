@@ -1,4 +1,5 @@
-import { modeOf } from '../model/modes';
+import { boxOf } from '../model/geo';
+import { isMaster, modeOf } from '../model/modes';
 import { wayCost } from '../model/router';
 import { isPlatformTags, isStopTags } from '../model/members';
 import type { Area, Backend, SignedFetch, Target, Wanted } from '../osm/backend';
@@ -26,7 +27,7 @@ export class DemoBackend implements Backend {
     const b = 'bbox' in t ? t.bbox : this.world;
     const rs = ([...this.ds.all('relation')] as OsmRelation[]).filter(r => r.tags?.type === 'route' && modes.includes(modeOf(r.tags).id) && this.inside(r, b));
     const ids = new Set(rs.map(r => r.id));
-    return this.copy([...rs, ...([...this.ds.all('relation')] as OsmRelation[]).filter(r => r.tags?.type === 'route_master' && r.members.some(m => ids.has(m.ref)))]);
+    return this.copy([...rs, ...([...this.ds.all('relation')] as OsmRelation[]).filter(r => isMaster(r.tags) && r.members.some(m => ids.has(m.ref)))]);
   }
   async geometry(want: Wanted, _s: AbortSignal, onPart: (e: Incoming[]) => void) {
     const ms = want.routes.flatMap(i => this.ds.relation(i)?.members ?? []);
@@ -44,8 +45,7 @@ export class DemoBackend implements Backend {
   async roadsAlong(_l: LonLat[], mode: string) { return this.roads(this.world, mode); }
   async stopsAlong() { return this.stops(this.world); }
   private area(): Area {
-    const n = [...this.ds.all('node')] as OsmNode[], x = n.map(i => i.lon), y = n.map(i => i.lat), p = 0.001;
-    const b: BBox = [Math.min(...x) - p, Math.min(...y) - p, Math.max(...x) + p, Math.max(...y) + p];
+    const b = boxOf(([...this.ds.all('node')] as OsmNode[]).map(n => [n.lon, n.lat]), 0.001);
     return { ...this.place, detail: 'Sample area', level: '8', bbox: b, outline: { type: 'Polygon', coordinates: [[[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]], [b[0], b[1]]]] } };
   }
   async findAreas() { return [this.area()]; }

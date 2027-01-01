@@ -19,6 +19,7 @@ describe('splitting real roads keeps the relations on them', () => {
   for (const [name, c] of Object.entries(cities)) it(name, () => {
     const d = new Dataset();
     d.load([...c.nodes.map(([id, lon, lat]) => ({ type: 'node', id, lon, lat, version: 1 })), ...c.ways.map(([id, nodes, tags]) => ({ type: 'way', id, nodes, tags, version: 1 })), ...c.relations.map(([id, ms, tags]) => ({ type: 'relation', id, tags, version: 1, members: ms.map(([t, ref, role]) => ({ type: LONG[t], ref, role })) }))] as OsmElement[], 'api');
+    d.parentsComplete();
     const nodes = (x: Member) => (x.type === 'node' ? [x.ref] : d.way(x.ref)?.nodes ?? []);
     const cover = (ms: Member[]) => ms.flatMap(x => { const n = x.type === 'way' ? d.way(x.ref)?.nodes : undefined; return n ? n.slice(1).map((b, i) => `${x.role}|${Math.min(n[i], b)}-${Math.max(n[i], b)}`) : [`${x.role}|${x.type}${x.ref}`]; }).sort();
     let turns = 0;

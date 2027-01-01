@@ -11,7 +11,7 @@ const endsOf = (w?: OsmWay): number[] => (!w || !w.nodes.length ? [] : isClosed(
  * Split a way at the given node positions and repair every loaded relation that uses it.
  * The longest piece keeps the id and history. Returns the piece ids in the way's own node order.
  * A closed way needs two positions or more, and its pieces start at the first of them (see loopCuts).
- * Callers must have downloaded all parent relations first (see prepareSplit).
+ * Refuses a road whose relations were not all read from OSM first (see prepareSplit), as those left out would break.
  */
 export function splitWay(tx: Tx, wayId: number, at: number[]): number[] {
   const ds = tx.ds, w = ds.way(wayId);
@@ -20,6 +20,7 @@ export function splitWay(tx: Tx, wayId: number, at: number[]): number[] {
   const cuts = [...new Set(closed ? at.map(i => i % size) : at)].filter(i => Number.isInteger(i) && (closed ? i >= 0 : i > 0) && i < size).sort((a, b) => a - b);
   if (closed && cuts.length === 1) throw new Error(`Way ${wayId} is a closed loop and has to be split at two points`);
   if (!cuts.length) return [wayId];
+  if (wayId > 0 && !ds.parentsKnown.has(wayId)) throw new Error('This road cannot be split yet, because not all routes on it are loaded. Try again');
   const parents = ds.parents('way', wayId);
   if (wayId > 0 && (!ds.splitSeen.has(wayId) || ds.base.get('w' + wayId) === w)) {
     // Also a route that was taken out of the way while its roads are split. It may look unchanged afterwards, when its part keeps the id.
@@ -233,7 +234,7 @@ function bestFit(ds: Dataset, r: OsmRelation, ms: Member[], m: Member, hits: num
 /** Turn rules in the middle of a road that is about to be cut exactly there, where nothing tells which part they were written for. */
 export function unsureTurns(ds: Dataset, cuts: Map<number, number[]>): number[] {
   const trial = new Dataset(), found = new Set<number>();
-  trial.base = ds.base; trial.edits = ds.edits;
+  trial.base = ds.base; trial.edits = ds.edits; trial.parentsKnown = ds.parentsKnown;
   try { trial.change('', tx => { tx.unsure = found; for (const [w, at] of cuts) splitWay(tx, w, at); }); } catch { /* the real split reports it */ }
   return [...found];
 }

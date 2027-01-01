@@ -28,5 +28,7 @@ export function modeOf(tags: Tags = {}): Mode {
 export const NEUTRAL = '#cbd5e3', NEUTRAL_LINE = '#7b8ca6';
 export const colorOf = (t: Tags = {}) => hexOf(t.colour ?? t.color) ?? NEUTRAL;
 export const lineColorOf = (t: Tags = {}) => hexOf(t.colour ?? t.color) ?? NEUTRAL_LINE;
+/** The type whose roads a route can use. One of an unknown type is taken for a bus. */
+export const roadMode = (t?: Tags) => { const { id } = modeOf(t); return id === FALLBACK.id ? 'bus' : id; };
 export const isRoute = (t: Tags = {}) => t.type === 'route' && modeOf(t) !== FALLBACK;
 export const isMaster = (t: Tags = {}) => t.type === 'route_master';

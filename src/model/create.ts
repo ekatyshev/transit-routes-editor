@@ -3,7 +3,7 @@ import type { LonLat, Member, OsmNode, OsmRelation, OsmWay, Tags } from '../osm/
 import { dist, project } from './geo';
 import { canonicalRole, classify, isPlatformTags, memberName, memberPoint, servedStops, type ServedStop } from './members';
 import { onewayFor, traceRoute } from './trace';
-import { modeOf } from './modes';
+import { isMaster, modeOf } from './modes';
 import { nameByRule, nameParts } from './names';
 import { stopsFirst } from './paths';
 import { Router, type Path } from './router';
@@ -64,10 +64,10 @@ export function createOpposite(tx: Tx, r: OsmRelation, matches: Match[]): number
   return id;
 }
 
-export const isLine = (r?: OsmRelation) => r?.tags?.type === 'route_master';
+export const isLine = (r?: OsmRelation) => isMaster(r?.tags);
 /** A line that no route belongs to. */
 export const isEmptyLine = (r?: OsmRelation) => isLine(r) && !r!.members.some(m => m.type === 'relation');
-export const masterOf = (ds: Dataset, id: number) => ds.parents('relation', id).find(p => p.tags?.type === 'route_master');
+export const masterOf = (ds: Dataset, id: number) => ds.parents('relation', id).find(isLine);
 const MASTER_KEYS = ['ref', 'operator', 'network', 'colour', 'network:wikidata', 'operator:wikidata', 'network:short', 'operator:short'];
 /** Put a route next to its sibling under one route_master, making the master when there is none. */
 export function joinMaster(tx: Tx, id: number, sibling: number) {

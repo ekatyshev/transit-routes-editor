@@ -1,4 +1,4 @@
-import type { LonLat } from '../osm/types';
+import type { BBox, LonLat } from '../osm/types';
 const R = 6371008.8, D = Math.PI / 180;
 export function dist(a: LonLat, b: LonLat): number {
   const x = (b[0] - a[0]) * D * Math.cos(((a[1] + b[1]) / 2) * D), y = (b[1] - a[1]) * D;
@@ -32,3 +32,19 @@ export const centroid = (c: LonLat[]): LonLat => {
   const p = closed ? c.slice(1) : c;
   return [p.reduce((s, q) => s + q[0], 0) / p.length, p.reduce((s, q) => s + q[1], 0) / p.length];
 };
+
+/** The box around these points, with `pad` degrees more on every side. There has to be one point at least. */
+export function boxOf(points: LonLat[], pad = 0): BBox {
+  const x = points.map(p => p[0]), y = points.map(p => p[1]);
+  return [Math.min(...x) - pad, Math.min(...y) - pad, Math.max(...x) + pad, Math.max(...y) + pad];
+}
+/** The box with a margin on every side, as a part of its own width and height. */
+export function growBox(b: BBox, by: number): BBox {
+  const x = (b[2] - b[0]) * by, y = (b[3] - b[1]) * by;
+  return [b[0] - x, b[1] - y, b[2] + x, b[3] + y];
+}
+/** Whether `inner` lies in `outer`. Rounding may put an edge a hair outside. */
+export const boxContains = (outer: BBox, inner: BBox) =>
+  outer[0] <= inner[0] + 1e-9 && outer[1] <= inner[1] + 1e-9 && outer[2] >= inner[2] - 1e-9 && outer[3] >= inner[3] - 1e-9;
+export const inBox = (b: BBox, p: LonLat) => b[0] <= p[0] && b[1] <= p[1] && b[2] >= p[0] && b[3] >= p[1];
+export const boxCentre = (b: BBox): LonLat => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];

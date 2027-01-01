@@ -1,5 +1,6 @@
+import { counted } from '../model/words';
 import { isStop } from '../model/stops';
-import { modeOf } from '../model/modes';
+import { isMaster, modeOf } from '../model/modes';
 import { classify } from '../model/members';
 import { piecesOf } from '../model/split';
 import type { Dataset } from './dataset';
@@ -7,7 +8,6 @@ import { summarise } from './osc';
 import { keyOf, type Member, type OsmElement, type OsmRelation, type OsmWay } from './types';
 
 const MAX = 255; // what OSM allows for a changeset comment
-const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const and = (l: string[]) => (l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} and ${l[l.length - 1]}`);
 const isRouteRel = (e: { type: string; tags?: Record<string, string> }): e is OsmRelation => e.type === 'relation' && e.tags?.type === 'route';
 
@@ -31,7 +31,7 @@ function write(ds: Dataset, room: number): string {
     for (const r of rs) { const k = modeOf(r.tags).label.toLowerCase(); by.set(k, [...(by.get(k) ?? []), r]); }
     return and([...by].map(([k, l]) => {
       const kind = k === 'other' ? '' : k + ' ', refs = [...new Set(l.map(r => r.tags?.ref).filter((x): x is string => !!x))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-      if (!refs.length || !room) return many(l.length, `${kind}route`);
+      if (!refs.length || !room) return counted(l.length, `${kind}route`);
       const t = l[0].tags ?? {}, ends = l.length === 1 && t.from && t.to && room > 3 ? ` (${t.from} – ${t.to})` : '';
       return `${kind}route${refs.length === 1 ? '' : 's'} ${refs.length > room ? `${refs.slice(0, room).join(', ')} and ${refs.length - room} more` : and(refs)}${ends}`;
     }));
@@ -46,7 +46,7 @@ function write(ds: Dataset, room: number): string {
   for (const e of [...s.modified, ...trimmed]) {
     const b = ds.base.get(keyOf(e.type, e.id));
     if (e.type !== 'relation' || b?.type !== 'relation') continue;
-    if (e.tags?.type === 'route_master') { masters++; continue; }
+    if (isMaster(e.tags)) { masters++; continue; }
     if (!isRouteRel(e)) continue;
     const what: string[] = [];
     if (!sameApartFromSplits(pathOf(ds, b), pathOf(ds, e), home, parts)) what.push('path');
@@ -62,19 +62,19 @@ function write(ds: Dataset, room: number): string {
   }
   for (const [w, rs] of [...groups].sort((a, b) => b[1].length - a[1].length || Number(b[0].startsWith('path')) - Number(a[0].startsWith('path')))) out.push(`update ${w} of ${name(rs)}`);
   if (gone.length) out.push(`delete ${name(gone)}`);
-  const newMasters = s.created.filter(e => e.tags?.type === 'route_master').length, stops = s.created.filter(e => e.type === 'node').length;
-  const goneMasters = s.deleted.filter(e => e.tags?.type === 'route_master').length;
-  if (goneMasters) out.push(`delete ${many(goneMasters, 'route_master')}`);
-  if (newMasters) out.push(`add ${many(newMasters, 'route_master')}`);
-  if (masters && !out.length) out.push(`update ${many(masters, 'route_master')}`);
-  if (stops) out.push(`add ${many(stops, 'stop')}`);
+  const newMasters = s.created.filter(e => isMaster(e.tags)).length, stops = s.created.filter(e => e.type === 'node').length;
+  const goneMasters = s.deleted.filter(e => isMaster(e.tags)).length;
+  if (goneMasters) out.push(`delete ${counted(goneMasters, 'route_master')}`);
+  if (newMasters) out.push(`add ${counted(newMasters, 'route_master')}`);
+  if (masters && !out.length) out.push(`update ${counted(masters, 'route_master')}`);
+  if (stops) out.push(`add ${counted(stops, 'stop')}`);
   // A stop on a road is deleted by taking its tags off.
   const was = (e: OsmElement) => ds.base.get(keyOf(e.type, e.id))?.tags, touched = s.modified.filter(e => e.type !== 'relation' && isStop(was(e)) && JSON.stringify(was(e)) !== JSON.stringify(e.tags));
   const kept = touched.filter(e => isStop(e.tags)), lost = touched.length - kept.length + s.deleted.filter(e => isStop(e.tags)).length;
   const named = kept.every(e => { const a = was(e)!, b = e.tags ?? {}; return Object.keys({ ...a, ...b }).every(k => a[k] === b[k] || /^name(:|$)/.test(k)); });
-  if (kept.length) out.push(`update ${named ? 'name' : 'tags'} of ${many(kept.length, 'stop')}`);
-  if (lost) out.push(`delete ${many(lost, 'stop')}`);
-  if (parts.size) out.push(`split ${many(parts.size, 'road')}${out.length ? ' to fit' : ''}`);
+  if (kept.length) out.push(`update ${named ? 'name' : 'tags'} of ${counted(kept.length, 'stop')}`);
+  if (lost) out.push(`delete ${counted(lost, 'stop')}`);
+  if (parts.size) out.push(`split ${counted(parts.size, 'road')}${out.length ? ' to fit' : ''}`);
   if (!out.length) return ds.edits.size ? 'Update public transport routes' : '';
   const t = out.join('; ');
   return t[0].toUpperCase() + t.slice(1);

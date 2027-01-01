@@ -1,6 +1,7 @@
 import { afterPath, isSettled, offerPath, offerStops, shapeOf, whereNew, whereRoads, withStops, type Offer, type PathOffer, type Shape, type StopChange } from './model/suggest';
 import { applyTagOp, type TagOp } from './model/bulk';
-import { lineLength, project } from './model/geo';
+import { boxCentre, boxContains, boxOf, growBox, inBox, lineLength, project } from './model/geo';
+import { counted } from './model/words';
 import { covers, ESRI_LAYER, INDEX_URL, readIndex, sampleTile, within as inOutline, type Layer } from './model/layers';
 import { buildFlow, Driver, type Choice } from './model/drive';
 import { applyStep, planStep, seatOf, stepCuts, type Stand, type Step } from './model/lay';
@@ -8,7 +9,7 @@ import { cancelReroute, endReroute, findJoin, isRest, joinCuts, keptStand, joinO
 import { applyDirections, applyV2, autoName, createMaster, createOpposite, createVariant, duplicateRoute, isEmptyLine, isLine, isOneDirection, masterOf, matchOpposite, normaliseV2, planV2, removeRelation, type Match, type V2Plan } from './model/create';
 import { cutsOfBoth, planDirections, type Directions } from './model/directions';
 import { classify, pathIndexes, isPlatformTags, isStopTags, memberName, memberPoint, servedStops, stopEntries } from './model/members';
-import { colorOf, isRoute, modeOf, MODES } from './model/modes';
+import { colorOf, isRoute, modeOf, MODES, roadMode } from './model/modes';
 import { deleteStop, shapeNodes } from './model/stops';
 import { syncTags, variantsOf } from './model/sync';
 import { learnRules, nameParts, PLAIN, setNameRules, type NameRule } from './model/names';
@@ -17,7 +18,7 @@ import { Router, type Edge, type Path } from './model/router';
 import { applyLoop, armsOf, around, coordsOf, isRoundabout, lengthOf, loopDirs, placeLoop, planExit, planPart, type Arm, type LoopPlace, type LoopPlan } from './model/loops';
 import { loopCuts, piecesOf, repairLate, splitWay, undoSplits, unsureTurns } from './model/split';
 import { isClosed, isRing, traceRoute, type Leg } from './model/trace';
-import { apiBlockers, fixSafe, validateRoute, worst, type Issue } from './model/validate';
+import { apiBlockers, fixSafe, validateRoute, type Issue } from './model/validate';
 import { finishSignIn, inOwnTab, leaveToSignIn, signedFetch, signIn, signOut, whoAmI, type User } from './osm/auth';
 import { canSave, DEFAULT_OVERPASS, OLD_OVERPASS, SERVERS, SMALL, HttpError, LiveBackend, LostAnswer, loadNeighbours, loadParents, prepareSplit, SandboxBackend, type Area, type Backend, type Settings, type Target, type Wanted } from './osm/backend';
 import { Dataset, sameMembers, type Edits, type Tx } from './osm/dataset';
@@ -70,12 +71,15 @@ const store = {
   set(k: string, v: unknown) { try { v === null ? localStorage.removeItem('tre:' + k) : localStorage.setItem('tre:' + k, JSON.stringify(v)); } catch { /* storage is a convenience */ } },
 };
 
+/** What to do once roads are split, and where: positions in the nodes of each road. */
+type SplitPlan<P> = { plan: P; cuts: Map<number, number[]> } | { error: string } | null;
+const cutsIn = (p: SplitPlan<unknown>) => JSON.stringify(p && 'cuts' in p ? [...p.cuts] : []);
+
 /** The step that makes a new, empty route. */
 const BLANK = 'New route', REROUTE = 'Reroute';
 /** The names in a value with several, such as “City Bus;Blue Line”. */
 const parts = (v?: string) => (v ?? '').split(';').map(x => x.trim()).filter(Boolean);
 const BY_NUMBER = new Intl.Collator(undefined, { numeric: true });
-const within = (h: BBox, v: BBox) => h[0] <= v[0] + 1e-9 && h[1] <= v[1] + 1e-9 && h[2] >= v[2] - 1e-9 && h[3] >= v[3] - 1e-9;
 /** Stands for roads laid before, which Backspace does not take back. */
 const LEFT = {};
 
@@ -116,7 +120,7 @@ export class App {
   layers: Layer[] | 'reading' | 'failed' | null = null;
   /** The layer whose server is being tried. */
   trying: string | null = null;
-  get centre(): LonLat { const { bbox: b } = this.view(); return [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]; }
+  get centre(): LonLat { return boxCentre(this.view().bbox); }
   async readLayers() {
     if (this.layers && this.layers !== 'failed') return;
     this.layers = 'reading'; this.emit();
@@ -364,11 +368,11 @@ export class App {
    */
   get fetching(): 'far' | 'ask' | 'soon' | 'have' {
     const { bbox: v, zoom } = this.view();
-    if ((this.loadedView && within(this.loadedView, v)) || this.inAreas(v)) return 'have';
+    if ((this.loadedView && boxContains(this.loadedView, v)) || this.inAreas(v)) return 'have';
     if (zoom <= FAR[this.backend.name]) return 'far';
     // That much data is no better from the same height or higher. Closer up, or somewhere else, it may be.
-    const f = this.full?.bbox, mid = (b: BBox): BBox => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
-    if (f && zoom < this.full!.zoom + 0.3 && (within(f, mid(v)) || within(v, mid(f)))) return 'far';
+    const f = this.full?.bbox, mid = (b: BBox) => boxOf([boxCentre(b)]);
+    if (f && zoom < this.full!.zoom + 0.3 && (boxContains(f, mid(v)) || boxContains(v, mid(f)))) return 'far';
     // With administrative units chosen the list stays that of the units until asked otherwise.
     return zoom < BY_ITSELF[this.backend.name] || this.areas.length || this.declined === v.join() ? 'ask' : 'soon';
   }
@@ -376,18 +380,17 @@ export class App {
   fetchHere() {
     clearTimeout(this.still);
     if (this.asking) return;
-    const was = this.waiting, { bbox: v } = this.view(), known = this.fetching === 'soon' || this.fetching === 'ask' ? !this.areas.length && this.views.find(x => within(x.bbox, v)) : undefined;
+    const was = this.waiting, { bbox: v } = this.view(), known = this.fetching === 'soon' || this.fetching === 'ask' ? !this.areas.length && this.views.find(x => boxContains(x.bbox, v)) : undefined;
     this.waiting = false;
     if (known) { this.loadedView = known.bbox; this.show(known.ids); this.halfDrawn = this.undrawn().length > 0; this.emit(); }
     if (this.halfDrawn && !this.busy && this.tool === 'none') return void this.job('Drawing routes', s => this.draw(s), 'routes');
     if (known) return;
-    if (this.fetching === 'soon' && this.tool === 'none' && !(this.finding && within(this.finding, v)) && (!this.busy || this.finding)) {
+    if (this.fetching === 'soon' && this.tool === 'none' && !(this.finding && boxContains(this.finding, v)) && (!this.busy || this.finding)) {
       this.waiting = true;
       this.still = window.setTimeout(() => {
         this.waiting = false;
         if (this.fetching !== 'soon' || this.tool !== 'none' || this.moving || (this.busy && !this.finding)) return this.emit();
-        const { bbox: b } = this.view(), x = (b[2] - b[0]) * 0.3, y = (b[3] - b[1]) * 0.3;
-        this.readView([b[0] - x, b[1] - y, b[2] + x, b[3] + y], true);
+        this.readView(growBox(this.view().bbox, 0.3), true);
       }, 700);
     }
     if (was !== this.waiting) this.emit();
@@ -412,7 +415,7 @@ export class App {
     }).catch(() => {});
   }
   unwant(id: number) { this.wanted = this.wanted.filter(a => a.id !== id); this.emit(); }
-  private seeWanted() { const b = this.wanted.flatMap(a => (a.bbox ? [a.bbox] : [])); if (b.length) this.flyTo([Math.min(...b.map(x => x[0])), Math.min(...b.map(x => x[1])), Math.max(...b.map(x => x[2])), Math.max(...b.map(x => x[3]))]); }
+  private seeWanted() { const b = this.wanted.flatMap(a => (a.bbox ? [a.bbox] : [])); if (b.length) this.flyTo(boxOf(b.flatMap(([w, s, e, n]): LonLat[] => [[w, s], [e, n]]))); }
   /** Lists the routes of the units in the search field. */
   loadWanted() {
     const all = this.wanted;
@@ -430,7 +433,7 @@ export class App {
       this.loadedView = null;
       this.areas = [...this.areas, { area: a, on: true, state: 'waiting', ids: [] }];
       if (!a.outline) this.backend.outline(a.id, new AbortController().signal).then(o => { if (o && this.areas.some(x => x.area.id === a.id)) { this.changeArea(a.id, { area: { ...a, bbox: o.bbox, outline: o.outline } }); this.emit(); } }).catch(() => {});
-      if (a.bbox) this.backend.leftHandAt([(a.bbox[0] + a.bbox[2]) / 2, (a.bbox[1] + a.bbox[3]) / 2], new AbortController().signal).then(l => { if (l !== null && l !== this.leftHand) { this.leftHand = l; this.emit(); } }).catch(() => {});
+      if (a.bbox) this.backend.leftHandAt(boxCentre(a.bbox), new AbortController().signal).then(l => { if (l !== null && l !== this.leftHand) { this.leftHand = l; this.emit(); } }).catch(() => {});
     }
     // Drawing can wait until all units are listed.
     if (this.drawing) this.abort?.abort();
@@ -519,7 +522,7 @@ export class App {
     for (let ids; (ids = this.undrawn().filter(i => !tried.has(i))).length; ) {
       const want: Wanted = { routes: ids, node: [], way: [], relation: [] }, asked = new Set<string>();
       for (const id of ids) { tried.add(id); for (const m of this.lacking(id)) { const k = keyOf(m.type, m.ref); if (!asked.has(k)) { asked.add(k); want[m.type].push(m.ref); } } }
-      this.busy = `Drawing ${ids.length} ${ids.length === 1 ? 'route' : 'routes'}`; this.drawing = true; this.emit();
+      this.busy = `Drawing ${counted(ids.length, 'route')}`; this.drawing = true; this.emit();
       const draw = this.backend.geometry(want, signal, part => {
         this.ds.load(part, 'overpass'); 
         this.emit();
@@ -732,7 +735,7 @@ export class App {
     this.dialog = null;
     const m = this.ds.relation(master), n = Object.keys(chosen).length;
     if (!m || (await this.edit([master, ...variantsOf(this.ds, m).map(r => r.id)], 'Sync tags of the line', tx => { syncTags(tx, master, chosen); return true; })) === undefined) return;
-    this.say(`${n} ${n === 1 ? 'tag is' : 'tags are'} the same on the whole line now`);
+    this.say(`${counted(n, 'tag is', 'tags are')} the same on the whole line now`);
   }
   /** Where changes are saved, only someone who is logged in can make them. The sample town needs no login, and the main OSM data has none while saving there is off. */
   get mayEdit() { return this.backend.name === 'demo' || !this.canSave || !!this.user; }
@@ -807,7 +810,7 @@ export class App {
   }
   private fit(at: (LonLat | undefined)[]) {
     const pts = at.filter(Boolean) as LonLat[];
-    if (pts.length) this.flyTo([Math.min(...pts.map(p => p[0])), Math.min(...pts.map(p => p[1])), Math.max(...pts.map(p => p[0])), Math.max(...pts.map(p => p[1]))]);
+    if (pts.length) this.flyTo(boxOf(pts));
   }
   /** Re-read routes from the OSM database so that edits start from the current version. */
   private async refresh(ids: number[]): Promise<boolean> {
@@ -903,15 +906,14 @@ export class App {
   private leftAt: { route: number; stand: Stand } | null = null;
   private leaveTool() { const l = this.drive?.laid.at(-1); if (l) this.leftAt = { route: this.drive!.route, stand: l.stand }; this.tool = 'none'; this.drive = null; this.picked = null; this.splitting = this.firstCut = null; this.loop = null; }
   /** The route type whose roads the current tool works with. */
-  get toolMode() { const m = this.tool === 'pick' || !this.route ? this.startMode : modeOf(this.route.tags).id; return m === 'other' ? 'bus' : m; }
+  get toolMode() { return this.tool === 'pick' || !this.route ? this.startMode : roadMode(this.route.tags); }
   /** Stops and roads are fetched only while a tool needs them and the view is close enough. */
   async loadForTool() {
     if (this.asking) return;
     if (this.tool === 'none' || this.tool === 'split' || this.tool === 'loop') return this.readStreets();
-    const { bbox, zoom } = this.view(), inside = (h: BBox) => h[0] <= bbox[0] && h[1] <= bbox[1] && h[2] >= bbox[2] && h[3] >= bbox[3];
+    const { bbox, zoom } = this.view(), inside = (h: BBox) => boxContains(h, bbox);
     if (zoom < 13 || this.busy) return;
-    const grow = (k: number): BBox => { const x = (bbox[2] - bbox[0]) * k, y = (bbox[3] - bbox[1]) * k; return [bbox[0] - x, bbox[1] - y, bbox[2] + x, bbox[3] + y]; };
-    const wide = grow(0.3);
+    const wide = growBox(bbox, 0.3);
     const mode = this.toolMode, map = this.tool === 'pick' || this.tool === 'drive', ds = this.ds;
     const jobs: ((s: AbortSignal) => Promise<void>)[] = [], what: string[] = [];
     if (map && !this.roadsHave.some(h => (h.mode === mode || h.mode === ANY) && inside(h.bbox))) {
@@ -931,7 +933,7 @@ export class App {
     await this.job(`Loading ${what.join(', ').replace(/, (?=\w+$)/, ' and ')}`, async s => {
       // Street by street the OSM database answers in a second or two, where Overpass may take a minute.
       if (map) for (const k of [0.3, 0.12, 0.02]) {
-        const b = grow(k), ask = this.backend.streets?.(b, s);
+        const b = growBox(bbox, k), ask = this.backend.streets?.(b, s);
         if (!ask) continue;
         const els = await ask.catch(e => { if (s.aborted) throw e; return null; });
         if (!els) break;
@@ -953,13 +955,13 @@ export class App {
   }
   /** With no tool on, the streets in view are read quietly so that they can be clicked. */
   private async readStreets() {
-    const { bbox: v } = this.view(), has = (h: BBox) => h[0] <= v[0] && h[1] <= v[1] && h[2] >= v[2] && h[3] >= v[3];
-    if (!this.closeUp || this.roadsHave.some(h => h.mode === ANY && has(h.bbox)) || Date.now() < this.quietFail + 20000) return;
+    const { bbox: v } = this.view();
+    if (!this.closeUp || this.roadsHave.some(h => h.mode === ANY && boxContains(h.bbox, v)) || Date.now() < this.quietFail + 20000) return;
     this.quiet?.abort();
     const a = (this.quiet = new AbortController()), ds = this.ds;
     try {
       for (const k of [0.3, 0.12, 0.02]) {
-        const x = (v[2] - v[0]) * k, y = (v[3] - v[1]) * k, b: BBox = [v[0] - x, v[1] - y, v[2] + x, v[3] + y], ask = this.backend.streets?.(b, a.signal);
+        const b = growBox(v, k), ask = this.backend.streets?.(b, a.signal);
         if (!ask) continue;
         this.reading = true; this.emit();
         const els = await ask;
@@ -1082,8 +1084,8 @@ export class App {
     const resume = this.drive;
     this.leaveTool(); this.tool = 'loop'; this.splitting = way; this.member = null; this.chosen = new Set();
     this.loop = { route: r.id, place: p, points: [], pointing: stay || !p.round || p.side === 'none', resume, stay, busy: false };
-    const c = coordsOf(this.ds, this.ds.way(way)!.nodes), x = c.map(q => q[0]), y = c.map(q => q[1]), b: BBox = [Math.min(...x), Math.min(...y), Math.max(...x), Math.max(...y)], v = this.view();
-    if (v.zoom < 17 && !(v.zoom >= 15.5 && b[2] - b[0] > (v.bbox[2] - v.bbox[0]) / 6)) { const m = Math.max(b[2] - b[0], b[3] - b[1], 0.0004) * 0.8; this.flyTo([b[0] - m, b[1] - m, b[2] + m, b[3] + m], 18); }
+    const b = boxOf(coordsOf(this.ds, this.ds.way(way)!.nodes)), v = this.view();
+    if (v.zoom < 17 && !(v.zoom >= 15.5 && b[2] - b[0] > (v.bbox[2] - v.bbox[0]) / 6)) { const m = Math.max(b[2] - b[0], b[3] - b[1], 0.0004) * 0.8; this.flyTo(boxOf([[b[0], b[1]], [b[2], b[3]]], m), 18); }
     this.emit(); this.loadForTool();
     return true;
   }
@@ -1113,8 +1115,7 @@ export class App {
     const v = this.drive, to = v && this.driveLoop(), w = this.loopStays ? this.loop!.place.way : to?.way;
     if (w === undefined) return null;
     const n = (v ? v.choices.filter(c => !c.uturn) : this.loopChoices()).length + 1, nodes = to && !to.whole ? [to.from, ...this.driving().d.ringPoints(to.from).keys()] : this.ds.way(w)!.nodes;
-    const c = coordsOf(this.ds, nodes), mid = (k: 0 | 1) => (Math.min(...c.map(p => p[k])) + Math.max(...c.map(p => p[k]))) / 2;
-    return n < 10 ? { key: String(n), at: [mid(0), mid(1)] } : null;
+    return n < 10 ? { key: String(n), at: boxCentre(boxOf(coordsOf(this.ds, nodes))) } : null;
   }
   /** The route starts or ends on the roundabout itself. */
   loopStay() { if (this.loop && !this.loop.busy) { this.loop.pointing = true; this.emit(); } }
@@ -1255,7 +1256,7 @@ export class App {
     const mode = this.toolMode, key = this.driverKey();
     if (this.driver?.key === key) return this.driver;
     const m = modeOf({ route: mode }), router = new Router(this.ds, m), have = this.roadsHave.filter(h => h.mode === mode || h.mode === ANY).map(h => h.bbox);
-    const d = new Driver(this.ds, router, buildFlow(this.ds, m, this.drive?.route), p => have.some(b => b[0] <= p[0] && b[1] <= p[1] && b[2] >= p[0] && b[3] >= p[1]));
+    const d = new Driver(this.ds, router, buildFlow(this.ds, m, this.drive?.route), p => have.some(b => inBox(b, p)));
     return (this.driver = { key, router, d });
   }
   /** Work the directions out again: after a step, and when more roads have arrived. */
@@ -1435,7 +1436,7 @@ export class App {
       if (!plan || this.selected !== id) return;
       if ((await this.edit([id], 'Join the old route', tx => { joinOld(tx, id, plan); return true; })) === undefined) return;
       this.rerouteDone();
-      this.say(`Rerouted. ${plan.dropped ? `${plan.dropped} old ${plan.dropped === 1 ? 'road was' : 'roads were'} taken out. ` : ''}`);
+      this.say(`Rerouted. ${plan.dropped ? `${counted(plan.dropped, 'old road was', 'old roads were')} taken out. ` : ''}`);
     } finally { if (v) v.busy = false; this.emit(); }
   }
   async endReroute() {
@@ -1518,7 +1519,7 @@ export class App {
     if (!at) return this.say('This stop is not downloaded yet');
     this.stopEdit = { type, id, at }; this.emit();
     const b = this.view().bbox;
-    if (at[0] < b[0] || at[0] > b[2] || at[1] < b[1] || at[1] > b[3]) this.flyTo(at);
+    if (!inBox(b, at)) this.flyTo(at);
   }
   /** What else uses a stop, asked from the OSM database, since what is loaded may not show it all. Undefined when that failed. */
   async stopUses(type: OsmElement['type'], id: number): Promise<{ inRoad: boolean; others: string } | undefined> {
@@ -1533,7 +1534,7 @@ export class App {
       // The corners of a shape go with it unless something else uses them, and everything here tells that.
       const c = shapeNodes(ds, type, id).map(n => ds.coord(n)).filter(Boolean) as LonLat[], pad = 0.00002;
       if (type !== 'node' && c.length) {
-        const x = c.map(p => p[0]), y = c.map(p => p[1]), all = this.backend.streets?.([Math.min(...x) - pad, Math.min(...y) - pad, Math.max(...x) + pad, Math.max(...y) + pad], new AbortController().signal);
+        const all = this.backend.streets?.(boxOf(c, pad), new AbortController().signal);
         if (!all) throw new Error('It is too large');
         ds.load(await all, 'api');
       }
@@ -1571,22 +1572,23 @@ export class App {
 
   private router(r: OsmRelation, prefer?: Set<number>) { return new Router(this.ds, modeOf(r.tags), prefer); }
   private async roadsFor(r: OsmRelation, line: LonLat[], label: string) {
-    return this.job(label, async s => { const m = modeOf(r.tags).id; this.ds.load(await this.backend.roadsAlong(line, m === 'other' ? 'bus' : m, s), 'overpass'); return true; });
+    return this.job(label, async s => { this.ds.load(await this.backend.roadsAlong(line, roadMode(r.tags), s), 'overpass'); return true; });
   }
   /**
    * Check the roads a plan would split against the OSM database and ask the user.
-   * `plan` runs again whenever a road turns out to have changed.
+   * `plan` runs again whenever a road turns out to have changed. Where there is none it returns null, or the `error` to show.
    */
-  private async confirmSplits<P>(plan: () => { plan: P; cuts: Map<number, number[]> } | null, turns = true): Promise<P | null> {
+  private async confirmSplits<P>(plan: () => SplitPlan<P>, turns = true): Promise<P | null> {
     this.retry('path');
     for (let round = 0; round < 4; round++) {
       const p = plan();
       if (!p) return null;
+      if ('error' in p) { this.say(p.error, 'error', 'path'); return null; }
       if (!p.cuts.size) return p.plan;
       const changed = await this.job('Checking the roads to split', () => prepareSplit(this.backend, this.ds, [...p.cuts.keys()]));
       if (!changed) return null;
       // Routes found only now may have to be cut free from a loop at other points as well.
-      if (changed.length || JSON.stringify([...(plan()?.cuts ?? [])]) !== JSON.stringify([...p.cuts])) continue;
+      if (changed.length || cutsIn(plan()) !== cutsIn(p)) continue;
       const unsure = unsureTurns(this.ds, p.cuts).flatMap(i => this.ds.relation(i) ?? []);
       const roads = [...p.cuts].map(([way, at]) => {
         const w = this.ds.way(way)!, own = w.tags?.name;
@@ -1595,8 +1597,8 @@ export class App {
           return q ? [{ at: q, cross: [...new Set(names.filter((n): n is string => !!n))].slice(0, 2).join(', ') }] : [];
         }) };
       });
-      const x = roads.flatMap(r => r.cuts.map(c => c.at[0])), y = roads.flatMap(r => r.cuts.map(c => c.at[1])), m = 0.0008;
-      if (x.length) this.flyTo([Math.min(...x) - m, Math.min(...y) - m, Math.max(...x) + m, Math.max(...y) + m]);
+      const cuts = roads.flatMap(r => r.cuts.map(c => c.at));
+      if (cuts.length) this.flyTo(boxOf(cuts, 0.0008));
       const were = [...p.cuts.keys()].map(w => this.ds.way(w)); this.stopEdit = null;
       const ok = await new Promise<boolean>(answer => { this.dialog = { kind: 'split', roads, turns, answer }; this.emit(); });
       this.dialog = null; this.emit(); this.loadForTool(); this.fetchHere();
@@ -1615,14 +1617,13 @@ export class App {
     const pts = () => servedStops(this.ds, this.ds.relation(id)!).filter(s => s.at).map(s => ({ at: s.at!, node: s.entries[0].member.type === 'node' ? s.entries[0].member.ref : undefined, name: s.name }));
     if (pts().length < 2) return this.say('Add at least two stops first');
     if (!(await this.roadsFor(this.ds.relation(id)!, pts().map(p => p.at), 'Loading roads along the stops'))) return;
-    let failed = '';
     const plan = await this.confirmSplits<{ path: Path; rings: Map<number, number[]> }>(() => {
       const p = pts(), res = this.router(this.ds.relation(id)!).through(p, this.leftHand);
-      if (!('path' in res)) { failed = `No way to reach stop ${res.failedAt + 1}${p[res.failedAt].name ? ` (${p[res.failedAt].name})` : ''} by road`; return null; }
+      if (!('path' in res)) return { error: `No way to reach stop ${res.failedAt + 1}${p[res.failedAt].name ? ` (${p[res.failedAt].name})` : ''} by road` };
       const rings = ringCuts(this.ds, res.path, { start: true, end: true }, id);
       return { plan: { path: res.path, rings }, cuts: new Map([...cutsFor(this.ds, res.path, true), ...rings]) };
     });
-    if (!plan) { if (failed) this.say(failed, 'error', 'path'); return; }
+    if (!plan) return;
     await this.edit([id], 'Build path from stops', tx => setPath(tx, id, plan.path, plan.rings));
     this.suits(); this.chosen = new Set(); this.emit();
   }
@@ -1638,13 +1639,12 @@ export class App {
     // Where the two roads cross, nothing is missing: the route just turns off partway.
     const turn = () => { const f = find(), t = planTurn(this.ds, f.r, f.i); return t?.legal ? t : null; };
     if (!turn() && !(await this.roadsFor(r, ends, 'Loading roads around the gap'))) return;
-    let failed = false;
     const plan = await this.confirmSplits(() => {
       const f = find(), p = turn() ?? planGap(this.ds, f.r, f.i, prefer => this.router(f.r, prefer)) ?? planTurn(this.ds, f.r, f.i);
-      if (!p) { failed = true; return null; }
+      if (!p) return { error: 'No connection found along the roads. Add a road by hand, then try again' };
       return { plan: p, cuts: new Map([...cutsFor(this.ds, p.path, false), ...(p.rings ?? [])]) };
     });
-    if (!plan) { if (failed) this.say('No connection found along the roads. Add a road by hand, then try again', 'error', 'path'); return; }
+    if (!plan) return;
     await this.edit([id], 'Fill gap', tx => applyGap(tx, id, plan));
     const left = countGaps(traceRoute(this.ds, this.ds.relation(id)!));
     this.say(left ? `Gap filled, ${left} left` : 'Gap filled. The path is continuous');
@@ -1690,19 +1690,18 @@ export class App {
     const f = this.suited, r = this.route, ds = this.ds;
     if (!f || !r || f.route !== r.id) return;
     const was = f.now.shape, a = (this.lookup = new AbortController()), same = () => !a.signal.aborted && this.suited === f && this.route === r;
-    const box = (p: LonLat[], m: number): BBox => [Math.min(...p.map(q => q[0])) - m, Math.min(...p.map(q => q[1])) - m, Math.max(...p.map(q => q[0])) + m, Math.max(...p.map(q => q[1])) + m];
-    const within = (l: BBox[], b: BBox) => l.some(h => h[0] <= b[0] && h[1] <= b[1] && h[2] >= b[2] && h[3] >= b[3]);
+    const within = (l: BBox[], b: BBox) => l.some(h => boxContains(h, b));
     /** Read what is not known yet, once. Without it there is just less to suggest. */
     const read = async (what: string, b: BBox, ask: () => Promise<OsmElement[]>) => {
       const k = `${what}|${b}`;
       if (f.asked.has(k)) return;
       try { const got = await ask(); if (a.signal.aborted || ds !== this.ds) return; f.asked.add(k); ds.load(got, 'overpass'); } catch { if (!a.signal.aborted) f.asked.add(k); }
     };
-    const roads = whereRoads(ds, r, was), mode = modeOf(r.tags).id === 'other' ? 'bus' : modeOf(r.tags).id;
-    if (roads && !within(this.roadsHave.filter(h => h.mode === mode || h.mode === ANY).map(h => h.bbox), box(roads, 0.002))) await read('roads', box(roads, 0.002), () => this.backend.roadsAlong(roads, mode, a.signal));
+    const roads = whereRoads(ds, r, was), mode = roadMode(r.tags);
+    if (roads && !within(this.roadsHave.filter(h => h.mode === mode || h.mode === ANY).map(h => h.bbox), boxOf(roads, 0.002))) await read('roads', boxOf(roads, 0.002), () => this.backend.roadsAlong(roads, mode, a.signal));
     if (!same()) return;
     let o: Offer | null = offerPath(ds, r, was, this.leftHand);
-    const fresh = o ? null : whereNew(ds, r, was), b = fresh && box(fresh, 0.0006);
+    const fresh = o ? null : whereNew(ds, r, was), b = fresh && boxOf(fresh, 0.0006);
     if (b && b[2] - b[0] < 0.4 && b[3] - b[1] < 0.4 && !within(this.stopsHave, b)) { await read('stops', b, () => this.backend.stopsAlong(fresh!, a.signal)); if (!same()) return; }
     o ??= offerStops(ds, r, was, this.leftHand);
     if (!o && isSettled(ds, r, was)) { f.at.set(ds.past.at(-1), this.asItIs()); f.now = f.at.get(ds.past.at(-1))!; }
@@ -1789,14 +1788,8 @@ export class App {
       });
       return this.say('Converted to PTv2. It already runs in one direction, so it stays one route');
     }
-    let error = '';
-    const plan = await this.confirmSplits(() => {
-      const p = planV2(this.ds, this.ds.relation(id)!, this.leftHand);
-      if ('error' in p) { error = p.error; return null; }
-      const cuts = cutsOfBoth(this.ds, p);
-      return { plan: { p, cuts }, cuts };
-    });
-    if (!plan) { if (error) this.say(error, 'error', 'path'); return; }
+    const plan = await this.confirmBoth(id);
+    if (!plan) return;
     const res = await this.edit([id], 'Convert to PTv2', tx => {
       const p = this.splitFor(tx, id, plan.p, plan.cuts);
       return { ids: applyV2(tx, id, p, path => realisePath(tx, path, false)), stops: p.unused, ways: p.leftWays };
@@ -1805,7 +1798,7 @@ export class App {
     this.suits();
     if (res.ids[1] !== null) this.listed = [...this.listed, res.ids[1]];
     const n = res.stops.length, names = [...new Set(res.stops.map(m => memberName(this.ds, m)).filter(Boolean))].slice(0, 3).join(', ');
-    const left = [n && `${n} ${n === 1 ? 'stop' : 'stops'}${names && ` (${names}${n > 3 ? '…' : ''})`}`, res.ways && `${res.ways} ${res.ways === 1 ? 'way' : 'ways'}`].filter(Boolean).join(' and ');
+    const left = [n && `${counted(n, 'stop')}${names && ` (${names}${n > 3 ? '…' : ''})`}`, res.ways && counted(res.ways, 'way')].filter(Boolean).join(' and ');
     this.say((res.ids[1] === null ? 'Converted to PTv2. Only one direction can be driven on these roads, so it stays one route.' : 'Converted to PTv2: one route for each direction.') + (left ? ` Left out because they fit neither direction: ${left}` : ''));
     this.emit();
   }
@@ -1824,14 +1817,8 @@ export class App {
     this.dialog = null; this.emit();
     if (!(await this.refresh([id])) || !(await this.readParents(id)) || this.selected !== id) return;
     if (!sameMembers(this.route!.members, was)) { await this.planDirections(); return this.say('Someone else has changed this route meanwhile. Check the two directions again'); }
-    let error = '';
-    const plan = turn !== null ? null : await this.confirmSplits(() => {
-      const p = planV2(this.ds, this.ds.relation(id)!, this.leftHand);
-      if ('error' in p) { error = p.error; return null; }
-      const cuts = cutsOfBoth(this.ds, p);
-      return { plan: { p, cuts }, cuts };
-    });
-    if (turn === null && !plan) { if (error) this.say(error, 'error', 'path'); return; }
+    const plan = turn !== null ? null : await this.confirmBoth(id);
+    if (turn === null && !plan) return;
     const made = await this.edit([id], 'Split into two directions', tx => {
       tx.tags('relation', id, ({ roundtrip: _, ...t }) => t);
       if (!plan) {
@@ -1847,6 +1834,15 @@ export class App {
     this.listed = [...this.listed, made[1]!];
     this.say('Split into two routes, one for each direction. This is the original, and the new one is next to it in the line');
     this.emit();
+  }
+  /** The two directions of a route, worked out from its roads, once the user agrees to the splits they need. */
+  private confirmBoth(id: number) {
+    return this.confirmSplits(() => {
+      const p = planV2(this.ds, this.ds.relation(id)!, this.leftHand);
+      if ('error' in p) return p;
+      const cuts = cutsOfBoth(this.ds, p);
+      return { plan: { p, cuts }, cuts };
+    });
   }
   /** Split the roads, and plan again on the pieces, because their ids are new. */
   private splitFor(tx: Tx, id: number, p: V2Plan, cuts: Map<number, number[]>): V2Plan {
@@ -1897,7 +1893,7 @@ export class App {
   async bulkTags(op: TagOp) {
     const ids = [...this.checked];
     const n = await this.edit(ids, 'Bulk tag change', tx => { let n = 0; for (const id of ids) { const r = tx.ds.relation(id), t = r && this.retag(r, op); if (t) { tx.tags('relation', id, () => t); n++; } } return n; });
-    if (n !== undefined) this.say(`Changed ${n} ${n === 1 ? 'route' : 'routes'}`);
+    if (n !== undefined) this.say(`Changed ${counted(n, 'route')}`);
   }
   bulkFixes() {
     const out = new Map<string, { title: string; routes: number }>();
@@ -1907,7 +1903,7 @@ export class App {
   async applyBulkFixes(codes: Set<string>) {
     const ids = [...this.checked];
     const n = await this.edit(ids, 'Bulk fixes', tx => ids.filter(id => tx.ds.relation(id) && fixSafe(tx, id, codes) > 0).length);
-    if (n !== undefined) this.say(`Fixed ${n} ${n === 1 ? 'route' : 'routes'}`);
+    if (n !== undefined) this.say(`Fixed ${counted(n, 'route')}`);
   }
   segment(route: number): Leg[] {
     const r = this.ds.relation(route);
@@ -1928,7 +1924,7 @@ export class App {
       for (const id of targets) { const r = tx.ds.relation(id), p = r && planSegment(tx.ds, r, s); if (p?.ok) { applySegment(tx, p, s); n++; } }
       return n;
     });
-    if (n !== undefined) this.say(`Segment applied to ${n} ${n === 1 ? 'route' : 'routes'}`);
+    if (n !== undefined) this.say(`Segment applied to ${counted(n, 'route')}`);
   }
 
   // ---- Drafts, sign-in, saving ---------------------------------------------

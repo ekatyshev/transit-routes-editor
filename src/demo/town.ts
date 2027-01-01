@@ -57,6 +57,7 @@ export function buildTown(): Incoming[] {
   way([...green.slice(4), ...green.slice(0, 5)], { highway: 'residential', name: 'Village Green' });
   ds.load(els, 'api');
   ds.newId = () => wid++; // pieces of split roads are ordinary sample roads
+  ds.parentsComplete();
   const spoilers: (() => void)[] = [];
   const seq = (s: string) => s.split(' ').map(k => { const v = stop.get(k); if (!v) throw new Error('no stop ' + k); return v; });
   const nameOf = (id: number) => ds.node(id)?.tags?.name ?? '';

@@ -172,6 +172,15 @@ describe('splitting against the server', () => {
     d.change('s', tx => { ids = splitWay(tx, 2, [1]); });
     expect([ways(d, 1), ways(d, 2), ways(d, 3)]).toEqual([[1, ...ids], [...ids.slice().reverse(), 1], [1, ...ids]]);
   });
+  it('refuses to cut a road whose relations were not read', async () => {
+    const { server } = setup(), d = new Dataset();
+    d.load(await server.full(1), 'api');
+    const cut = () => d.change('s', tx => splitWay(tx, 2, [1]));
+    expect(cut).toThrow('not all routes on it are loaded');
+    expect(d.edits.size).toBe(0);
+    await prepareSplit(server, d, [2]);
+    expect(cut).not.toThrow();
+  });
   it('does nothing when the relations cannot be read', async () => {
     const { server } = setup(), d = new Dataset();
     d.load(await server.full(1), 'api');
@@ -193,7 +202,7 @@ describe('splitting against the server', () => {
     expect(ways(d, 1)).toEqual([1, 2]);
   });
   it('uploads a state in which nothing points at a missing piece', () => {
-    const d = new Dataset(); d.load(buildTown(), 'api');
+    const d = world(...buildTown());
     const list = ([...d.all('way')] as OsmWay[]).filter(w => w.nodes.length > 2 && w.nodes[0] !== w.nodes.at(-1));
     const before = ([...d.all('relation')] as OsmRelation[]).map(r => [r.id, coverage(d, r)] as const);
     d.change('s', tx => { for (const w of list) splitWay(tx, w.id, [Math.floor(w.nodes.length / 2)]); });

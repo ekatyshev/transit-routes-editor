@@ -1,9 +1,10 @@
+import { isMaster } from './modes';
 import type { Dataset, Tx } from '../osm/dataset';
 import type { OsmRelation, Tags } from '../osm/types';
 
 /** Tags that describe the line as a whole. Names, ends and tags of one direction are not among them. */
 const SHARED = /^(ref|colour|tourism|school|by_night)$|^(operator|network)(:|$)/;
-const typeKey = (t: Tags = {}) => (t.type === 'route_master' ? 'route_master' : 'route');
+const typeKey = (t: Tags = {}) => (isMaster(t) ? 'route_master' : 'route');
 
 export interface SharedTag {
   /** The tag, or 'route' for the type of vehicle, which a route_master has under its own key. */

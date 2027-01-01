@@ -16,6 +16,12 @@ const waysOf = (ds: Dataset, node: number) => ([...ds.all('way')] as OsmWay[]).f
 /** Relations in which a stop is a stop. A point that stays in its road must stay in the others, such as turn restrictions. */
 const isTransit = (r: OsmRelation) => ['route', 'route_master', 'public_transport'].includes(r.tags?.type ?? '');
 
+/** Take a stop out of a relation. A stop area that has nothing else goes too. */
+function takeOut(tx: Tx, from: OsmRelation, type: Kind, id: number) {
+  const rest = from.members.filter(m => !(m.type === type && m.ref === id));
+  if (!rest.length && from.tags?.type === 'public_transport') tx.remove('relation', from.id); else tx.members(from.id, () => rest);
+}
+
 /**
  * Delete a stop from the map data and from the relations that list it. What uses it has to be loaded.
  * A stop that is a point of a road only stops being a stop: taking the point out would bend or break the road.
@@ -23,11 +29,7 @@ const isTransit = (r: OsmRelation) => ['route', 'route_master', 'public_transpor
 export function deleteStop(tx: Tx, type: Kind, id: number): 'deleted' | 'untagged' {
   if (type !== 'node') return deleteShape(tx, type, id);
   const inRoad = waysOf(tx.ds, id).length > 0;
-  for (const p of tx.ds.parents(type, id)) {
-    if (inRoad && !isTransit(p)) continue;
-    const rest = p.members.filter(m => !(m.type === type && m.ref === id));
-    if (!rest.length && p.tags?.type === 'public_transport') tx.remove('relation', p.id); else tx.members(p.id, () => rest);
-  }
+  for (const p of tx.ds.parents(type, id)) if (!inRoad || isTransit(p)) takeOut(tx, p, type, id);
   if (inRoad) tx.tags(type, id, withoutStop); else tx.remove(type, id);
   return inRoad ? 'untagged' : 'deleted';
 }
@@ -43,10 +45,7 @@ export const shapeNodes = (ds: Dataset, type: Kind, id: number) => (type === 'no
 function deleteShape(tx: Tx, type: 'way' | 'relation', id: number): 'deleted' | 'untagged' {
   const { ds } = tx, parents = ds.parents(type, id), ways = shapeWays(ds, type, id);
   const stays = isMore(ds.get(keyOf(type, id))?.tags) || parents.some(p => !isTransit(p));
-  for (const p of parents.filter(isTransit)) {
-    const rest = p.members.filter(m => !(m.type === type && m.ref === id));
-    if (!rest.length && p.tags?.type === 'public_transport') tx.remove('relation', p.id); else tx.members(p.id, () => rest);
-  }
+  for (const p of parents.filter(isTransit)) takeOut(tx, p, type, id);
   if (stays) { tx.tags(type, id, withoutStop); return 'untagged'; }
   const corners = shapeNodes(ds, type, id);
   tx.remove(type, id);

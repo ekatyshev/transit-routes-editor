@@ -8,7 +8,7 @@ Open it: **https://ekatyshev.github.io/tredi/**, or try the [sample town](https:
 How to use it is in the [user manual](docs/manual/README.md).
 
 It is an early version. Routes that do not follow PTv2 open too: problems are shown and do not stop you from working. Changes to the real map can be
-downloaded and uploaded with JOSM; saving from the editor works on the practice server only for now.
+downloaded and uploaded with JOSM; saving from the editor works too, on the practice server and, with "OSM with saving" chosen, on the real map.
 
 ## Try it safely
 

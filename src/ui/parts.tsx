@@ -1,3 +1,4 @@
+import { plural } from '../model/words';
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { App } from '../app';
 import { colorOf, modeOf } from '../model/modes';
@@ -61,4 +62,4 @@ export const INFO = icon('M17.500 10a7.500 7.500 0 1 1-15 0 7.500 7.500 0 0 1 15
 export const Sign = ({ of }: { of: 'info' | 'maybe' | 'error' }) => <span className={'sign of-' + of} aria-hidden="true">{of === 'info' ? INFO : of === 'maybe' ? MAYBE : WRONG}</span>;
 /** Something that stays true until it is dealt with, inside a window. */
 export const Alert = ({ of, children }: { of: 'info' | 'maybe' | 'error'; children: ReactNode }) => <div className={'note alert' + (of === 'error' ? ' bad' : of === 'maybe' ? ' warn' : '')}><Sign of={of} /><div>{children}</div></div>;
-export const count = (n: number, one: string, many = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+export const count = (n: number, one: string, many = one + 's') => `${n.toLocaleString()} ${plural(n, one, many)}`;

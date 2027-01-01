@@ -1,3 +1,4 @@
+import { counted } from './words';
 import type { Dataset, Tx } from '../osm/dataset';
 import { keyOf, type OsmElement, type OsmRelation, type Tags } from '../osm/types';
 import { autoName, createMaster, isEmptyLine, isLine, masterOf } from './create';
@@ -37,7 +38,6 @@ export function apiBlockers(el: OsmElement): string[] {
 }
 
 const setTag = (r: OsmRelation, fn: (t: Tags) => void) => (tx: Tx) => tx.tags('relation', r.id, t => { fn(t); return t; });
-const plural = (n: number, s: string) => `${n} ${s}${n === 1 ? '' : 's'}`;
 
 export function validateRoute(ds: Dataset, r: OsmRelation): Issue[] {
   const out: Issue[] = [], t = r.tags ?? {}, schema = guessSchema(ds, r), mode = modeOf(t);
@@ -49,7 +49,7 @@ export function validateRoute(ds: Dataset, r: OsmRelation): Issue[] {
 
   // Members
   const gone = at(i => ds.isDeleted(keyOf(r.members[i].type, r.members[i].ref)));
-  if (gone.length) out.push({ code: 'deleted', severity: 'problem', title: `${plural(gone.length, 'member')} no longer in OSM`, members: gone, fix: { label: 'Remove them', run: tx => tx.members(r.id, ms => ms.filter((_, i) => !gone.includes(i))) } });
+  if (gone.length) out.push({ code: 'deleted', severity: 'problem', title: `${counted(gone.length, 'member')} no longer in OSM`, members: gone, fix: { label: 'Remove them', run: tx => tx.members(r.id, ms => ms.filter((_, i) => !gone.includes(i))) } });
 
   const legs = traceRoute(ds, r), known = legs.filter(l => !l.missing);
   if (schema === 'v1') {
@@ -59,28 +59,28 @@ export function validateRoute(ds: Dataset, r: OsmRelation): Issue[] {
     if (gaps.length) {
       const repair = repairOrder(ds, r);
       out.push({
-        code: 'gaps', severity: 'problem', title: plural(gaps.length, 'gap') + ' in the path', members: gaps.map(l => l.index),
+        code: 'gaps', severity: 'problem', title: counted(gaps.length, 'gap') + ' in the path', members: gaps.map(l => l.index),
         detail: legs.some((l, i) => l.gapBefore && planTurn(ds, r, i)) ? 'The route turns off partway along a road, so the road has to be split there.' : undefined,
         ...(repair && { bulk: repair.complete, fix: { label: repair.label, run: tx => tx.members(r.id, ms => stopsFirst(ds, ms, repair.ways)) } }),
       });
     }
     const wrong = known.filter(l => { const o = onewayFor(ds.way(l.way)?.tags, mode.rail); return o !== 0 && o !== l.dir; });
-    if (wrong.length) out.push({ code: 'oneway', severity: 'maybe', title: `${plural(wrong.length, 'way')} travelled against one-way`, members: wrong.map(l => l.index) });
+    if (wrong.length) out.push({ code: 'oneway', severity: 'maybe', title: `${counted(wrong.length, 'way')} travelled against one-way`, members: wrong.map(l => l.index) });
 
     const firstPath = cls.indexOf('path'), late = at(i => firstPath >= 0 && i > firstPath && (cls[i] === 'stop' || cls[i] === 'platform'));
-    if (late.length) out.push({ code: 'order', severity: 'maybe', bulk: true, title: `${plural(late.length, 'stop')} listed after the ways`, members: late, fix: { label: 'Move stops to the top', run: tx => tx.members(r.id, ms => stopsFirst(ds, ms)) } });
+    if (late.length) out.push({ code: 'order', severity: 'maybe', bulk: true, title: `${counted(late.length, 'stop')} listed after the ways`, members: late, fix: { label: 'Move stops to the top', run: tx => tx.members(r.id, ms => stopsFirst(ds, ms)) } });
 
     const roles = at(i => cls[i] !== 'other' && !!ds.get(keyOf(r.members[i].type, r.members[i].ref)) && canonicalRole(ds, r.members[i]) !== r.members[i].role);
-    if (roles.length) out.push({ code: 'roles', severity: 'maybe', bulk: schema === 'v2', title: `${plural(roles.length, 'member')} with an unusual role`, members: roles, fix: { label: 'Set standard roles', run: tx => tx.members(r.id, ms => ms.map((m, i) => (roles.includes(i) ? { ...m, role: canonicalRole(ds, m) } : m))) } });
+    if (roles.length) out.push({ code: 'roles', severity: 'maybe', bulk: schema === 'v2', title: `${counted(roles.length, 'member')} with an unusual role`, members: roles, fix: { label: 'Set standard roles', run: tx => tx.members(r.id, ms => ms.map((m, i) => (roles.includes(i) ? { ...m, role: canonicalRole(ds, m) } : m))) } });
 
     if (known.length && !countGaps(legs) && known.length === legs.length) {
       const stops = servedStops(ds, r), line = traceLine(ds, legs), pos = stopPositions(line, stops);
       const far = pos.flatMap((p, i) => (stops[i].at && p.along === null ? [i] : []));
-      if (far.length) out.push({ code: 'far', severity: 'maybe', title: `${plural(far.length, 'stop')} away from the path`, detail: far.slice(0, 3).map(i => `${stops[i].name || 'Unnamed stop'}, ${Math.round(pos[i].d)} m`).join('; '), members: far.map(i => stops[i].entries[0].index) });
+      if (far.length) out.push({ code: 'far', severity: 'maybe', title: `${counted(far.length, 'stop')} away from the path`, detail: far.slice(0, 3).map(i => `${stops[i].name || 'Unnamed stop'}, ${Math.round(pos[i].d)} m`).join('; '), members: far.map(i => stops[i].entries[0].index) });
       const jumbled = pos.flatMap((p, i) => (!p.inOrder ? [i] : []));
       if (jumbled.length) {
         const order = stops.map((s, i) => ({ s, along: pos[i].along ?? (i ? pos[i - 1].along : 0) ?? 0 })).sort((a, b) => a.along - b.along);
-        out.push({ code: 'jumbled', severity: 'problem', title: `${plural(jumbled.length, 'stop')} out of order`, members: jumbled.map(i => stops[i].entries[0].index), detail: jumbled.slice(0, 3).map(i => stops[i].name || 'Unnamed stop').join('; '),
+        out.push({ code: 'jumbled', severity: 'problem', title: `${counted(jumbled.length, 'stop')} out of order`, members: jumbled.map(i => stops[i].entries[0].index), detail: jumbled.slice(0, 3).map(i => stops[i].name || 'Unnamed stop').join('; '),
           fix: { label: 'Order along the path', run: tx => tx.members(r.id, ms => { const o = order.flatMap(x => x.s.entries.map(e => ms[e.index])), rest = ms.filter(m => !o.includes(m)); return stopsFirst(ds, [...o, ...rest]); }) } });
       }
     }
