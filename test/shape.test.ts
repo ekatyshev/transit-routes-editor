@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
+import { connect, rounded, type Px } from '../src/model/curve';
 import { loopCuts, piecesOf, splitWay, undoSplits } from '../src/model/split';
-import { cornerOf, joinLines, legWhole, shiftOf, traceRoute } from '../src/model/trace';
+import { joinLines, legWhole, shiftOf, traceRoute } from '../src/model/trace';
 import type { LonLat } from '../src/osm/types';
 import { N, Rel, W, ways, world } from './helpers';
 
@@ -25,11 +26,31 @@ it('joins roads to one line, which ends where it turns back', () => {
   expect(joinLines([c([0, 0], [1, 0]), c([2, 0], [3, 0])], same)).toHaveLength(2);
   expect(joinLines([c([0, 0], [1, 0]), c([1, 0], [1, 1])], () => false)).toHaveLength(2);
 });
-it('finds where two lines beside the road meet at a corner', () => {
-  // East and then south, which is a turn to the right: 3 and 8 pixels to the right of it.
-  expect(cornerOf({ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, 3, 8)!.map(Math.round)).toEqual([-8, 3]);
-  expect(cornerOf({ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: -100 }, 3, 8)!.map(Math.round)).toEqual([8, -3]);
-  expect(cornerOf({ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 200, y: 5 }, 3, 8)).toBeNull();
+/** The widest turn between two pieces of a curve, in degrees, and how far its points are from a place. */
+const sharpest = (c: Px[]) => Math.max(...c.slice(2).map((p, i) => { const h = (a: Px, b: Px) => Math.atan2(b.y - a.y, b.x - a.x), d = Math.abs(h(c[i], c[i + 1]) - h(c[i + 1], p)) * 180 / Math.PI; return Math.min(d, 360 - d); }));
+const P = (...c: [number, number][]) => c.map(([x, y]) => ({ x, y })), near = (p: Px, x: number, y: number) => expect(Math.hypot(p.x - x, p.y - y)).toBeLessThan(0.01);
+it('rounds the corners of the line, with the same curve on both sides of the road', () => {
+  const c = P([0, 0], [100, 0], [100, 100]); // east and then south, a turn to the right
+  for (const off of [4, -4]) { const out = rounded({ c, off }, 8); expect(sharpest(out)).toBeLessThan(15); expect(out[0]).toEqual(c[0]); expect(out.at(-1)).toEqual(c[2]); }
+  // On the inside the road itself turns with the radius of the line and its distance.
+  near(rounded({ c, off: 4 }, 8)[1], 88, 0); near(rounded({ c, off: -4 }, 8)[1], 96, 0);
+  // Smaller where a piece is short, and none on the inside where it would cross itself.
+  near(rounded({ c: P([0, 0], [100, 0], [100, 6]), off: 4 }, 8)[1], 94, 0);
+  expect(rounded({ c: P([0, 0], [100, 0], [100, 3]), off: 4 }, 8)).toHaveLength(3);
+});
+it('connects the line where the route turns back, around the end of the road', () => {
+  const c = connect({ c: P([0, 0], [100, 0]), off: 5 }, { c: P([100, 0], [0, 0]), off: 5 }, 8)!;
+  near(c[0], 100, 5); near(c.at(-1)!, 100, -5); expect(Math.max(...c.map(p => p.x))).toBeCloseTo(105, 0); expect(sharpest(c)).toBeLessThan(20);
+  const l = connect({ c: P([0, 0], [100, 0]), off: -5 }, { c: P([100, 0], [0, 0]), off: -5 }, 8)!;
+  near(l[0], 100, -5); near(l.at(-1)!, 100, 5); expect(Math.max(...l.map(p => p.x))).toBeCloseTo(105, 0);
+});
+it('leads from one distance to the other, at a corner and straight on', () => {
+  for (const to of [[100, 100], [100, -100], [200, 5]] as [number, number][]) {
+    const a = { c: P([0, 0], [100, 0]), off: 3 }, b = { c: P([100, 0], to), off: 8 }, c = connect(a, b, 8)!;
+    const u = { x: 1, y: 0 }, d = Math.hypot(to[0] - 100, to[1]), v = { x: (to[0] - 100) / d, y: to[1] / d };
+    // It begins and ends on the two lines beside the road.
+    near(c[0], a.c[1].x - u.y * 3, a.c[1].y + u.x * 3); near(c.at(-1)!, b.c[0].x - v.y * 8, b.c[0].y + v.x * 8); expect(sharpest(c)).toBeLessThan(35);
+  }
 });
 it('keeps a loop that was split by hand in two until a route has made use of it', () => {
   const d = round('w1 w100'), origin = d.way(100)!; // the route ends on the loop, so both parts stay in it

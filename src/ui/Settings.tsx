@@ -37,7 +37,7 @@ function General({ app, s, set }: { app: App; s: Settings; set: Set }) {
       ...(able ? [{ value: 'save', label: 'OSM with saving', detail: 'The real map. Changes are saved to it' }] : []),
     ]} /></Field>
     {mode === 'save' && <Alert of="maybe">Your changes go to the real map, which everyone uses. Save only what you know to be true on the ground. You need to log in before you can edit.</Alert>}
-    {canSave(s) && <><Field id="cid" label="OAuth client ID for this server"><input id="cid" value={s.clientId[s.server]} onChange={e => set({ ...s, clientId: { ...s.clientId, [s.server]: e.target.value.trim() } })} /></Field>
+    {canSave(s) && !app.hasOwnId(s.server) && <><Field id="cid" label="OAuth client ID for this server"><input id="cid" value={s.clientId[s.server]} onChange={e => set({ ...s, clientId: { ...s.clientId, [s.server]: e.target.value.trim() } })} /></Field>
     <p><small>Register an application at <a href={`${web}/oauth2/applications/new`} target="_blank" rel="noreferrer">{web.replace('https://', '')}</a> with redirect address <code>{redirectUri()}</code>, the permissions “Read user preferences” and “Modify the map”, and “Confidential application” unticked. Without it you can still edit and download the change file.</small></p></>}
     <Field id="ovp" label="Overpass servers, tried in order"><textarea id="ovp" rows={3} value={s.overpass.join('\n')} onChange={e => set({ ...s, overpass: e.target.value.split('\n') })} /></Field>
     <p><button className="link" onClick={() => set({ ...s, overpass: DEFAULT_OVERPASS })}>Use the default servers</button></p>

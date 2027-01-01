@@ -5,7 +5,7 @@ Open them with the gear at the top right. Changes count once you press **Save se
 ## General
 
 - **Server**: the real map or the practice server, see [first steps](first-steps.md#choose-where-the-data-comes-from).
-- **OAuth client ID for this server**: shown for servers you can save to. It is needed only if you run your own copy of TREdi.
+- **OAuth client ID for this server**: shown only in a copy of TREdi that has no ID of its own for the chosen server. The text below the field says how to get one.
 - **Overpass servers, tried in order**: the servers that are asked for routes. **Use the default servers** puts the usual ones back.
 
 The sample town works without a server, so these are not there.

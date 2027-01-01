@@ -216,14 +216,16 @@ export class App {
   private issues = new Map<number, { rev: string; geo: number; r: OsmRelation; els: unknown[]; list: Issue[] }>();
   private unjudged = new Set<number>();
   private judging = 0;
+  /** The site has an ID of its own for this server, so nobody has to enter one. */
+  hasOwnId(server: Settings['server']) { return !!defaults().clientId[server]; }
   private toastId = 0;
   private lastChangeset: string | null = null;
 
   constructor(demo?: Backend, private link: Link = {}) {
     const saved = store.get<Partial<Settings>>('settings');
     const d = defaults().clientId, own = saved?.clientId;
-    // An ID left empty in Settings must not hide the one built into the site.
-    this.settings = { ...defaults(), ...saved, clientId: { live: own?.live || d.live, sandbox: own?.sandbox || d.sandbox } };
+    // The ID built into the site wins over one entered before: where there is one, Settings does not show the field.
+    this.settings = { ...defaults(), ...saved, clientId: { live: d.live || own?.live || '', sandbox: d.sandbox || own?.sandbox || '' } };
     if (!demo && link.server && link.server !== this.settings.server) {
       this.settings.server = link.server; store.set('settings', this.settings);
       setTimeout(() => this.say(`This link is for ${link.server === 'sandbox' ? 'the practice server' : 'OpenStreetMap'}, so the editor was switched to it. The server can be changed in Settings`));

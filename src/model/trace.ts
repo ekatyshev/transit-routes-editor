@@ -192,13 +192,3 @@ export function joinLines<T extends { c: LonLat[] }>(list: T[], same: (a: T, b: 
   }
   return out.filter(x => x.c.length > 1);
 }
-type Px = { x: number; y: number };
-/**
- * Two lines drawn a and b pixels to the right of a road that turns at p, where the second starts because the distance changes.
- * How far the first has to go on, and the second to start later, for them to meet in a corner. Null where the road goes nearly straight on or turns back.
- */
-export function cornerOf(from: Px, p: Px, to: Px, a: number, b: number): [number, number] | null {
-  const unit = (q: Px, r: Px) => { const d = Math.hypot(r.x - q.x, r.y - q.y) || 1; return { x: (r.x - q.x) / d, y: (r.y - q.y) / d }; };
-  const u = unit(from, p), v = unit(p, to), sin = u.x * v.y - u.y * v.x, cos = u.x * v.x + u.y * v.y; // y points down, so a turn to the right is positive
-  return Math.abs(sin) < 0.4 ? null : [(a * cos - b) / sin, (a - b * cos) / sin];
-}

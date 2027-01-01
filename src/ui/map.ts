@@ -5,7 +5,8 @@ import { BY_ITSELF, type App } from '../app';
 import { classify, servedStops, wayCoords } from '../model/members';
 import { lineColorOf, modeOf, NEUTRAL_LINE } from '../model/modes';
 import { RAIL_FOR, wayCost } from '../model/router';
-import { cornerOf, joinLines, legCoords, legWhole, shiftOf, traceRoute, type Leg } from '../model/trace';
+import { connect, rounded, type Px } from '../model/curve';
+import { joinLines, legCoords, legWhole, shiftOf, traceRoute, type Leg } from '../model/trace';
 import { keyOf, type BBox, type LonLat, type OsmRelation, type OsmWay } from '../osm/types';
 import { label } from './lang';
 import type { Layer } from '../model/layers';
@@ -35,6 +36,8 @@ const QUIET = { 'raster-saturation': -0.75, 'raster-opacity': 0.75 };
 const BESIDE = [[11, 0], [12, 3.3], [14, 4.1], [18, 7]];
 const beside = (z: number) => { const i = BESIDE.findIndex(([at]) => z < at); if (i < 1) return BESIDE.at(i && -1)![1]; const [a, x] = BESIDE[i - 1], [b, y] = BESIDE[i]; return x + ((y - x) * (z - a)) / (b - a); };
 const byZoom = (a: number, b: number): any => ['interpolate', ['linear'], ['zoom'], 10, a, 17, b];
+
+interface Drawn { c: LonLat[]; off: number; color: string; run: number }
 
 export class MapView {
   map: maplibregl.Map;
@@ -95,7 +98,7 @@ export class MapView {
 
   private setup(onPick: (p: Pick) => void) {
     const m = this.map;
-    for (const s of ['base', 'area', 'wanted', 'me', 'routes', 'use', 'hover', 'roads', 'range', 'old', 'flow', 'sel', 'gaps', 'stops', 'selstops', 'offer', 'offerpts', 'drive', 'drivepts', 'drivekeys', 'splitpts']) m.addSource(s, { type: 'geojson', data: fc() });
+    for (const s of ['base', 'area', 'wanted', 'me', 'routes', 'use', 'hover', 'roads', 'range', 'old', 'flow', 'sel', 'gaps', 'stops', 'selstops', 'offer', 'offerpts', 'drive', 'drivepts', 'drivekeys', 'splitpts']) m.addSource(s, { type: 'geojson', data: fc(), ...(s === 'flow' && { tolerance: 0 }) }); // small curves would be simplified away
     const L = (id: string, source: string, type: string, paint: any, layout: any = {}, filter?: any) => m.addLayer({ id, source, type, paint, layout: { ...(type === 'line' ? { 'line-cap': 'round', 'line-join': 'round' } : {}), ...layout }, ...(filter && { filter }) } as any);
     L('base-case', 'base', 'line', { 'line-color': token('--map-street-edge'), 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 2, 18, ['*', 22, ['get', 'w']]] });
     L('base-line', 'base', 'line', { 'line-color': token('--map-street'), 'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 12, 1, 18, ['*', 18, ['get', 'w']]] });
@@ -216,6 +219,7 @@ export class MapView {
       const t = this.app.tool, hit = near(e.point, t === 'drive' ? ['drive-keys', 'drive-pts', ...(this.free ? ['old', 'roads', 'selstops', 'selstops-n', 'stops'] : [])] : t === 'pick' ? ['stops', 'roads'] : t === 'newstop' ? [] : t === 'split' ? ['splitpts'] : t === 'loop' ? ['splitpts', 'drive-keys', 'drive-near'] : ['selstops', 'selstops-n', 'stops', ...(t === 'none' ? ['routes', 'roads', 'sel'] : [])], 4);
       m.getCanvas().style.cursor = t === 'newstop' ? 'crosshair' : hit.length ? 'pointer' : '';
     });
+    m.on('zoom', () => { if (Math.abs(m.getZoom() - this.route.zoom) > 0.3 && this.route.flow.length) this.drawLine(); });
     m.on('movestart', () => { this.app.moving = true; });
     m.on('moveend', () => { this.app.moving = false; if (!this.demo) this.app.leaveLayer(); this.app.fetchHere(); this.app.emit(); this.app.loadForTool(); });
     if (!this.demo) this.app.leaveLayer();
@@ -282,8 +286,9 @@ export class MapView {
       this.put('stops', !wantStops ? [] : app.stopNodes().map(n => point([n.lon, n.lat], { type: 'node', ref: n.id, platform: n.tags!.public_transport !== 'stop_position' })));
     }
     const ask = app.dialog?.kind === 'split' ? app.dialog.roads : [];
-    const k2 = `${ds.rev}|${app.selected}|${app.member}|${[...app.chosen]}|${app.leftHand}|${app.picked?.type}${app.picked?.id}|${app.splitting}|${ask.map(r => r.way)}|${app.drive?.laid.at(-1)?.stand.node}|${app.rest?.id}|${app.onLine ? app.line?.members.map(m => m.ref) : ''}|${this.bends ? m.getZoom().toFixed(1) : ''}`;
+    const k2 = `${ds.rev}|${app.selected}|${app.member}|${[...app.chosen]}|${app.leftHand}|${app.picked?.type}${app.picked?.id}|${app.splitting}|${ask.map(r => r.way)}|${app.drive?.laid.at(-1)?.stand.node}|${app.rest?.id}|${app.onLine ? app.line?.members.map(m => m.ref) : ''}`;
     if (k2 !== this.last.sel) { this.last.sel = k2; this.renderSelected(); }
+    else if (Math.abs(m.getZoom() - this.route.zoom) > 0.02) this.drawLine();
     this.renderDrive();
     const o = app.offer;
     if (o !== this.last.offer || app.offerOff !== this.last.offerOff) {
@@ -366,22 +371,21 @@ export class MapView {
     if (!this.map.hasImage(id)) this.map.addImage(id, arrowMark(color, plain), { pixelRatio: MARK });
     return id;
   }
-  /** Whether the open route changes its distance from the road at a corner. How far that is on the ground depends on the zoom. */
-  private bends = false;
-  /** At such a corner the two lines would stick out over each other. They are made to end where they meet. */
-  private meet(lines: { c: LonLat[]; off: number; color: string }[]) {
-    const m = this.map, k = beside(m.getZoom());
-    this.bends = false;
-    lines.forEach((b, i) => {
-      const a = lines[i - 1], p = b.c[0], e = a?.c.at(-1);
-      if (!e || a.off === b.off || a.color !== b.color || e[0] !== p[0] || e[1] !== p[1]) return;
-      const from = m.project(a.c.at(-2)!), at = m.project(p), to = m.project(b.c[1]), x = cornerOf(from, at, to, a.off * k, b.off * k);
-      if (!x) return;
-      this.bends = true;
-      const dist = (q: { x: number; y: number }) => Math.hypot(q.x - at.x, q.y - at.y), go = (q: { x: number; y: number }, px: number): LonLat => { const d = px / dist(q), l = m.unproject([at.x + (q.x - at.x) * d, at.y + (q.y - at.y) * d]); return [l.lng, l.lat]; };
-      if (-x[0] >= dist(from) || x[1] >= dist(to)) return; // too short for that
-      a.c[a.c.length - 1] = go(from, -x[0]); b.c[0] = go(to, x[1]);
+  /** The line of the open route: what is only shown, and the way it goes. Stretches of one `run` follow each other without a gap. */
+  private route: { plain: Drawn[]; flow: Drawn[]; zoom: number } = { plain: [], flow: [], zoom: -1 };
+  /** Curves and the distance from the road are as large on the screen at every zoom, so the line is worked out again when that has changed. */
+  private drawLine() {
+    const m = this.map, zoom = m.getZoom(), k = beside(zoom), width = 5 + (5 * Math.max(0, Math.min(7, zoom - 10))) / 7, { plain, flow } = this.route;
+    this.route.zoom = zoom;
+    const px = (l: Drawn) => ({ ...l, off: l.off * k, c: l.c.map(p => m.project(p) as Px) }), back = (c: Px[]) => c.map((p): LonLat => { const l = m.unproject([p.x, p.y]); return [l.lng, l.lat]; });
+    const list = flow.map(px), look = (color: string) => ({ color, arrow: this.arrow(color), plain: this.arrow(color, true) }), joints: any[] = [];
+    list.forEach((b, i) => {
+      const a = list[i - 1], p = a?.c.at(-1);
+      if (!a || a.run !== b.run || k < 0.5 || p!.x !== b.c[0].x || p!.y !== b.c[0].y) return;
+      const c = connect(a, b, width);
+      if (c) joints.push(line(back(c), { off: 0, ...look(b.color) }));
     });
+    this.put('flow', [...plain.map(l => line(back(rounded(px(l), width)), { off: l.off, color: l.color })), ...list.map((l, i) => line(back(rounded(l, width)), { off: flow[i].off, ...look(l.color) })), ...joints]);
   }
   private renderSelected() {
     const { app } = this, ds = app.ds, r = app.route;
@@ -390,6 +394,7 @@ export class MapView {
     const p = app.picked, pickedRoad = p?.type === 'way' && wayCoords(ds, p.id).length > 1 ? [line(wayCoords(ds, p.id), {})] : [];
     const pickedStop = p && p.type !== 'way' ? [point(p.at, { mark: this.mark('', NEUTRAL_LINE, true), color: NEUTRAL_LINE, over: 2e6, index: -1, type: p.type, ref: p.id, active: true })] : [];
     if (!r) {
+      this.route = { plain: [], flow: [], zoom: -1 };
       for (const s of ['old', 'sel', 'flow', 'gaps', 'selstops', 'range']) this.put(s, []);
       const cut = app.splitting !== null ? wayCoords(ds, app.splitting) : [];
       if (cut.length > 1) this.put('range', [line(cut, {})]);
@@ -404,27 +409,29 @@ export class MapView {
     });
     // While roads are being laid, what the last one has beyond the end of the step is drawn faintly.
     const stand = app.drive?.laid.at(-1)?.stand, end = legs.at(-1), seat = stand && end && !end.missing ? seatOf(ds, r, stand) : null;
+    // Roads of one run follow each other. Another route, a gap or a road that is left out begins a new one.
+    let run = 0, last = '';
+    const runOf = (of: number, i: number, l: Leg) => { if (l.gapBefore || last !== `${of}|${i - 1}`) run++; last = `${of}|${i}`; return run; };
     const offOf = (l: Leg) => side * (0.8 + shiftOf(ds, l) * 1.6);
-    const lines = legs.filter(l => !l.missing).flatMap((l): { c: LonLat[]; all: LonLat[]; off: number; faint?: boolean; p: object }[] => {
-      const off = offOf(l), p = { way: l.way, index: l.index }, at = l === end && seat ? l.nodes.lastIndexOf(stand!.node) : -1;
-      if (at < 1 || at > l.nodes.length - 2) return [{ c: legCoords(ds, l), all: legWhole(ds, l), off, p }];
+    const lines = legs.filter(l => !l.missing).flatMap((l): { c: LonLat[]; all: LonLat[]; off: number; faint?: boolean; run: number; p: object }[] => {
+      const run = runOf(r.id, legs.indexOf(l), l), off = offOf(l), p = { way: l.way, index: l.index }, at = l === end && seat ? l.nodes.lastIndexOf(stand!.node) : -1;
+      if (at < 1 || at > l.nodes.length - 2) return [{ c: legCoords(ds, l), all: legWhole(ds, l), off, run, p }];
       const c = (n: number[]) => n.map(i => ds.coord(i)).filter(Boolean) as LonLat[];
       const parts = [l.nodes.slice(at), l.nodes.slice(0, at + 1)], [rest, done] = (l.dir === seat!.dir ? parts : parts.reverse()).map(c); // a single road is read the same way whichever end it is entered from
-      return [{ c: rest, all: rest, off, p, faint: true }, { c: done, all: done, off, p }];
+      return [{ c: rest, all: rest, off, run, p, faint: true }, { c: done, all: done, off, run, p }];
     });
     // With the whole line chosen all its variants are drawn alike, each on its own side of the road. What several share is drawn once.
     const key = (l: Leg) => `${l.way}|${l.nodes[0]}|${l.nodes.at(-1)}|${l.dir}|${shiftOf(ds, l)}`;
     const drawn = new Set(legs.map(key)), rest = !app.onLine ? [] : (app.line?.members ?? []).flatMap(m => {
       const v = m.type === 'relation' && m.ref !== r.id ? ds.relation(m.ref) : undefined;
-      return v ? traceRoute(ds, v).flatMap(l => { const k = key(l); if (l.missing || drawn.has(k)) return []; drawn.add(k); return [{ c: legCoords(ds, l), all: legWhole(ds, l), off: offOf(l), color: lineColorOf(v.tags) }]; }) : [];
+      return v ? traceRoute(ds, v).flatMap((l, i) => { const k = key(l); if (l.missing || drawn.has(k)) return []; drawn.add(k); return [{ c: legCoords(ds, l), all: legWhole(ds, l), off: offOf(l), run: runOf(v.id, i, l), color: lineColorOf(v.tags) }]; }) : [];
     });
     this.put('sel', lines.map(l => line(l.all, { ...l.p, off: l.off })));
     // First what the route has but does not drive: the rest of a loop, or of the road being laid. It gets no arrows. Then the way it goes.
     const own = lines.map(l => ({ ...l, color: l.faint ? mix(color) : color })), every = [...rest.map(l => ({ ...l, faint: false })), ...own];
-    const plain = every.filter(l => l.faint || l.all.length > l.c.length).map(l => line(l.all, { off: l.off, color: l.color }));
-    const flow = joinLines(every.filter(l => !l.faint).map(({ c, off, color }) => ({ c, off, color })), (a, b) => a.off === b.off && a.color === b.color);
-    this.meet(flow);
-    this.put('flow', [...plain, ...flow.map(f => line(f.c, { off: f.off, color: f.color, arrow: this.arrow(f.color), plain: this.arrow(f.color, true) }))]);
+    const plain = every.filter(l => l.faint || l.all.length > l.c.length).map(l => ({ c: l.all, off: l.off, color: l.color, run: l.run }));
+    const flow = joinLines(every.filter(l => !l.faint).map(({ c, off, color, run }) => ({ c, off, color, run })), (a, b) => a.off === b.off && a.run === b.run);
+    this.route = { plain, flow, zoom: -1 }; this.drawLine();
     this.put('old', app.oldRoads().filter(l => !l.missing).map(l => line(legWhole(ds, l), { way: l.way, color: mix(color), off: offOf(l) })));
     this.put('gaps', gaps);
     const cutting = app.splitting === null ? [] : (app.loop?.arcs ? [...new Set([...app.loop.arcs.values()].flatMap(es => es.map(e => e.way)))] : [app.splitting]).map(w => wayCoords(ds, w)).filter(c => c.length > 1).map(c => line(c, {}));
