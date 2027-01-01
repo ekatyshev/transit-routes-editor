@@ -32,17 +32,17 @@ try {
     const find = async t => { await p.getByLabel('Filter routes').fill(t); return p.locator('.rows .item').count(); };
     assert.equal(await find('m8'), 1); assert.equal(await find('weaver'), 1); assert.equal(await find('island vans'), 0);
     for (const id of await st(() => app.listed.filter(i => String(i).length > 2))) assert.equal(await find(String(id)), 0);
-    await p.getByLabel('Filter routes').fill(''); const types = p.getByRole('button', { name: 'Filters' }); await types.click(); await p.getByLabel('Only with problems').check(); assert.match(await types.getAttribute('data-tip'), /only with problems/);
+    await p.getByLabel('Filter routes').fill(''); const types = p.getByRole('button', { name: 'Filters', exact: true }); await types.click(); await p.getByLabel('Only with problems').check(); assert.match(await types.getAttribute('data-tip'), /only with problems/);
     assert.ok(await p.locator('.rows .item').count() < await st(() => app.listed.length)); await p.getByLabel('Only with problems').uncheck(); await p.keyboard.press('Escape'); assert.equal(await p.locator('.modes').count(), 0);
   });
   await step('offers the route types found here, with icons', async () => {
     const want = await st(() => [...new Set(app.listed.map(i => app.ds.relation(i).tags.route))].sort()); assert.ok(want.length >= 3 && want.length < 13);
-    await p.getByRole('button', { name: 'Filters' }).click(); const chips = p.locator('.modes label:has(.kind)'); assert.equal(await chips.count(), want.length); assert.equal(await p.locator('.modes .mode-icon').count(), want.length); await shot('1d-types');
+    await p.getByRole('button', { name: 'Filters', exact: true }).click(); const chips = p.locator('.modes label:has(.kind)'); assert.equal(await chips.count(), want.length); assert.equal(await p.locator('.modes .mode-icon').count(), want.length); await shot('1d-types');
     await chips.filter({ hasText: 'Tram' }).click(); assert.equal(await p.locator('.rows [data-mode=tram]').count(), 0); assert.equal(await chips.count(), want.length);
     // A type that is off stays on offer after reading an area again, and its routes are drawn once it is on.
     await p.evaluate(() => app.loadView()); await idle(); assert.equal(await chips.count(), want.length); assert.equal(await p.locator('.rows [data-mode=tram]').count(), 0);
     await chips.filter({ hasText: 'Tram' }).click(); await idle(); assert.equal(await p.locator('.rows [data-mode=tram]').count(), 1);
-    assert.ok(await st(() => { const r = app.routes().find(r => r.tags.route === 'tram'); return r.members.every(m => app.ds.get(m.type[0] + m.ref)); })); await p.getByRole('button', { name: 'Filters' }).click();
+    assert.ok(await st(() => { const r = app.routes().find(r => r.tags.route === 'tram'); return r.members.every(m => app.ds.get(m.type[0] + m.ref)); })); await p.getByRole('button', { name: 'Filters', exact: true }).click();
   });
   await step('shows the variants of a line on the right', async () => {
     await row('Bus 2').click(); await idle(); const v = p.locator('.panel nav .item:not(.whole)'); assert.equal(await v.count(), 2); assert.equal(await p.locator('.panel nav .item.on').count(), 1);
@@ -563,7 +563,7 @@ const had = await st(() => app.drive.laid.length); await click(at); await p.wait
     await ask('none'); await q.getByText('No administrative area found').waitFor(); await ask('null'); await q.waitForFunction(() => app.areas[0]?.state === 'done' && !app.busy); assert.equal(await chips.count(), 1); assert.equal(await field.inputValue(), '');
     const size = Number(await chips.locator('.count').innerText()); assert.equal(size, await q.locator('.rows .item').count()); assert.ok(size > 2);
     await ask('two'); await q.locator('.found li').nth(1).click(); await q.waitForFunction(() => app.areas[1]?.state === 'done' && !app.busy); if (shots) await q.screenshot({ path: `${shots}/70-areas.png` });
-    await q.keyboard.press('Escape'); await q.getByRole('button', { name: 'Filters' }).click(); const boxes = q.locator('.modes input'); await boxes.nth(0).uncheck(); await boxes.nth(1).uncheck(); await q.waitForFunction(() => !document.querySelector('.rows .item')); if (shots) await q.screenshot({ path: `${shots}/71-filters.png` });
+    await q.keyboard.press('Escape'); await q.getByRole('button', { name: 'Filters', exact: true }).click(); const boxes = q.locator('.modes input'); await boxes.nth(0).uncheck(); await boxes.nth(1).uncheck(); await q.waitForFunction(() => !document.querySelector('.rows .item')); if (shots) await q.screenshot({ path: `${shots}/71-filters.png` });
     assert.equal(await chips.count(), 2); await q.getByRole('button', { name: 'Clear filters' }).click(); assert.equal(await q.locator('.rows .item').count(), size); assert.ok(await q.getByRole('button', { name: 'Clear filters' }).isDisabled()); await q.keyboard.press('Escape');
     await q.getByRole('button', { name: 'Remove Null Island' }).click(); assert.equal(await chips.count(), 1); await q.getByRole('button', { name: /^Remove Second/ }).click(); assert.equal(await chips.count(), 0); await q.waitForFunction(() => app.routes().length > 3); await q.close();
   });
