@@ -528,11 +528,13 @@ const had = await st(() => app.drive.laid.length); await click(at); await p.wait
     await start('Airport Road'); await reach(); assert.ok(await q.evaluate(() => !app.driveLoop().whole)); assert.equal(await ending(4, 65), 11); await q.close();
   });
   await step('applies tags when a field is left', async () => {
-    const q = await b.newPage({ viewport: { width: 1440, height: 900 } }); q.on('pageerror', e => errors.push(e.message)); await q.goto(url); await q.waitForFunction(() => window.app?.listed.length > 5 && !app.busy);
+    const q = await b.newPage({ viewport: { width: 1440, height: 900 } }); // What runs "at once" comes late here, as on a busy computer.
+    await q.addInitScript(() => { const real = window.setTimeout; window.setTimeout = (f, ms, ...a) => real(f, ms || 120, ...a); });
+    q.on('pageerror', e => errors.push(e.message)); await q.goto(url); await q.waitForFunction(() => window.app?.listed.length > 5 && !app.busy);
     await q.evaluate(() => app.open(app.listed.find(i => app.ds.relation(i).tags.ref === '7'), false, true)); await q.getByRole('tab', { name: 'Info' }).click(); await q.waitForFunction(() => !app.busy);
     const tag = k => q.evaluate(k => app.route.tags[k], k), field = k => q.locator('#tag-' + k), has = (k, v) => q.waitForFunction(([k, v]) => app.route.tags[k] === v, [k, v]), on = () => q.evaluate(() => document.activeElement.id), steps = () => q.evaluate(() => app.ds.past.length), was = await tag('from'), n = await steps();
     assert.equal(await q.locator('.tagedit').getByRole('button', { name: 'Apply' }).count(), 0);
-    await q.getByRole('button', { name: 'Add tag' }).click(); await q.keyboard.type('interval'); await field('from').click(); await field('from').fill('Harbour gate'); assert.equal(await tag('from'), was); await q.keyboard.press('Tab'); await has('from', 'Harbour gate'); assert.equal(await on(), 'tag-to'); assert.equal(await steps(), n + 1);
+    await q.getByRole('button', { name: 'Add tag' }).click(); await q.keyboard.type('interval'); await field('from').click(); await field('from').fill('Harbour gate'); await q.waitForTimeout(200); assert.equal(await tag('from'), was); await q.keyboard.press('Tab'); await has('from', 'Harbour gate'); assert.equal(await on(), 'tag-to'); assert.equal(await steps(), n + 1);
     // The tag that is not finished is still there, and gets its value now.
     const last = q.locator('.tagedit > div:not(.row,.main-tags)').last(); assert.equal(await last.getByLabel('Key').inputValue(), 'interval'); await last.getByLabel('Value of interval').fill('20'); await q.keyboard.press('Enter'); await has('interval', '20'); assert.equal(await steps(), n + 2);
     await last.getByLabel('Key').fill('from'); await q.keyboard.press('Tab'); await q.getByText('“from” is there already').waitFor(); assert.equal(await tag('interval'), '20'); assert.equal(await tag('from'), 'Harbour gate'); if (shots) await q.screenshot({ path: `${shots}/66-twice.png` });

@@ -315,9 +315,11 @@ export function TagEditor({ tags, lang, onSave, suggest, whole }: { whole?: bool
   }, []);
   const leave = () => {
     if (!down.current) return commit();
-    const go = () => latest.current();
-    window.addEventListener('click', go, { capture: true, once: true });
-    window.addEventListener('pointerup', () => setTimeout(() => { window.removeEventListener('click', go, true); go(); }), { once: true });
+    // Only once: after the click the next field may be in use already, and what is half typed there does not count yet.
+    let done = false;
+    const go = () => { window.removeEventListener('click', go, true); if (!done) { done = true; latest.current(); } };
+    window.addEventListener('click', go, true);
+    window.addEventListener('pointerup', () => setTimeout(go), { once: true });
   };
   // The map can open another route without taking the focus out of the field first.
   useEffect(() => () => latest.current(), []);
