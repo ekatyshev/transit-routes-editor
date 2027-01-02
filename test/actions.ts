@@ -22,7 +22,7 @@ export const ACTIONS: Record<string, string[]> = {
     'RouteList: Only with problems',
   ],
   'Clear filters': ['RouteList: Clear filters'],
-  'List or Compact': ['RouteList: View'],
+  'List or Compact': ['RouteList: app.setCompact()'],
   'Open a route or line': ['RouteItem: onOpen', 'RouteList: app.open()', 'RouteList: check() app.open() firstOf()'],
   'See the routes on a road or at a stop': ['Shell: app.pick()', 'Shell: app.touch()', 'Shell: app.setTool()'],
   'Back to all routes': [
@@ -49,6 +49,9 @@ export const ACTIONS: Record<string, string[]> = {
   'Hide possible issues': ['RoutePanel: Hide possible issues / Show …'],
   'Download missing members': ['RoutePanel: Download'],
   'Copy link': ['RouteItem: Copy link to …', 'Shell: Copy link'],
+  'Open on osm.org': ['RouteItem: page'],
+  'Open location': ['Shell: Open location', 'Shell: in …'],
+  'Go to the next place of a stop or way': ['RoutePanel: … of …', 'Shell: app.picks.includes()'],
   'Open in iD or JOSM': ['RoutePanel: Open in…', 'RoutePanel: Open the version saved in OSM…'],
   Background: [
     'map: () => app.set({ layersOpen: !app.layersOpen })',
@@ -60,7 +63,8 @@ export const ACTIONS: Record<string, string[]> = {
   'Language of names': ['Shell: Language of names', 'Shell: … no names here yet'],
   Edit: ['RoutePanel: …Edit', 'RouteItem: Edit …'],
   Done: ['RoutePanel: Done', 'Shell: app.setEditing()'],
-  Undo: ['Shell: Undo', 'Shell: app.undo()', 'Start: app.undo()'],
+  'Cancel editing': ['RoutePanel: Cancel', 'Dialogs: Keep editing', 'Dialogs: Discard changes'],
+  Undo: ['Shell: Undo #2', 'Shell: Undo', 'Shell: app.undo()', 'Start: app.undo()'],
   Redo: ['Shell: Redo', 'Shell: app.redo()', 'Start: app.redo()'],
   'Add a stop to the route': [],
   'Remove a stop or road on the map': ['Shell: app.touchOff()'],
@@ -95,6 +99,7 @@ export const ACTIONS: Record<string, string[]> = {
   'Show routes with the old path': ['Start: Show routes', 'Start: Dismiss #2'],
   'Fill along roads': ['RoutePanel: Split there / Fill along roads', 'RoutePanel: Fill first'],
   'Split there': [],
+  'Fix order…': ['RoutePanel: Fix order…', 'Dialogs: Use this order', 'Dialogs: Set() s.delete() s.add() setOut()'],
   'Build path from stops': ['RoutePanel: Build path from stops'],
   'Split a road': ['Shell: Split', 'RoutePanel: Split…', 'Shell: app.splitAt()'],
   'Split and continue': [
@@ -135,7 +140,7 @@ export const ACTIONS: Record<string, string[]> = {
   'Fix a problem': ['RoutePanel: app.fix()'],
   'Create new route': ['parts: Create new route'],
   'New route from here': ['Shell: New route from here'],
-  'Create route variant': ['RoutePanel: …Create route variant'],
+  'Create route variant': ['RoutePanel: Create route variant'],
   'Create the opposite direction': [
     'RoutePanel: Create the opposite direction',
     'keys: app.planOpposite()',
@@ -250,6 +255,7 @@ export const NOT_LISTED = [
   'Dialogs: Cancel #2',
   'Dialogs: Cancel #3',
   'Dialogs: Cancel #4',
+  'Dialogs: Cancel #5',
   'Dialogs: setTab() #2',
   'Manual: x.link',
   'Manual: follow()',
@@ -264,6 +270,7 @@ export const NOT_LISTED = [
   'Settings: `$web/oauth2/applications/new`',
   'Shell: Dismiss',
   'Shell: app.set()',
+  'Shell: close',
   'Shell: close() f()',
   'parts: Close',
 ];

@@ -27,7 +27,7 @@ More about it: [Finding routes](finding-routes.md).
 | **Search route by number or name** | Narrows the list. The cross clears it | Above the list | Always | `/` |
 | **Filters** | Shows only some places, types of transport or operators, or only routes with problems | Beside the search | Always. Places, types and operators are there once routes are loaded | `T` |
 | **Clear filters** | Shows everything again | **Filters** | A filter is on | |
-| **List** or **Compact** | Shows routes as rows, or only their badges | Above the list on the right | Always | |
+| **List** or **Compact** | Shows routes as rows, or only their badges | Two grey buttons above the list on the right | Always | |
 | Open a route or line | Shows it on the map and in the panel | A row or badge in the list, or a variant in the panel | Always | |
 | See the routes on a road or at a stop | Lists every route that uses it | Click it on the map | No route is being edited, unless you press the hotkey first. Zoomed out, only roads with routes | `N`, then click |
 | **Back to all routes** | Goes back to the list | Cross above the routes of a road or stop | The routes of a road or stop are listed | `Esc` |
@@ -49,6 +49,9 @@ More about it: [Looking at a route](looking-at-a-route.md).
 | **Hide possible issues** | Hides or shows the yellow issues | Under the problems in the panel | The route has possible issues | |
 | **Download** missing members | Reads the parts of the route that are missing | Panel of the route | A part could not be read | |
 | **Copy link** | Copies an address that opens this route, line, road or stop | Point at a row in the list or panel, or right-click the map | It is in OpenStreetMap already. Not in the sample town | |
+| **Open on osm.org** | Opens the page of the route, line, road or stop on OpenStreetMap, or on the practice server | Beside **Copy link**, and under it in the menu of a right click | It is in OpenStreetMap already. Not in the sample town | |
+| **Open location** | Opens the place in iD or JOSM, with the road or stop selected | Right-click the map | Not in the sample town. JOSM only with the real map | |
+| Go to the next place of a stop or way | Shows where else the route passes it | The grey badge beside its name, such as “1 of 2”, or click it on the map again | It is in the route more than once | |
 | Open in iD or JOSM | Opens the saved version in another editor | Arrow beside **Edit**, **Open in…**, or the **More** menu while editing | It is in OpenStreetMap already. Not in the sample town. JOSM only with the real map | |
 | **Background** | Shows aerial photos or another map under the routes | Layers button at the bottom right of the map | Not in the sample town | |
 | Switch between the map and imagery | Goes to the background used last, and back | Only the hotkey | Not in the sample town | `I` |
@@ -62,6 +65,7 @@ More about it: [Editing stops, roads and tags](editing.md).
 | --- | --- | --- | --- | --- |
 | **Edit** | Lets you change the open route or line | Panel, or point at a row in the list | You can edit | `Ctrl + E` |
 | **Done** | Stops editing. The changes are kept | Top of the panel | While editing, no rerouting is under way, and no key is there twice | `Ctrl + S` |
+| **Cancel** editing | Stops editing and drops what was changed since **Edit**. You are asked first. **Undo** brings it back | Top of the panel, beside **Done** | While editing, and no rerouting is under way | |
 | **Undo** | Takes the last change back | At the top | You can edit, and there is something to undo | `Ctrl + Z` |
 | **Redo** | Brings back what was undone | At the top | You can edit, and there is something to redo | `Ctrl + Shift + Z` |
 
@@ -102,8 +106,9 @@ More about it: [Editing stops, roads and tags](editing.md) and [Splitting roads 
 | **Show routes** with the old path | Lists the routes that still have the old path, with both paths | The panel over the map | You changed a part of a route that other loaded routes have as it was | |
 | **Fill along roads** | Finds the missing roads of a gap | The gap in the **Ways** tab, or **Fill** at the problem | While editing. The route has a gap | |
 | **Split there** | Keeps only the part of a road that is driven | The gap in the **Ways** tab | While editing. The route turns off partway along the road | |
+| **Fix order…** | Puts the ways in order along the stops. Shows the new order first | Beside the gaps in the problems | While editing. The route has gaps, and the order of its stops closes some of them. Not while rerouting | |
 | **Build path from stops** | Replaces the ways by a path through all stops | Buttons of the panel | While editing a route with two stops or more. Not while rerouting | `B` |
-| **Split** a road | Cuts a road in two at a point you click. A closed road, such as a roundabout, takes two points | Right-click the road, or the chosen way in the **Ways** tab | You can edit. In the tab only while editing. Not for areas, or roads without a point between their ends | `X`, with a way chosen |
+| **Split** a road | Cuts a road in two where you click. A closed road, such as a roundabout, takes two places | Right-click the road, or the chosen way in the **Ways** tab | You can edit. In the tab only while editing. Not for areas | `X`, with a way chosen |
 | **Split and continue** | Agrees to a split. **Cancel** leaves the road whole | The question over the map | Something you did needs a split | `Enter` or `Esc` |
 | **Exit or end…** | Changes where the route leaves a closed road, or ends on it | The chosen way in the **Ways** tab | While editing. The way is closed and the last one of the route | |
 | Choose the exit or the way round | Adds only the part of a roundabout or loop that is driven | The panel over the map, or the map | You added a closed road, or pressed **Exit or end…** | `1 – 9`. `Backspace` goes back, `Esc` cancels |
@@ -129,7 +134,7 @@ More about it: [Creating routes](creating-routes.md) and [Lines and variants](li
 | --- | --- | --- | --- | --- |
 | **Create new route** | Starts an empty route. From a road or stop, it starts there | Above the list, or above the routes of a road or stop | You can edit | `Shift + N` |
 | **New route from here** | Starts a route at this road or stop, and goes on to drawing | Right-click the road or stop | You can edit | |
-| **Create route variant** | Adds an empty route to the line. Without a line, makes that too | Under the variants in the panel | You can edit. Not while rerouting | |
+| **Create route variant** | Adds an empty route to the line. Without a line, makes that too | Last button under the yellow bar | While editing a route or line. Not while rerouting | |
 | **Create the opposite direction** | Makes the way back from the stops across the street | **More** menu while editing. The hotkey works without it | You can edit, and the route has stops. Not while rerouting | `O` |
 | **Split into two directions** | Makes two routes of one that holds both directions | **More** menu | While editing a route that has ways. Not while rerouting | |
 | **Duplicate as a new variant** | Makes a copy and opens it | **More** menu while editing. The hotkey works without it | You can edit. Not while rerouting | `D` |

@@ -23,13 +23,16 @@ The editor does not use the UUI library. It follows its look in `src/ui/style.cs
 | One of many options | PickerInput |
 | Text with suggestions | PickerInput with search |
 | Several of many, such as places to load | PickerInput with its values as Tags in the field (`.tokens`) |
+| One of two views of the same thing, such as a list | Two icon Buttons, light, secondary, next to each other (`.views`) |
 | On or off, acts at once | Switch |
 | On or off, saved with a form; ticking rows | Checkbox |
 | Main action of a window or panel | Button, solid, one per place |
 | Other actions beside it | Button, outline, secondary |
-| An action and other ways to do the same | ControlGroup: Button and a second one with an arrow that opens a DropdownMenu (`.joined`) |
+| An action and other ways to do the same | ControlGroup: Button and a second one with an arrow that opens a DropdownMenu (`.joined`). Filled buttons have no line between them, outlined ones do |
 | Action inside a message or a row of text | LinkButton |
-| Action that destroys something | Button, outline, critical |
+| Action that destroys something | Button, outline, critical (`.danger`) |
+| Yes to destroying something, in the window that asks | Button, solid, critical (`.risk`) |
+| An icon beside a field, such as the filter | Button, light, secondary (`.light`) |
 | Actions behind a "More" button or a right click | DropdownMenu |
 | Something is wrong here, and it stays | Alert |
 | Something has just happened | NotificationCard |
@@ -65,7 +68,8 @@ Measured in a browser from the real components. Loveship and Promo have the same
 | Button, outline secondary | | | gray 70 | Border gray 60, pointed at gray 20, pressed gray 30 |
 | Button, outline critical | | | red 50 | Border red 50, pointed at red 10 |
 | Button that is off | | | gray 50 | Solid: gray 30. Outline: border gray 30 |
-| MultiSwitch 30 | 30 | 12 | 14/18, 600 | Buttons touch. Chosen: solid blue. Others: white, blue text and border. With icons only, as above the route list, 30 wide |
+| MultiSwitch 30 | 30 | 12 | 14/18, 600 | Buttons touch. Chosen: solid blue. Others: white, blue text and border. |
+| Button, light secondary | 30 | | | No ground or border, icon secondary 50. Pointed at secondary 10, pressed or chosen secondary 20 |
 | TextInput 30, 36 | 30, 36 | 12 | 14/18, 400 | Border gray 40, pointed at gray 60, focus blue, invalid red 50 |
 | PickerInput 30 | 30 | 12 | 14/18, 400 | Arrow 18 px, turns when open |
 | PickerInput list | 36 a row | 12 | 14/18, 400 | Pointed at gray 10, tick on the chosen row, shadow 2, corners 6 px |
@@ -77,7 +81,7 @@ Measured in a browser from the real components. Loveship and Promo have the same
 | Alert 36 | 36 | 9 | 14/18, 400 | Stripe of 3 px on the left, icon 18, actions as LinkButton 24 |
 | NotificationCard | 54 | 18 | 14/18, 400 | White, stripe of 6 px on top, icon 24, shadow |
 | DropdownMenu row | 36 | 12 | 14/18, 400 | Chosen: blue text. Menu has 6 px above and below |
-| Tooltip | 36 | 12 | 14/24, 400 | Dark gray 80, white text |
+| Tooltip | 36 | 12 | 14/24, 400 | Dark gray 80, white text. With an explanation under it, the name is 600 and the explanation 12/18, 400. Write it as `data-tip="Name\nExplanation"`; a list has `data-list` and no name |
 | Modal header | 61 | 24 | 18/24, 600 | Line gray 40 below, cross 24 |
 | Modal footer | 61 | 24 | | Line gray 40 above, buttons 36, 12 px apart |
 
@@ -122,7 +126,7 @@ Bold in "Options" is the default. An empty last column means that the editor has
 
 | Element | What for | Options | In the editor |
 | --- | --- | --- | --- |
-| [Button](https://uui.epam.com/documents?id=button&mode=doc&category=components&theme=loveship) | Use buttons to trigger actions or make a redirects. | color critical neutral **primary** secondary accent white; fill **solid** outline ghost none; size 18 24 30 **36** 42 48 60 | `button`, `.main`, `.go`, `.quiet`, `.ghost`, `.danger` |
+| [Button](https://uui.epam.com/documents?id=button&mode=doc&category=components&theme=loveship) | Use buttons to trigger actions or make a redirects. | color critical neutral **primary** secondary accent white; fill **solid** outline ghost none; size 18 24 30 **36** 42 48 60 | `button`, `.main`, `.go`, `.quiet`, `.ghost`, `.light`, `.danger`, `.risk` |
 | [Icon Button](https://uui.epam.com/documents?id=iconButton&mode=doc&category=components&theme=loveship) | An icon alone that can be clicked, without a box around it. For an icon in a box, a Button with an icon and no caption. | color info success warning error critical **neutral** primary secondary accent white; size 18 24 30 36 | `button.quiet.icon`, `.hover-acts`. Icons are drawn with `icon()` in `parts.tsx`, such as `CROSS`; do not write ✕ or arrows as text |
 | [Link Button](https://uui.epam.com/documents?id=linkButton&mode=doc&category=components&theme=loveship) | A button that looks like a link. For secondary actions in a row of text. | color critical **primary** secondary accent white contrast; size 24 30 **36** 42 48 | `button.link` |
 | [Anchor](https://uui.epam.com/documents?id=anchor&mode=doc&category=components&theme=loveship) | A link, also to a place inside the app without loading the page again. |  | `a.link` |
@@ -130,7 +134,7 @@ Bold in "Options" is the default. An empty last column means that the editor has
 | [Tab Button](https://uui.epam.com/documents?id=tabButton&mode=doc&category=components&theme=loveship) | TabButton is an stand-alone component of one tab item. | size 36 **48** 60 | `.tabs button` |
 | [Tabs](https://uui.epam.com/documents?id=tabs&mode=doc&category=components&theme=loveship) | A wrapper around TabButton, that implements accessible navigation according to the tabs pattern. | size 24 30 **36** 42 48 | `.tabs`, `role="tablist"` |
 | [Vertical Tab Button](https://uui.epam.com/documents?id=verticalTabButton&mode=doc&category=components&theme=loveship) | A tab in a vertical list, such as a side menu. | size 30 36 **48** |  |
-| [Control Group](https://uui.epam.com/documents?id=controlGroup&mode=doc&category=components&theme=loveship) | Sticks components together. |  | Not used. A MultiSwitch is built from it |
+| [Control Group](https://uui.epam.com/documents?id=controlGroup&mode=doc&category=components&theme=loveship) | Sticks components together. |  | `.joined`, such as **Edit** with its arrow. A MultiSwitch is built from it too |
 
 ### Fields
 

@@ -1,13 +1,16 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { App } from '../app';
+import { repeatsOf } from '../model/repeats';
 import { isClosed, isRing, traceRoute } from '../model/trace';
+import { placeLinks } from '../osm/backend';
 import { keyOf, type LonLat } from '../osm/types';
 import { Dialogs } from './Dialogs';
 import { press } from './keys';
 import { LayersMenu } from './Layers';
 import { label, languageName } from './lang';
 import { MapView, type Pick } from './map';
-import { CROSS, count, HELP, INFO, icon, Sign, Spinner, useApp } from './parts';
+import { Chevron, CROSS, count, HELP, INFO, icon, Sign, Spinner, useApp } from './parts';
+import { pageName } from './RouteItem';
 import { RouteList } from './RouteList';
 import { finish, RoutePanel } from './RoutePanel';
 import {
@@ -47,9 +50,9 @@ const GEAR = (() => {
   return icon(`M${p.join('L')}ZM12.600 10a2.600 2.600 0 1 1-5.200 0 2.600 2.600 0 0 1 5.200 0Z`);
 })();
 const HINT = {
-  split: 'Click the point where the road should be split. Yellow points are intersections',
-  loop: 'Click the two points where the loop should be split. Yellow points are intersections',
-  second: 'Click the second point, or the first one again to choose another',
+  split: 'Click the road where it should be split. Yellow points are intersections',
+  loop: 'Click the two places where the loop should be split. Yellow points are intersections',
+  second: 'Click the second place, or the first one again to choose another',
   newstop: 'Click where the new platform should be',
 };
 
@@ -178,7 +181,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
         return;
       }
       if (app.tool === 'loop') {
-        if (p.split !== undefined) app.loops.point(p.split);
+        if (typeof p.split === 'number') app.loops.point(p.split);
         else if (p.drive) p.drive.key === 'stay' ? app.loops.stay() : app.loops.take(p.drive.key);
         return;
       }
@@ -199,14 +202,23 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
         else if (p.stop || p.way) app.say('That is not in this route');
         return;
       }
-      if (p.member !== undefined) return app.set({ member: p.member, single: null, chosen: new Set(), picked: null });
+      if (p.member !== undefined) {
+        // Another click on the number of a stop that is in the route twice goes on to its next place.
+        const on = app.picks.includes(p.member) && app.route ? repeatsOf(app.route).get(p.member) : undefined;
+        return app.set({
+          member: on ? on.all[on.nth % on.all.length] : p.member,
+          single: null,
+          chosen: new Set(),
+          picked: null,
+        });
+      }
       if (p.stop) {
         const n = app.ds.node(p.stop.id);
         app.touch(p.stop.type, p.stop.id, n ? [n.lon, n.lat] : p.lonlat, keys.current.alt);
         return;
       }
       if (p.way) {
-        app.touch('way', p.way, p.lonlat, keys.current.alt);
+        app.touch('way', p.way, p.lonlat, keys.current.alt, p.own.find(x => x.way === p.way)?.index);
         return;
       }
       if (app.picked) app.unpick();
@@ -227,7 +239,11 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
           p => {
             app.stopEdit = null;
             setMenu(
-              !app.asking && (app.mayEdit || linkAt(app, p)) && (app.tool === 'none' || app.tool === 'pick') ? p : null,
+              !app.asking &&
+                (app.mayEdit || app.backend.name !== 'demo') &&
+                (app.tool === 'none' || app.tool === 'pick')
+                ? p
+                : null,
             );
           },
         ));
@@ -546,6 +562,11 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
                     Try again
                   </button>
                 )}
+                {app.session.canBringBack(t) && (
+                  <button className="again" onClick={() => app.session.bringBack()}>
+                    Undo
+                  </button>
+                )}
               </span>
               <button className="quiet icon" onClick={() => app.dismiss(t.id)} aria-label="Dismiss">
                 {CROSS}
@@ -592,20 +613,41 @@ const linkAt = (app: App, p: Pick) => {
   const on = elementAt(p);
   return on && app.linkToElement(on.type, on.id);
 };
-/** What can be done at the point of a right click or a long press. Someone who is not logged in can only copy a link. */
+/** What can be done at the point of a right click or a long press. Someone who is not logged in can copy a link, or open the place elsewhere. */
 function ContextMenu({ app, p, close, onStop }: { app: App; p: Pick; close: () => void; onStop: () => void }) {
   const el = useRef<HTMLDivElement>(null);
   useEffect(() => {
     el.current?.querySelector('button')?.focus({ preventScroll: true });
     const out = (e: Event) => {
-      if (!el.current?.contains(e.target as Node)) close();
+      if (!(e.target as Element).closest?.('.context')) close();
     };
+    setMore(false);
     window.addEventListener('pointerdown', out, true);
     return () => window.removeEventListener('pointerdown', out, true);
   }, [p]);
   const on = elementAt(p),
     may = app.mayEdit,
-    url = linkAt(app, p);
+    url = linkAt(app, p),
+    page = on && app.pageOf(on.type, on.id),
+    there = placeLinks(p.lonlat, app.view().zoom, app.backend.name, on ?? undefined);
+  // The editors stand beside their line of the menu, or under it where there is no room for that.
+  const [more, setMore] = useState(false),
+    beside = innerWidth > 640,
+    row = useRef<HTMLButtonElement>(null),
+    [spot, setSpot] = useState({ left: p.at.x + 2, top: p.at.y + 2, side: 0, down: 0 });
+  useLayoutEffect(() => {
+    const e = el.current!,
+      box = e.parentElement!.getBoundingClientRect(),
+      left = Math.max(6, Math.min(p.at.x + 2, box.width - e.offsetWidth - 6)),
+      top = Math.max(6, Math.min(p.at.y + 2, box.height - e.offsetHeight - 6)),
+      right = left + e.offsetWidth;
+    setSpot({
+      left,
+      top,
+      side: right + 176 > box.width ? left - 174 : right - 2,
+      down: Math.min(top + (row.current?.offsetTop ?? 0) - e.scrollTop - 6, box.height - 90),
+    });
+  }, [p, more]);
   // The pass that was clicked, or the selected one when the route uses this road more than once.
   const own = app.onLine ? [] : p.own.filter(o => o.way === p.way).map(o => o.index),
     pass = own.find(i => i === app.member) ?? own[0],
@@ -624,19 +666,42 @@ function ContextMenu({ app, p, close, onStop }: { app: App; p: Pick; close: () =
   const road = p.stop || p.way === undefined ? undefined : app.ds.way(p.way),
     n = road?.nodes.length ?? 0;
   const walk = (e: KeyboardEvent) => {
-    const all = [...el.current!.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')],
-      i = all.indexOf(document.activeElement as HTMLButtonElement);
+    const all = [...document.querySelectorAll<HTMLElement>('.context :is(button:not(:disabled),a)')],
+      i = all.indexOf(document.activeElement as HTMLElement);
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]?.focus();
     }
   };
-  return (
+  const unsaved = app.saving.changes > 0 ? '. Changes that are not saved yet are not there' : '',
+    editors = (
+      <>
+        {there.map(l => (
+          <a
+            key={l.name}
+            role="menuitem"
+            href={l.url}
+            target="_blank"
+            rel="noreferrer"
+            data-tip={`${l.name === 'JOSM' ? 'JOSM has to be running with Remote Control on' : 'Opens the editor of openstreetmap.org'}${unsaved}`}
+            onClick={e => {
+              close();
+              if (l.name !== 'JOSM') return;
+              e.preventDefault();
+              app.askJosm(l.url);
+            }}
+          >
+            in {l.name}
+          </a>
+        ))}
+      </>
+    );
+  const menu = (
     <div
       className="pop context"
       role="menu"
       ref={el}
-      style={{ left: `min(${p.at.x + 2}px, calc(100% - 250px))`, top: `min(${p.at.y + 2}px, calc(100% - 210px))` }}
+      style={{ left: spot.left, top: spot.top }}
       onKeyDown={e => walk(e.nativeEvent)}
       onContextMenu={e => e.preventDefault()}
     >
@@ -647,8 +712,13 @@ function ContextMenu({ app, p, close, onStop }: { app: App; p: Pick; close: () =
       )}
       {/* First what is done to the road or stop itself, then what is done to a route. Only what can be done here and now. */}
       {may && p.stop && item('Edit stop', () => app.editStop(p.stop!.type, p.stop!.id))}
-      {may && n > 2 && (!isClosed(road!) || isRing(road!)) && item('Split', () => app.startSplit(p.way!))}
+      {may && n > 1 && (!isClosed(road!) || isRing(road!)) && item('Split', () => app.startSplit(p.way!))}
       {url && item('Copy link', () => app.copyLink(url))}
+      {page && (
+        <a role="menuitem" href={page} target="_blank" rel="noreferrer" onClick={close}>
+          {pageName(app)}
+        </a>
+      )}
       {may && on && <hr />}
       {may &&
         road &&
@@ -662,9 +732,43 @@ function ContextMenu({ app, p, close, onStop }: { app: App; p: Pick; close: () =
           const n = on.type === 'node' ? app.ds.node(on.id) : undefined;
           app.newRoute({ type: on.type, id: on.id, at: n ? [n.lon, n.lat] : p.lonlat });
         })}
-      {!on && item('Add new stop', onStop)}
+      {may && !on && item('Add new stop', onStop)}
       {!on && !app.closeUp && <p>Zoom in to choose a single road or stop</p>}
+      {there.length > 0 && (
+        <>
+          {(may || on) && <hr />}
+          <button
+            ref={row}
+            role="menuitem"
+            className="into"
+            aria-haspopup="menu"
+            aria-expanded={more}
+            onPointerEnter={e => e.pointerType === 'mouse' && beside && setMore(true)}
+            onClick={() => setMore(!more || beside)}
+          >
+            Open location
+            <Chevron up={more && !beside} />
+          </button>
+          {more && !beside && editors}
+        </>
+      )}
     </div>
+  );
+  return (
+    <>
+      {menu}
+      {more && beside && (
+        <div
+          className="pop context beside"
+          role="menu"
+          aria-label="Open location"
+          style={{ left: spot.side, top: spot.down }}
+          onKeyDown={e => walk(e.nativeEvent)}
+        >
+          {editors}
+        </div>
+      )}
+    </>
   );
 }
 

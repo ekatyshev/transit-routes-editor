@@ -36,6 +36,8 @@ export class Dataset {
   parentsKnown = new Set<number>();
   /** For each split way, the relations known to use it at that time and their versions. */
   splitSeen = new Map<number, Record<number, number>>();
+  /** Changes when earlier edits cannot be returned to any more, such as after saving. */
+  epoch = 0;
   past: Step[] = [];
   future: Step[] = [];
   rev = 0;
@@ -222,6 +224,7 @@ export class Dataset {
     this.touch();
   }
   clearHistory() {
+    this.epoch++;
     this.past = [];
     this.future = [];
   }

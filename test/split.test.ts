@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DemoBackend } from '../src/demo/backend';
 import { buildTown } from '../src/demo/town';
-import { piecesOf, repairLate, splitWay, undoSplits } from '../src/model/split';
+import { piecesOf, planPlaces, repairLate, splitAtPlaces, splitWay, undoSplits } from '../src/model/split';
 import { traceRoute } from '../src/model/trace';
 import { loadParents, prepareSplit } from '../src/osm/backend';
 import { Dataset, type Tx } from '../src/osm/dataset';
@@ -567,5 +567,48 @@ describe('undoes splits that no route needs any more', () => {
       for (const i of [2, 3, 4, 5])
         expect(coverage(d, d.relation(i)!)).toEqual(coverage(town(...other()), town(...other()).relation(i)!));
     }
+  });
+});
+
+describe('splitting a road where it has no point', () => {
+  const straight = (...rel: Parameters<typeof Rel>[]) =>
+    world(N(1, 0, 0), N(2, 10, 0), N(3, 20, 0), W(10, [1, 2]), W(11, [2, 3]), ...rel.map(r => Rel(...r)));
+  it('adds the point on the line and updates every relation, in one change', () => {
+    const d = straight([1, 'w10 w11'], [2, 'w11 w10'], [3, 'w10@outer', { type: 'multipolygon' }]);
+    expect(planPlaces(d, 10, [[0.004, 0.0002]])).toEqual({ at: [], fresh: [[0.004, 0]] });
+    expect(d.edits.size).toBe(0); // only asked so far
+    const ids = d.change('x', tx => splitAtPlaces(tx, 10, [[0.004, 0.0002]]));
+    expect(ids).toHaveLength(2);
+    const node = d.way(ids[0])!.nodes.at(-1)!;
+    expect(d.coord(node)).toEqual([0.004, 0]);
+    expect(d.node(node)!.tags).toEqual({});
+    expect(d.way(ids[1])!.nodes[0]).toBe(node);
+    expect([ways(d, 1), ways(d, 2), ways(d, 3)]).toEqual([[...ids, 11], [11, ...ids.slice().reverse()], ids]);
+    expect(d.past).toHaveLength(1);
+    d.undo();
+    expect(d.edits.size).toBe(0);
+  });
+  it('takes a point that is there already, and refuses the end of a road', () => {
+    const d = world(N(1, 0, 0), N(2, 10, 0), N(3, 20, 0), W(10, [1, 2, 3]));
+    expect(planPlaces(d, 10, [[0.01, 0.0000001]])).toEqual({ at: [1], fresh: [] });
+    expect(planPlaces(d, 10, [[-0.001, 0]])).toBeNull();
+  });
+  it('cuts a loop at two places without points', () => {
+    const d = world(
+      ...[N(1, 0, 0), N(2, 10, 0), N(3, 10, 10), N(4, 0, 10), N(5, -5, 0)],
+      W(10, [1, 2, 3, 4, 1]),
+      W(11, [5, 1]),
+      Rel(1, 'w11 w10'),
+    );
+    expect(planPlaces(d, 10, [[0.005, 0]])).toBeNull();
+    const ids = d.change('x', tx =>
+      splitAtPlaces(tx, 10, [
+        [0.005, 0],
+        [0.005, 0.01],
+      ]),
+    );
+    expect(ids).toHaveLength(3); // also where the route comes on to it
+    expect(ids.flatMap(i => d.way(i)!.nodes.slice(1))).toHaveLength(6);
+    expect(new Set(ways(d, 1))).toEqual(new Set([11, ...ids]));
   });
 });

@@ -16,6 +16,8 @@ export interface SharedTag {
   clash: boolean;
   /** Worth a word without being asked: a clash, or variants of which only some have the tag. */
   notable: boolean;
+  /** The value of more than two thirds of the variants, unless the route_master says something else. */
+  common?: string;
 }
 export const variantsOf = (ds: Dataset, master: OsmRelation) =>
   master.members.flatMap(m => {
@@ -40,6 +42,10 @@ export function unevenTags(ds: Dataset, master: OsmRelation): SharedTag[] {
       else missing.push(r.id);
     }
     if (!by.size || (by.size === 1 && !missing.length)) return [];
+    const most = [...by]
+        .map(([v, ids]) => ({ v, n: ids.filter(i => i !== master.id).length }))
+        .sort((a, b) => b.n - a.n)[0],
+      own = get(master, key);
     const having = variants.filter(r => get(r, key)).length,
       clash = by.size > 1;
     return [
@@ -49,6 +55,7 @@ export function unevenTags(ds: Dataset, master: OsmRelation): SharedTag[] {
         missing,
         clash,
         notable: clash || (having > 0 && having < variants.length),
+        ...(most.n / variants.length > 0.66 && (!own || own === most.v) && { common: most.v }),
       },
     ];
   });

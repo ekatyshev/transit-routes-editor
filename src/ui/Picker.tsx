@@ -14,7 +14,6 @@ export interface Option {
   value: string;
   label: string;
   detail?: string;
-  icon?: ReactNode;
 }
 const TICK = icon('M4.500 10.500l3.700 3.700 7.300-8');
 
@@ -289,7 +288,7 @@ export function Suggest({
   );
 }
 
-/** One of a few short options, all in view. An option with an icon shows only that, and its name in a tip. */
+/** One of a few short options, all in view. */
 export function MultiSwitch({
   label,
   labelledby,
@@ -306,16 +305,8 @@ export function MultiSwitch({
   return (
     <div className="switch" role="group" aria-label={label} aria-labelledby={labelledby}>
       {options.map(o => (
-        <button
-          key={o.value}
-          type="button"
-          className={o.icon ? 'icon' : undefined}
-          aria-label={o.icon ? o.label : undefined}
-          data-tip={o.icon ? o.label : undefined}
-          aria-pressed={o.value === value}
-          onClick={() => onChange(o.value)}
-        >
-          {o.icon ?? o.label}
+        <button key={o.value} type="button" aria-pressed={o.value === value} onClick={() => onChange(o.value)}>
+          {o.label}
         </button>
       ))}
     </div>

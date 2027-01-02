@@ -18,8 +18,9 @@ When other routes have the same gap at the same place, the link **Also in** stan
 
 | Message | What to do |
 | --- | --- |
-| Gaps in the path | **Fill** looks for the missing roads, see [gaps](editing.md#fill-a-gap). If the ways are only in the wrong order, **Fix order** is offered as well: it puts them in order, turns reversed ones round and drops repeated ones. Point at the button to see what it does here. |
+| Gaps in the path | **Fill** looks for the missing roads, see [gaps](editing.md#fill-a-gap). If the ways are only in the wrong order, **Fix order…** puts them in order [by the stops](editing.md#fix-the-order-of-ways) and shows the result first. Where the stops cannot tell the order, the button is **Fix order**: it joins the ways end to end, turns reversed ones round and drops repeated ones. Point at it to see what it does here. |
 | Stops out of order | **Order along the path** sorts them in travel order. |
+| Stop listed twice | The route passes the stop once, but it is in the list two times. **Remove the extra one**, or **Remove the extra ones** for several stops, takes out the one that does not fit the path. There is no button when it is not clear which one that is. |
 | Members no longer in OSM | **Remove them** takes out what others have deleted. |
 | Unknown route type | Choose the type in the **Info** tab. |
 | Line without routes | Add a route or delete the line, see [lines](lines.md#a-line-without-routes). |
@@ -31,6 +32,7 @@ When other routes have the same gap at the same place, the link **Also in** stan
 | Both directions in one relation (PTv1) | Edit it as it is, or [convert it to PTv2](creating-routes.md#convert-to-ptv2). |
 | Ways travelled against one-way | Check the path. Buses are sometimes allowed to, and then the road lacks a tag. The place is orange in the **Ways** tab. |
 | Stops away from the path | Check whether the stop or the path is wrong. |
+| Ways do not start at the first stop | On a round trip, **Start at the first stop** lets the list of ways begin there. The path stays the same. |
 | Stops listed after the ways | **Move stops to the top**, the usual order in PTv2. |
 | Members with an unusual role | **Set standard roles** |
 | No ways yet, or no stops yet | [Add them](editing.md). |

@@ -345,7 +345,76 @@ describe('deleting and copying a route', () => {
     await a.newVariant();
     await a.changeTags(a.selected!, { from: 'B' });
     await a.open(7);
-    expect(a.ds.edits.size).toBe(2); // no longer blank
+    expect(a.ds.edits.size).toBe(0); // it has tags, but nothing that it runs over, and its line was made only for it
+    expect(a.toasts.at(-1)?.text).toBe('The new variant had no stops or ways, so it was not created');
+    await a.session.bringBack();
+    expect(a.editing).toBe(true);
+    expect(a.route!.tags).toMatchObject({ ref: '5', from: 'B' });
+    expect(a.ds.edits.size).toBe(2);
+  });
+  it('shows the variant that was open before when an empty one is left, and keeps one that has a stop', async () => {
+    const a = await start(Rel(3, 'r1 r2', line));
+    await a.open(1, false, true);
+    await a.newVariant();
+    await a.setEditing(false);
+    await new Promise(f => setTimeout(f));
+    expect([a.selected, a.editMode, a.ds.edits.size]).toEqual([1, false, 0]);
+    expect(a.toasts).toEqual([]);
+    await a.newVariant();
+    await a.open(null);
+    expect(a.selected).toBe(1);
+    await a.newVariant();
+    const id = a.selected!;
+    await a.change([id], 'x', tx => tx.members(id, () => [{ type: 'way', ref: 1, role: '' }]));
+    await a.setEditing(false);
+    expect(a.ds.relation(id)).toBeDefined();
+  });
+  it('a new route without anything is not kept either', async () => {
+    const a = await start(Rel(3, 'r1 r2', line));
+    await a.open(2);
+    await a.newRoute();
+    await a.changeTags(a.selected!, { ref: '9' });
+    await a.open(null);
+    expect([a.selected, a.ds.edits.size]).toEqual([2, 0]);
+    expect(a.toasts.at(-1)?.text).toBe('The new route had no stops or ways, so it was not created');
+  });
+  it('Cancel drops what was changed since Edit, and nothing from before', async () => {
+    const a = await start(Rel(3, 'r1 r2', line));
+    await a.open(1, false, true);
+    await a.changeTags(1, { note: 'kept' });
+    a.setEditing(false);
+    a.setEditing(true);
+    await a.session.cancel();
+    expect([a.editMode, a.dialog]).toEqual([false, null]); // nothing to ask about
+    a.setEditing(true);
+    await a.changeTags(1, { note: 'lost', from: 'X' });
+    await a.open(2, false, true);
+    await a.changeTags(2, { from: 'Y' });
+    await a.newVariant();
+    await a.session.cancel();
+    expect(a.editMode).toBe(true);
+    expect(a.dialog).toEqual({ kind: 'discard', all: 4, routes: 3 });
+    await a.session.cancel(true);
+    expect([a.editMode, a.dialog, a.selected]).toEqual([false, null, 1]);
+    expect(a.ds.relation(1)!.tags!.note).toBe('kept');
+    expect(a.ds.relation(1)!.tags!.from).toBeUndefined();
+    expect(a.ds.edits.size).toBe(1);
+    a.undo();
+    expect(a.ds.relation(1)!.tags!.note).toBe('lost');
+    // Changed and undone again counts as nothing.
+    a.redo();
+    a.setEditing(true);
+    await a.changeTags(1, { note: 'again' });
+    a.undo();
+    await a.session.cancel();
+    expect([a.editMode, a.dialog]).toEqual([false, null]);
+  });
+  it('Cancel also drops a new route that was made before edit mode came on', async () => {
+    const a = await start(Rel(3, 'r1 r2', line));
+    await a.open(2);
+    await a.newVariant();
+    await a.session.cancel(true);
+    expect([a.editMode, a.selected, a.ds.edits.size]).toEqual([false, 2, 0]);
   });
   it('counts ticked lines, not variants', async () => {
     const a = await start(Rel(3, 'r1 r2', line), Rel(7, 'w1'));

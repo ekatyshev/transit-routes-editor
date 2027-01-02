@@ -1,6 +1,6 @@
 import { Dataset, type Edits, sameTags, type Tx } from '../osm/dataset';
 import { keyOf, type LonLat, type Member, type OsmElement, type OsmRelation, type OsmWay } from '../osm/types';
-import { bearing, dist, lineLength } from './geo';
+import { bearing, dist, lineLength, project } from './geo';
 import { guessSchema, pathIndexes } from './members';
 import { ends, isClosed, onewayFor, traceRoute, walkRing } from './trace';
 
@@ -55,6 +55,66 @@ export function splitWay(tx: Tx, wayId: number, at: number[]): number[] {
   });
   for (const r of parents) repairRelation(tx, r, w, ids);
   return ids;
+}
+
+/** Where a road is to be cut: one of its points, or a place on its line that has none yet. */
+export type Place = number | LonLat;
+/** Put a point on the line of a road, so that the road keeps its shape. Where there is one within a hand's breadth already, that is taken. */
+export function addPoint(tx: Tx, wayId: number, at: LonLat): number {
+  const ds = tx.ds,
+    w = ds.way(wayId);
+  if (!w) throw new Error(`Way ${wayId} is not loaded`);
+  let best = { d: Infinity, i: 0, at };
+  for (let i = 1; i < w.nodes.length; i++) {
+    const a = ds.coord(w.nodes[i - 1]),
+      b = ds.coord(w.nodes[i]),
+      p = a && b && project(at, [a, b]);
+    if (p && p.d < best.d) best = { d: p.d, i, at: p.at };
+  }
+  if (!best.i) throw new Error(`The points of way ${wayId} are not loaded`);
+  const have = [w.nodes[best.i - 1], w.nodes[best.i]].find(n => dist(ds.coord(n)!, best.at) < 0.1);
+  if (have !== undefined) return have;
+  // What is known about who uses the road is noted again when it is split.
+  if (ds.base.get('w' + wayId) === w) ds.splitSeen.delete(wayId);
+  const node = tx.create({
+    type: 'node',
+    lon: Number(best.at[0].toFixed(7)),
+    lat: Number(best.at[1].toFixed(7)),
+    tags: {},
+  });
+  tx.put({ ...w, nodes: [...w.nodes.slice(0, best.i), node, ...w.nodes.slice(best.i)] });
+  return node;
+}
+/** Split a road at one place, or a closed one at two, in one change. Points are added where they are missing. */
+export function splitAtPlaces(tx: Tx, wayId: number, places: Place[]): number[] {
+  const nodes = places.map(p => (typeof p === 'number' ? p : addPoint(tx, wayId, p))),
+    w = tx.ds.way(wayId)!;
+  return splitWay(tx, wayId, isClosed(w) ? loopCuts(tx.ds, wayId, nodes) : nodes.map(n => w.nodes.indexOf(n)));
+}
+/** The same without changing anything: the points that would be cut, and the new ones. Null when that divides nothing. */
+export function planPlaces(ds: Dataset, wayId: number, places: Place[]): { at: number[]; fresh: LonLat[] } | null {
+  const w = ds.way(wayId);
+  if (!w) return null;
+  const trial = new Dataset();
+  trial.base = ds.base;
+  trial.edits = ds.edits;
+  trial.splitSeen = new Map(ds.splitSeen);
+  trial.reserveIds();
+  return trial.change('', tx => {
+    const nodes = places.map(p => (typeof p === 'number' ? p : addPoint(tx, wayId, p))),
+      now = trial.way(wayId)!,
+      size = now.nodes.length - 1,
+      cuts = isClosed(now)
+        ? loopCuts(trial, wayId, nodes)
+        : nodes.map(n => now.nodes.indexOf(n)).filter(i => i > 0 && i < size);
+    if (cuts.length < (isClosed(now) ? 2 : 1)) return null;
+    const at = cuts.map(i => now.nodes[i]),
+      old = at.filter(n => w.nodes.includes(n));
+    return {
+      at: old.map(n => w.nodes.indexOf(n)),
+      fresh: at.filter(n => !old.includes(n)).map(n => trial.coord(n)!),
+    };
+  });
 }
 
 const isVia = (m: Member) => m.role === 'via' || m.role === 'intersection';

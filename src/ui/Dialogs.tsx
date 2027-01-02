@@ -7,8 +7,10 @@ import { type Directions, planDirections, withStop } from '../model/directions';
 import { dist, lineLength } from '../model/geo';
 import { isPlatformTags, type ServedStop, servedStops } from '../model/members';
 import { isMaster } from '../model/modes';
+import { countGaps } from '../model/paths';
 import { piecesOf } from '../model/split';
 import { unevenTags, variantsOf } from '../model/sync';
+import { traceRoute } from '../model/trace';
 import { sameMembers } from '../osm/dataset';
 import { describeChanges } from '../osm/describe';
 import { mustUnsplit } from '../osm/merge';
@@ -43,6 +45,29 @@ export function Dialogs({ app }: { app: App }) {
       return <Opposite app={app} d={d} close={close} />;
     case 'sync':
       return <Sync app={app} master={d.master} close={close} />;
+    case 'sort':
+      return <Order key={d.route} app={app} d={d} close={close} />;
+    case 'discard':
+      return (
+        <Modal
+          title="Discard changes?"
+          onClose={close}
+          foot={
+            <>
+              <button onClick={close}>Keep editing</button>
+              <button className="main risk" onClick={() => app.session.cancel(true)}>
+                Discard changes
+              </button>
+            </>
+          }
+        >
+          <p>
+            {count(d.all, 'change')}
+            {d.routes > 0 && ` in ${count(d.routes, 'route')}`} made since you pressed Edit will be lost. What you
+            changed before that stays.
+          </p>
+        </Modal>
+      );
     case 'conflicts':
       return <Conflicts app={app} d={d} close={close} />;
     case 'split':
@@ -552,6 +577,86 @@ function TwoDirections({ app, d, close }: { app: App; d: Extract<Dialog, { kind:
   );
 }
 
+/** The ways in the order of the stops: roads that follow each other under one name are one line. */
+function Order({ app, d, close }: { app: App; d: Extract<Dialog, { kind: 'sort' }>; close: () => void }) {
+  const { plan } = d,
+    [out, setOut] = useState(() => new Set<number>()),
+    nameOf = (m: Member) => label(app.ds.way(m.ref)?.tags) ?? 'Unnamed',
+    was = countGaps(traceRoute(app.ds, app.ds.relation(d.route)!)),
+    rows = useMemo(() => {
+      const list: { name: string; n: number; gap: boolean }[] = [];
+      for (const l of traceRoute(app.ds, { ...app.ds.relation(d.route)!, members: plan.ways })) {
+        const name = nameOf(plan.ways[l.index]),
+          last = list.at(-1);
+        if (last && last.name === name && !l.gapBefore) last.n++;
+        else list.push({ name, n: 1, gap: l.gapBefore });
+      }
+      return list;
+    }, [plan]);
+  return (
+    <Modal
+      wide
+      title="Fix order"
+      onClose={close}
+      foot={
+        <>
+          <button onClick={close}>Cancel</button>
+          <button
+            className="main"
+            onClick={() =>
+              app.applySort(d.route, d.members, plan, new Set(plan.unused.map(m => m.ref).filter(ref => !out.has(ref))))
+            }
+          >
+            Use this order
+          </button>
+        </>
+      }
+    >
+      <p>
+        The ways are put in the order in which the route passes its stops. A road that is driven twice is listed twice.{' '}
+        {plan.gaps
+          ? `${count(was, 'gap')} now, ${plan.gaps} left after that.`
+          : `The path has ${count(was, 'gap')} now and none after that.`}
+      </p>
+      {plan.unused.length > 0 && (
+        <section className="unused">
+          <h4>Not on the way between the stops</h4>
+          <small>They stay at the end of the list. Tick those to take out of the route.</small>
+          <ul>
+            {plan.unused.map(m => (
+              <li key={m.ref}>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={out.has(m.ref)}
+                    onChange={() => {
+                      const s = new Set(out);
+                      s.delete(m.ref) || s.add(m.ref);
+                      setOut(s);
+                    }}
+                  />
+                  {nameOf(m)}
+                </label>
+                <small>way {m.ref}</small>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <h4>New order, {count(plan.ways.length, 'way')}</h4>
+      <ol className="order">
+        {rows.map((x, i) => (
+          <li key={i} className={x.gap ? 'broken' : undefined}>
+            {x.gap && <b>Gap</b>}
+            <span>{x.name}</span>
+            {x.n > 1 && <small>{x.n} ways</small>}
+          </li>
+        ))}
+      </ol>
+    </Modal>
+  );
+}
+
 function Sync({ app, master, close }: { app: App; master: number; close: () => void }) {
   const m = app.ds.relation(master)!,
     variants = variantsOf(app.ds, m),
@@ -563,12 +668,12 @@ function Sync({ app, master, close }: { app: App; master: number; close: () => v
       was = app.ds.base.get(`r${id}`);
     return !!was && get(was.tags) !== get(app.ds.relation(id)?.tags);
   };
-  // What clashes is ticked. Tags that are only missing somewhere are offered, since not repeating them is fine too.
-  const [on, setOn] = useState(() => new Set(rows.filter(r => r.notable).map(r => r.key))),
+  const wanted = (r: (typeof rows)[number]) =>
+    r.values.find(v => v.ids.some(i => justSet(i, r.key)))?.value ?? r.common;
+  // Ticked is what most variants have or what was just set. Where they contradict each other, the user decides.
+  const [on, setOn] = useState(() => new Set(rows.filter(r => wanted(r) !== undefined).map(r => r.key))),
     [value, setValue] = useState<Record<string, string>>(() =>
-      Object.fromEntries(
-        rows.map(r => [r.key, (r.values.find(v => v.ids.some(i => justSet(i, r.key))) ?? r.values[0]).value]),
-      ),
+      Object.fromEntries(rows.map(r => [r.key, wanted(r) ?? r.values[0].value])),
     );
   const who = (ids: number[]) => {
     const n = ids.filter(i => i !== master).length;

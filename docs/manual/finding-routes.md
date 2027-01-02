@@ -44,11 +44,11 @@ The button beside it opens the filters:
 
 ## The list
 
-Each row is one line or one route. Its badge has the type of transport, the number and the colour of the route. A [line](lines.md) with several variants is one row. Point at a row to see the route on the map, and to get the buttons **Copy link** and **Edit**.
+Each row is one line or one route. Its badge has the type of transport, the number and the colour of the route. A [line](lines.md) with several variants is one row. Point at a row to see the route on the map, and to get the buttons **Copy link**, **Open on osm.org** and **Edit**.
 
 Numbers at the end of a row tell about [problems](problems.md): red for certain ones, yellow for possible ones. A small dot at the very end means that the route has been changed and not saved yet.
 
-Above the list on the right you choose how it looks. **Compact** leaves only the badges, so that many more routes fit. Point at a badge to see the name of the route, and click to open it. A red or yellow dot marks problems, a dark one changes that are not saved. To select routes, hold `Shift` and click, or hold a badge on a touch screen. **List** brings the names back.
+The two grey buttons above the list on the right choose how it looks. **Compact** leaves only the badges, so that many more routes fit. Point at a badge to see the name of the route, and click to open it. A red or yellow dot marks problems, a dark one changes that are not saved. To select routes, hold `Shift` and click, or hold a badge on a touch screen. **List** brings the names back.
 
 ## Your own position
 
@@ -73,6 +73,8 @@ A right click, or a long press on a touch screen, opens a menu. It offers only w
 - **Edit stop**, on a stop, to [rename or delete it](editing.md#rename-or-delete-a-stop).
 - **Split**, on a road. See [splitting roads](splitting-and-roundabouts.md).
 - **Copy link**, on a road or stop. See [sharing a link](looking-at-a-route.md#share-a-link).
+- **Open on osm.org**, on a road or stop: its page on OpenStreetMap.
 - **Reroute from here**, on a road of the open route. See [rerouting](rerouting.md).
 - **New route from here**, on a road or stop. See [creating routes](creating-routes.md).
 - **Add new stop**, at an empty place.
+- **Open location**, anywhere: opens the place in iD or JOSM. A road or stop that you clicked is selected there. You do not have to be logged in to TREdi. JOSM has to be running with Remote Control switched on. Neither editor shows changes that you have not saved yet.

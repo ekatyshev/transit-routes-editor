@@ -3,7 +3,8 @@ import { keyOf, type OsmElement, type OsmRelation, type Tags } from '../osm/type
 import { autoName, createMaster, isEmptyLine, isLine, masterOf } from './create';
 import { canonicalRole, classify, guessSchema, isCircular, servedStops } from './members';
 import { FALLBACK, modeOf } from './modes';
-import { countGaps, planTurn, repairOrder, stopPositions, stopsFirst } from './paths';
+import { countGaps, fromFirstStop, planTurn, repairOrder, stopPositions, stopsFirst } from './paths';
+import { type Extra, extraStops } from './repeats';
 import { onewayFor, traceLine, traceRoute } from './trace';
 import { counted } from './words';
 
@@ -47,6 +48,13 @@ const setTag = (r: OsmRelation, fn: (t: Tags) => void) => (tx: Tx) =>
     fn(t);
     return t;
   });
+
+const times = (n: number) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`);
+const saidTwice = (x: Extra) => {
+  const at = x.at.map(i => i + 1),
+    list = `${at.slice(0, -1).join(', ')} and ${at[at.length - 1]}`;
+  return `${x.name || 'Unnamed stop'} is in the list at ${list}${x.passed === null ? '' : `, but the route passes it ${times(x.passed)}`}`;
+};
 
 export function validateRoute(ds: Dataset, r: OsmRelation): Issue[] {
   const out: Issue[] = [],
@@ -148,10 +156,42 @@ export function validateRoute(ds: Dataset, r: OsmRelation): Issue[] {
         },
       });
 
-    if (known.length && !countGaps(legs) && known.length === legs.length) {
-      const stops = servedStops(ds, r),
-        line = traceLine(ds, legs),
-        pos = stopPositions(line, stops);
+    const stops = servedStops(ds, r),
+      whole = known.length > 0 && !countGaps(legs) && known.length === legs.length,
+      line = whole ? traceLine(ds, legs) : null,
+      extras = extraStops(ds, r, line);
+    for (const clear of [true, false]) {
+      const list = extras.filter(x => !!x.drop === clear);
+      if (!list.length) continue;
+      const drop = new Set(list.flatMap(x => x.drop ?? []).flatMap(i => stops[i].entries.map(e => e.index)));
+      out.push({
+        code: 'twice',
+        severity: 'problem',
+        title: list.length === 1 ? 'Stop listed twice' : `${list.length} stops listed twice`,
+        detail: list.slice(0, 3).map(saidTwice).join('; '),
+        members: list.flatMap(x => x.at.map(i => stops[i].entries[0].index)),
+        fix: clear
+          ? {
+              ...(drop.size > 1 && list.flatMap(x => x.drop!).length > 1
+                ? { label: 'Remove the extra ones' }
+                : { label: 'Remove the extra one' }),
+              about: `Takes out ${list
+                .flatMap(x => x.drop!)
+                .map(i => `number ${i + 1}`)
+                .join(', ')}`,
+              run: tx => tx.members(r.id, ms => ms.filter((_, i) => !drop.has(i))),
+            }
+          : undefined,
+      });
+    }
+    if (line) {
+      const pos = stopPositions(line, stops),
+        extra = new Set(extras.flatMap(x => x.drop ?? [])),
+        kept = stops.flatMap((_, i) => (extra.has(i) ? [] : [i])),
+        right = stopPositions(
+          line,
+          kept.map(i => stops[i]),
+        );
       const far = pos.flatMap((p, i) => (stops[i].at && p.along === null ? [i] : []));
       if (far.length)
         out.push({
@@ -164,7 +204,7 @@ export function validateRoute(ds: Dataset, r: OsmRelation): Issue[] {
             .join('; '),
           members: far.map(i => stops[i].entries[0].index),
         });
-      const jumbled = pos.flatMap((p, i) => (!p.inOrder ? [i] : []));
+      const jumbled = kept.filter((_, k) => !right[k].inOrder);
       if (jumbled.length) {
         const order = stops
           .map((s, i) => ({ s, along: pos[i].along ?? (i ? pos[i - 1].along : 0) ?? 0 }))
@@ -189,6 +229,19 @@ export function validateRoute(ds: Dataset, r: OsmRelation): Issue[] {
           },
         });
       }
+      const ways = jumbled.length ? null : fromFirstStop(ds, r);
+      if (ways)
+        out.push({
+          code: 'start',
+          severity: 'maybe',
+          title: 'Ways do not start at the first stop',
+          detail: 'This is a circular route, so it can stay as it is.',
+          fix: {
+            label: 'Start at the first stop',
+            about: 'Lists the same ways from the road with the first stop',
+            run: tx => tx.members(r.id, ms => stopsFirst(ds, ms, ways)),
+          },
+        });
     }
   }
   if (!cls.includes('path'))

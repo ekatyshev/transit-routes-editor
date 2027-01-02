@@ -4,7 +4,7 @@ import type { NameRule } from '../model/names';
 import { RAIL_FOR, ROAD_CLASSES } from '../model/router';
 import type { Dataset, Incoming } from './dataset';
 import { changesetXml, type DiffRow, parseDiff } from './osc';
-import { type BBox, keyOf, type LonLat, type OsmElement } from './types';
+import { type BBox, type Kind, keyOf, type LonLat, type OsmElement } from './types';
 
 export interface Area {
   id: number;
@@ -54,6 +54,37 @@ export const editorLinks = (id: number, server: 'live' | 'sandbox' | 'demo') =>
           : []),
         { name: 'iD', url: `${SERVERS[server].web}/edit?editor=id&relation=${id}` },
       ];
+/**
+ * The same place in other editors, with the stop or road that was clicked chosen there. Both open close enough to edit.
+ * JOSM is asked by its Remote Control, which loads the surroundings of the point.
+ */
+export function placeLinks(
+  at: LonLat,
+  zoom: number,
+  server: 'live' | 'sandbox' | 'demo',
+  on?: { type: Kind; id: number },
+) {
+  if (server === 'demo') return [];
+  const el = on && on.id > 0 ? on : undefined,
+    z = Math.min(20, Math.max(17, Math.round(zoom))),
+    n = (x: number) => x.toFixed(6),
+    dy = 0.0012 * 2 ** (18 - z),
+    dx = dy / Math.cos((at[1] * Math.PI) / 180);
+  return [
+    {
+      name: 'iD',
+      url: `${SERVERS[server].web}/edit?editor=id${el ? `&${el.type}=${el.id}` : ''}#map=${z}/${n(at[1])}/${n(at[0])}`,
+    },
+    ...(server === 'live'
+      ? [
+          {
+            name: 'JOSM',
+            url: `http://127.0.0.1:8111/load_and_zoom?left=${n(at[0] - dx)}&right=${n(at[0] + dx)}&bottom=${n(at[1] - dy)}&top=${n(at[1] + dy)}${el ? `&select=${el.type}${el.id}` : ''}`,
+          },
+        ]
+      : []),
+  ];
+}
 export const SERVERS = {
   live: { api: 'https://api.openstreetmap.org', web: 'https://www.openstreetmap.org' },
   sandbox: { api: 'https://master.apis.dev.openstreetmap.org', web: 'https://master.apis.dev.openstreetmap.org' },
