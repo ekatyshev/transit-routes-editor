@@ -6,6 +6,7 @@ The user manual is in [docs/manual](docs/manual/README.md), one page per topic. 
 
 - Read the pages that touch what you changed. Correct the text, and describe what is new where a user would look for it. A change that nobody would notice from the manual needs nothing.
 - Bold is only for words that stand in the interface, exactly as written there. `test/manual.test.ts` fails when the editor no longer has them, when a fix for a problem is not described, or when a link or picture is missing.
+- [actions.md](docs/manual/actions.md) has a row for every action. A new button, field or click on the map needs one, and its name goes to that row in `test/actions.ts`; the test names what is missing or gone. It cannot see when a condition changes, so **when you change when something is shown or switched off, correct the When column**. Read this page first to find out what the editor can do, and check the code before you change anything.
 - After a change in `HOTKEYS`, run `npm run manual:hotkeys`. It writes `hotkeys.md`.
 - When something in a picture looks different, take it again on the sample town: `npm run build`, `npm run preview &`, then `ONLY=name npm run manual:images`, and look at the result. `test/manual-images.mjs` has the names. Commit only the pictures that changed.
 

@@ -16,7 +16,8 @@ TREdi is a web editor for public transport routes in OpenStreetMap. It shows the
 10. [Changing many routes at once](many-routes.md)
 11. [Reviewing and saving](saving.md)
 12. [Settings](settings.md): server, side of traffic, names of routes, possible issues
-13. [Hotkeys](hotkeys.md)
+13. [List of actions](actions.md): everything you can do, where it is, when it is available, and its hotkey
+14. [Hotkeys](hotkeys.md)
 
 ## Words used here
 

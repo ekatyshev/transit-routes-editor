@@ -1,7 +1,9 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { HOTKEYS } from '../src/ui/keys';
+import { ACTIONS, NOT_LISTED } from './actions';
+import { controls } from './controls';
 
 // Keeps docs/manual in step with the editor. When one of these fails, correct the page; for the hotkeys run `npm run manual:hotkeys`.
 const DIR = 'docs/manual',
@@ -44,6 +46,49 @@ it('names only what the editor has', () => {
       .map(l => `${f}: ${l}`),
   );
   expect(gone).toEqual([]);
+});
+
+describe('the list of actions', () => {
+  const rows = text('actions.md')
+    .split('\n')
+    .filter(l => /^\| (?!Action |---)/.test(l))
+    .map(l =>
+      l
+        .slice(1, -1)
+        .split('|')
+        .map(c => c.trim()),
+    );
+  const name = (r: string[]) => r[0].replaceAll('**', ''),
+    found = controls();
+
+  it('has every action of the editor, and none that is gone', () => {
+    // Something new to press gets a row in actions.md, and its name here goes to that row in test/actions.ts.
+    const known = [...Object.values(ACTIONS).flat(), ...NOT_LISTED],
+      there = found.map(c => c.at);
+    expect(there.length).toBeGreaterThan(200);
+    expect({
+      'new in the editor': there.filter(c => !known.includes(c)),
+      'gone from the editor': known.filter(c => !there.includes(c)),
+      'in two rows': known.filter((c, i) => known.indexOf(c) !== i),
+    }).toEqual({ 'new in the editor': [], 'gone from the editor': [], 'in two rows': [] });
+    expect(rows.map(name)).toEqual(Object.keys(ACTIONS));
+  });
+
+  it('says for each action what it does, where it is and when', () => {
+    expect(rows.filter(r => r.length !== 5 || r.slice(0, 4).some(c => !c)).map(name)).toEqual([]);
+  });
+
+  it('has the hotkey of each action', () => {
+    const keys = HOTKEYS.flatMap(g => g[1].map(k => k[0])),
+      shown = (r: string[]) => [...r[4].matchAll(/`([^`]+)`/g)].map(m => m[1]);
+    expect(keys.filter(k => !rows.some(r => shown(r).includes(k)))).toEqual([]);
+    expect(rows.flatMap(r => shown(r).filter(k => !keys.includes(k)))).toEqual([]);
+    const wrong = found.filter(c => {
+      const r = rows.find(r => ACTIONS[name(r)]?.includes(c.at));
+      return r && c.key && keys.includes(c.key) && !shown(r).includes(c.key);
+    });
+    expect(wrong).toEqual([]);
+  });
 });
 
 it('describes every fix the checks offer', () => {
