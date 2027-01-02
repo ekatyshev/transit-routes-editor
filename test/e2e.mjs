@@ -3061,7 +3061,11 @@ try {
     await call(one, 'lost');
     assert.equal(await name(one), 'A,1,false');
     if (shots) await one.screenshot({ path: `${shots}/83-tabs.png` });
-    await one.getByRole('button', { name: 'Continue here' }).click();
+    // Pressed while this tab is just asking by itself, it counts all the same.
+    await one.getByRole('button', { name: 'Continue here' }).evaluate(e => {
+      void app.tabs.sync();
+      e.click();
+    });
     await one.waitForFunction(() => app.mayEdit);
     assert.equal(await name(one), 'B,1,true');
     await two.waitForFunction(() => !app.mayEdit && !app.editMode);

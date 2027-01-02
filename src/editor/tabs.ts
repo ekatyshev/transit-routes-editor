@@ -20,6 +20,8 @@ export class Tabs {
   private letGo: (() => void) | null = null;
   private waiting: AbortController | null = null;
   private claiming = false;
+  /** The button was pressed while this tab was asking by itself. */
+  private pressed = false;
   private heard: ((a: Answer) => void) | null = null;
 
   /** Another server has other changes, so its own lock. */
@@ -39,7 +41,11 @@ export class Tabs {
   }
   async claim(now: boolean) {
     const { name } = this;
-    if (!name || this.holding || this.claiming) return;
+    if (!name || this.holding) return;
+    if (this.claiming) {
+      this.pressed ||= now;
+      return;
+    }
     // Browsers have locks only on safe pages. Without them it is as it was: every tab edits.
     if (typeof navigator === 'undefined' || !navigator.locks) return this.take();
     this.claiming = true;
@@ -55,6 +61,9 @@ export class Tabs {
       this.app.emit();
     } finally {
       this.claiming = false;
+      const again = this.pressed;
+      this.pressed = false;
+      if (again) await this.claim(true);
     }
   }
   /** True when this tab got the lock. It is held until `letGo`, or until another tab takes it. */
