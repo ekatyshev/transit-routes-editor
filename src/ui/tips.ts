@@ -2,7 +2,8 @@ import { keyText } from './keys';
 
 /**
  * Tooltips in the style of UUI, one for the whole page. An element says what it is with `data-tip`: the first line is its name,
- * the lines after it tell how to use it. `data-key` is the shortcut. A single line on anything but a picture is only a remark.
+ * the lines after it tell how to use it. `data-key` is the shortcut. The name is bold only when something follows it. With
+ * `data-list` the lines are all of one kind, such as the problems of a route.
  */
 const DELAY = 350;
 export function startTips(): () => void {
@@ -28,16 +29,15 @@ export function startTips(): () => void {
   const show = (el: Element) => {
     const text = el.getAttribute('data-tip');
     if (!text || !el.isConnected) return;
-    const [name, ...rest] = text.split('\n'),
-      key = el.getAttribute('data-key'),
-      named = rest.length > 0 || !!key || el.matches('.icon,.quiet,[data-name]');
+    const [name, ...rest] = el.hasAttribute('data-list') ? [text] : text.split('\n'),
+      key = el.getAttribute('data-key');
     const part = (tag: string, text: string) => {
       const e = document.createElement(tag);
       e.textContent = text;
       return e;
     };
     const head = document.createElement('div');
-    head.append(part(named ? 'b' : 'span', name));
+    head.append(part(rest.length ? 'b' : 'span', name));
     if (key) head.append(part('kbd', keyText(key)));
     box.replaceChildren(head, ...(rest.length ? [part('p', rest.join('\n'))] : []));
     box.showPopover();
@@ -81,7 +81,6 @@ export function startTips(): () => void {
     // The buttons of the map come with plain ones.
     if (el?.hasAttribute('title')) {
       el.setAttribute('data-tip', el.getAttribute('title')!);
-      el.setAttribute('data-name', '');
       el.removeAttribute('title');
     }
     return off ?? el;

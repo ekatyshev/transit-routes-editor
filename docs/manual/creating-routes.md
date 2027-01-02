@@ -5,10 +5,10 @@ There are several ways to start:
 - Press **Create new route** above the list.
 - Right-click a road or stop and choose **New route from here**. You go straight on to drawing by keyboard.
 - Click a road or stop, and press **Create new route** in the list of its routes.
-- For another variant of a route or line, press [**Create route variant**](lines.md#add-a-variant) in its panel.
+- For another variant of a route or line, press [**Create route variant**](lines.md#add-a-variant) while editing it.
 - Start from a route that exists: [the opposite direction](#the-opposite-direction) or [a copy](#a-copy).
 
-The new route opens for editing at once, in the **Info** tab, where you fill in its type and number. If you leave it before you have done anything, it goes away again.
+The new route opens for editing at once, in the **Info** tab, where you fill in its type and number. If you stop editing before it has a stop or a road, it is not created. Press **Undo** in the message to get it back with the tags you filled in.
 
 ## From stops
 

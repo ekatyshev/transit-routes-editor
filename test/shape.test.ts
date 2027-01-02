@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { connect, type Px, rounded } from '../src/model/curve';
+import { beside, besideRing, connect, type Px, partOf } from '../src/model/curve';
 import { loopCuts, piecesOf, splitWay, undoSplits } from '../src/model/split';
 import { joinLines, legWhole, shiftOf, traceRoute } from '../src/model/trace';
 import type { LonLat } from '../src/osm/types';
@@ -50,20 +50,81 @@ const sharpest = (c: Px[]) =>
   );
 const P = (...c: [number, number][]) => c.map(([x, y]) => ({ x, y })),
   near = (p: Px, x: number, y: number) => expect(Math.hypot(p.x - x, p.y - y)).toBeLessThan(0.01);
-it('rounds the corners of the line, with the same curve on both sides of the road', () => {
+/** Whether the line crosses itself. */
+const crosses = (c: Px[]) => {
+  const k = (a: Px, b: Px, p: Px) => Math.sign((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x));
+  return c.some((a, i) =>
+    c.some((p, j) => {
+      const b = c[i + 1],
+        q = c[j + 1];
+      return j > i + 1 && b && q && k(a, b, p) * k(a, b, q) < 0 && k(p, q, a) * k(p, q, b) < 0;
+    }),
+  );
+};
+it('draws the line beside the road with rounded corners on both sides', () => {
   const c = P([0, 0], [100, 0], [100, 100]); // east and then south, a turn to the right
   for (const off of [4, -4]) {
-    const out = rounded({ c, off }, 8);
-    expect(sharpest(out)).toBeLessThan(15);
-    expect(out[0]).toEqual(c[0]);
-    expect(out.at(-1)).toEqual(c[2]);
+    const out = beside({ c, off }, 8);
+    expect(sharpest(out)).toBeLessThan(25);
+    near(out[0], 0, off);
+    near(out.at(-1)!, 100 - off, 100);
+    expect(Math.min(...out.map(p => Math.hypot(p.x - 100 + off, p.y - off)))).toBeGreaterThan(1.5); // cuts the corner
   }
-  // On the inside the road itself turns with the radius of the line and its distance.
-  near(rounded({ c, off: 4 }, 8)[1], 88, 0);
-  near(rounded({ c, off: -4 }, 8)[1], 96, 0);
-  // Smaller where a piece is short, and none on the inside where it would cross itself.
-  near(rounded({ c: P([0, 0], [100, 0], [100, 6]), off: 4 }, 8)[1], 94, 0);
-  expect(rounded({ c: P([0, 0], [100, 0], [100, 3]), off: 4 }, 8)).toHaveLength(3);
+});
+/** A road that turns round by so many degrees in several short pieces. */
+const hairpin = (turn: number, pieces: number, size: number) => {
+  const c = P([0, 0], [150, 0]);
+  for (let i = 1; i <= pieces; i++) {
+    const h = ((turn / pieces) * i * Math.PI) / 180,
+      d = i === pieces ? 150 : size;
+    c.push({ x: c.at(-1)!.x + d * Math.cos(h), y: c.at(-1)!.y + d * Math.sin(h) });
+  }
+  return c;
+};
+it('draws very sharp turns without crossing, at every zoom', () => {
+  for (const turn of [120, 140, 160, 175])
+    for (const pieces of [1, 2, 4])
+      for (const zoom of [0.5, 1, 2, 4])
+        for (const off of [3, -3, 6, -6]) {
+          const c = hairpin(turn, pieces, 4).map(p => ({ x: p.x * zoom, y: p.y * zoom })),
+            out = beside({ c, off }, 9);
+          // Only where both sides of the turn are nearer to each other than the two lines beside them it can not be helped.
+          const apart = Math.abs(c.at(-1)!.y) > 2 * Math.abs(off) + 2;
+          if (apart) expect([turn, pieces, zoom, off, crosses(out)]).toEqual([turn, pieces, zoom, off, false]);
+          expect(out.every(p => Number.isFinite(p.x + p.y))).toBe(true);
+        }
+});
+it('goes round the end of the road where the route turns back', () => {
+  const c = P([0, 0], [100, 0], [0, 0]);
+  for (const off of [5, -5]) {
+    const out = beside({ c, off }, 8);
+    near(out[0], 0, off);
+    near(out.at(-1)!, 0, -off);
+    expect(crosses(out)).toBe(false);
+    expect(Math.max(...out.map(p => p.x))).toBeGreaterThan(101);
+  }
+});
+it('keeps a loop that the route drives', () => {
+  for (const side of [1, -1])
+    for (const off of [4, -4, 12]) {
+      const c = P([0, 60], [40, 60]);
+      for (let i = 0; i <= 14; i++) {
+        const a = Math.PI - (side * i * Math.PI) / 8;
+        c.push({ x: 70 + 30 * Math.cos(a), y: 60 + 30 * Math.sin(a) });
+      }
+      c.push({ x: c.at(-1)!.x, y: c.at(-1)!.y + side * 60 });
+      const out = beside({ c, off }, 9);
+      expect(crosses(out)).toBe(true);
+      expect(Math.max(...out.map(p => p.x))).toBeGreaterThan(80);
+    }
+});
+it('finds the part of the line that belongs to one road', () => {
+  const out = beside({ c: P([0, 0], [50, 0], [100, 0], [100, 100]), off: 4 }, 8),
+    part = partOf(out, 50, 100);
+  near(part[0], 50, 4);
+  expect(part.at(-1)!.x).toBeLessThan(100);
+  expect(part.at(-1)!.y).toBeLessThan(12);
+  near(partOf(out, 0, 50).at(-1)!, 50, 4);
 });
 it('connects the line where the route turns back, around the end of the road', () => {
   const c = connect({ c: P([0, 0], [100, 0]), off: 5 }, { c: P([100, 0], [0, 0]), off: 5 }, 8)!;
@@ -118,4 +179,17 @@ it('keeps a loop that was split by hand in two until a route has made use of it'
     tx.members(1, ms => ms.slice(0, 2));
   });
   expect(traceRoute(d, d.relation(1)!).at(-1)!.nodes).toEqual([1, 2, 3, 4, 5]);
+});
+
+it('closes the line beside a closed road', () => {
+  const ring = [0, 1, 2, 3, 4, 5, 6, 0].map(
+      (i): Px => ({
+        x: 60 * Math.cos((i * 2 * Math.PI) / 7),
+        y: 60 * Math.sin((i * 2 * Math.PI) / 7),
+      }),
+    ),
+    c = besideRing({ c: ring, off: 6 }, 8);
+  expect(c[0].x).toBeCloseTo(c.at(-1)!.x, 6);
+  expect(c[0].y).toBeCloseTo(c.at(-1)!.y, 6);
+  for (const p of c) expect(Math.abs(Math.hypot(p.x, p.y) - 54)).toBeLessThan(7);
 });

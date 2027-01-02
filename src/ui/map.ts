@@ -1,13 +1,16 @@
 import * as maplibregl from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { type App, BY_ITSELF } from '../app';
-import { connect, type Px, rounded } from '../model/curve';
+import { besideRing, beside as besideRoad, connect, type Px, partOf, type Spot } from '../model/curve';
+import { dist, project } from '../model/geo';
 import { seatOf } from '../model/lay';
 import type { Layer } from '../model/layers';
-import { classify, servedStops, wayCoords } from '../model/members';
+import { classify, type ServedStop, servedStops, wayCoords } from '../model/members';
 import { lineColorOf, modeOf, NEUTRAL_LINE } from '../model/modes';
+import { repeatsOf } from '../model/repeats';
 import { RAIL_FOR, wayCost } from '../model/router';
-import { joinLines, type Leg, legCoords, legWhole, shiftOf, traceRoute } from '../model/trace';
+import type { Place } from '../model/split';
+import { isClosed, joinLines, type Leg, legCoords, legWhole, shiftOf, traceRoute } from '../model/trace';
 import { type BBox, keyOf, type LonLat, type OsmRelation, type OsmWay } from '../osm/types';
 import { label } from './lang';
 import { inkOn } from './parts';
@@ -21,7 +24,7 @@ export interface Pick {
   way?: number;
   member?: number;
   drive?: { key: string; edges: number };
-  split?: number;
+  split?: Place;
   own: { way: number; index: number }[];
 }
 type FC = { type: 'FeatureCollection'; features: any[] };
@@ -83,6 +86,20 @@ interface Drawn {
   color: string;
   run: number;
 }
+/** The part of a line that lies beside one road of the open route. */
+interface Part {
+  line: number;
+  from: number;
+  to: number;
+}
+/** Where the number of a stop is drawn. A stop that is passed twice has two, side by side. */
+interface Mark {
+  at: LonLat;
+  shift: number;
+  members: number[];
+}
+/** How far the numbers of one stop are to the left and right of it: they overlap by a quarter. */
+const APART = 9.4;
 
 export class MapView {
   map: maplibregl.Map;
@@ -195,6 +212,7 @@ export class MapView {
       const b = this.map.getBounds();
       return { bbox: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], zoom: this.map.getZoom() };
     };
+    app.showPointed = () => this.renderPicked();
     app.flyTo = (t, near = 16) =>
       requestAnimationFrame(() => {
         this.map.resize();
@@ -275,12 +293,15 @@ export class MapView {
       'gaps',
       'stops',
       'selstops',
+      'picked',
+      'pickedstops',
       'offer',
       'offerpts',
       'drive',
       'drivepts',
       'drivekeys',
       'splitpts',
+      'splitnew',
       'moveway',
       'movept',
     ])
@@ -350,20 +371,8 @@ export class MapView {
     );
     // The line of the open route. Its roads are joined, because lines that are drawn beside the road cross or stick out where two of them meet at a corner.
     const corners = { 'line-join': 'miter', 'line-miter-limit': 4 };
-    L(
-      'sel-case',
-      'flow',
-      'line',
-      { 'line-color': token('--map-edge'), 'line-width': byZoom(5, 10), 'line-offset': offset },
-      corners,
-    );
-    L(
-      'sel-line',
-      'flow',
-      'line',
-      { 'line-color': ['get', 'color'], 'line-width': byZoom(3, 6.5), 'line-offset': offset },
-      corners,
-    );
+    L('sel-case', 'flow', 'line', { 'line-color': token('--map-edge'), 'line-width': byZoom(5, 10) }, corners);
+    L('sel-line', 'flow', 'line', { 'line-color': ['get', 'color'], 'line-width': byZoom(3, 6.5) }, corners);
     // The same line once more as one picture with its white edges and paler chevrons that point the way the route goes. So where two
     // lines cross, the upper one covers the lower one with its edges, arrows and all. The two layers above round off the ends.
     L(
@@ -373,11 +382,34 @@ export class MapView {
       {
         'line-pattern': ['step', ['zoom'], ['get', 'plain'], 12, ['get', 'arrow']],
         'line-width': byZoom(5, 10),
-        'line-offset': offset,
       },
       { ...corners, 'line-cap': 'butt' },
       ['has', 'arrow'],
     );
+    // The chosen road and what is pointed at in a list: yellow on both sides of the line of the route, which is drawn once more on top.
+    for (const main of [false, true]) {
+      const id = main ? 'picked' : 'picked-also',
+        of = ['==', ['get', 'main'], main];
+      L(
+        id,
+        'picked',
+        'line',
+        { 'line-color': token(main ? '--app-selected' : '--map-selected-also'), 'line-width': byZoom(10, 18) },
+        { 'line-cap': 'butt' },
+        of,
+      );
+      L(
+        id + '-line',
+        'picked',
+        'line',
+        {
+          'line-pattern': ['step', ['zoom'], ['get', 'plain'], 12, ['get', 'arrow']],
+          'line-width': byZoom(5, 10),
+        },
+        { ...corners, 'line-cap': 'butt' },
+        of,
+      );
+    }
     // Its roads one by one. They are not seen, only clicked.
     L('sel', 'sel', 'line', {
       'line-color': token('--map-edge'),
@@ -423,6 +455,22 @@ export class MapView {
       'circle-stroke-color': token('--map-stop-border'),
       'circle-stroke-width': 1.8,
     });
+    // What is pointed at in the list of stops, and the other places of a chosen stop that is in the route more than once.
+    L('picked-dot', 'pickedstops', 'circle', { 'circle-radius': 8.5, 'circle-color': token('--map-selected-also') });
+    m.setLayerZoomRange('picked-dot', 0, NUMBERS);
+    L(
+      'picked-stop',
+      'pickedstops',
+      'symbol',
+      {},
+      {
+        'icon-image': ['get', 'mark'],
+        'icon-offset': ['get', 'shift'],
+        'icon-allow-overlap': true,
+        'icon-ignore-placement': true,
+      },
+    );
+    m.setLayerZoomRange('picked-stop', NUMBERS, 24);
     // Circle and number are one picture, so that a stop lying over another one covers its number as well.
     // From afar the same marks as below, without numbers: the picked stop is yellow inside a ring of the route's colour.
     L(
@@ -449,6 +497,7 @@ export class MapView {
       {},
       {
         'icon-image': ['get', 'mark'],
+        'icon-offset': ['get', 'shift'],
         'icon-allow-overlap': true,
         'icon-ignore-placement': true,
         'symbol-sort-key': ['get', 'over'],
@@ -564,6 +613,13 @@ export class MapView {
       'circle-stroke-color': token('--map-direction'),
       'circle-stroke-width': 2,
     });
+    // A new point for the split, which goes along the road under the mouse.
+    L('splitnew', 'splitnew', 'circle', {
+      'circle-radius': 6,
+      'circle-color': token('--map-point'),
+      'circle-stroke-color': token('--map-direction'),
+      'circle-stroke-width': 2,
+    });
     // The stop that can be dragged, and the road it stays on.
     L('moveway', 'moveway', 'line', { 'line-color': token('--map-direction'), 'line-width': byZoom(3, 5) });
     L('movept', 'movept', 'circle', {
@@ -578,7 +634,7 @@ export class MapView {
       () => {
         for (const id of this.marks) {
           const [what, n, color, on] = id.split(' ');
-          m.updateImage(id, what === 'key' ? keyMark(n) : stopMark(n, color, !!on));
+          if (what !== 'halo') m.updateImage(id, what === 'key' ? keyMark(n) : stopMark(n, color, !!on));
         }
       },
       () => {},
@@ -592,14 +648,24 @@ export class MapView {
         ],
         { layers },
       );
+    /** Where the middle of a mark is on the screen. */
+    const middle = (f: maplibregl.MapGeoJSONFeature) => {
+      const q = m.project((f.geometry as any).coordinates);
+      return { x: q.x + (f.layer.id === 'selstops-n' ? (f.properties.dx ?? 0) : 0), y: q.y };
+    };
     // The mark of a stop on the route is large and may lie half over the stop across the road. The one whose middle is nearer is meant.
     const stopAt = (p: { x: number; y: number }, r: number, more: number) => {
-      const far = (f?: { geometry: unknown }) => {
+      const far = (f?: maplibregl.MapGeoJSONFeature) => {
         if (!f) return Infinity;
-        const q = m.project((f.geometry as any).coordinates);
+        const q = middle(f);
         return Math.hypot(q.x - p.x, q.y - p.y);
       };
-      const sel = near(p, ['selstops', 'selstops-n'], r)[0],
+      const on = near(p, ['selstops', 'selstops-n'], r),
+        place = String((on[0]?.geometry as any)?.coordinates),
+        // Of two numbers of one stop the nearer one.
+        sel = on
+          .filter(f => String((f.geometry as any).coordinates) === place)
+          .sort((a, b) => far(a) - far(b) || b.properties.over - a.properties.over)[0],
         stop = near(p, ['stops'], r + more).sort((a, b) => far(a) - far(b))[0];
       return far(stop) < far(sel) - 1 ? { stop } : { sel, stop };
     };
@@ -609,12 +675,6 @@ export class MapView {
         free = this.free,
         { sel, stop } = stopAt(p, 4, 2);
       const roads = tool === 'pick' ? near(p, ['roads'], 6) : free ? near(p, ['roads', 'old', 'sel'], 5) : [];
-      const cut =
-        tool === 'split' || tool === 'loop'
-          ? near(p, ['splitpts'], 5)
-              .map(f => ({ f, q: m.project((f.geometry as any).coordinates) }))
-              .sort((a, b) => Math.hypot(a.q.x - p.x, a.q.y - p.y) - Math.hypot(b.q.x - p.x, b.q.y - p.y))[0]?.f
-          : undefined;
       const own = free
         ? near(p, ['sel'], 4)
             .filter(f => f.properties.index !== undefined)
@@ -635,7 +695,7 @@ export class MapView {
         stop: s && { type: s.type, id: s.ref },
         member: sel && sel.properties.index >= 0 ? (sel.properties.index as number) : undefined,
         own,
-        split: cut?.properties.node as number | undefined,
+        split: tool === 'split' || tool === 'loop' ? this.cutAt(p) : undefined,
         drive: d && { key: d.key, edges: d.edges },
         way: roads.length
           ? this.closest(
@@ -717,7 +777,10 @@ export class MapView {
         tip.hidden = true;
       },
       hovers = matchMedia('(hover: hover)');
-    box.addEventListener('mouseleave', hide);
+    box.addEventListener('mouseleave', () => {
+      hide();
+      this.preview(null);
+    });
     m.on('movestart', hide);
     m.on('mousemove', e => {
       if (m.isMoving()) return;
@@ -726,12 +789,13 @@ export class MapView {
         s = f?.properties as any;
       tip.hidden = !s;
       if (f) {
-        const q = m.project((f.geometry as any).coordinates);
+        const q = middle(f);
         tip.textContent = label(this.app.ds.get(keyOf(s.type, s.ref))?.tags) ?? 'Unnamed stop';
         tip.style.left = `${q.x}px`;
         tip.style.top = `${q.y - (f.layer.id === 'stops' ? 10 : 16)}px`;
       }
       const t = this.app.tool,
+        cut = t === 'split' ? this.cutAt(e.point) : undefined,
         hit = near(
           e.point,
           t === 'drive'
@@ -747,11 +811,12 @@ export class MapView {
                     : ['selstops', 'selstops-n', 'stops', ...(t === 'none' ? ['routes', 'roads', 'sel'] : [])],
           4,
         );
+      this.preview(typeof cut === 'object' ? cut : null);
       m.getCanvas().style.cursor = this.onMoving(e.point, 12)
         ? 'move'
         : t === 'newstop'
           ? 'crosshair'
-          : hit.length
+          : hit.length || cut !== undefined
             ? 'pointer'
             : '';
     });
@@ -773,6 +838,36 @@ export class MapView {
     this.app.emit();
     this.app.loadForTool();
     this.app.fetchHere();
+  }
+  private previewed = '';
+  private preview(at: LonLat | null) {
+    const k = String(at);
+    if (k === this.previewed) return;
+    this.previewed = k;
+    this.put('splitnew', at ? [point(at, {})] : []);
+  }
+  /** Where a road would be cut by a click here: at one of its points close by, or else right there on its line. */
+  private cutAt(p: { x: number; y: number }): Place | undefined {
+    const { app, map: m } = this,
+      away = (at: LonLat) => {
+        const q = m.project(at);
+        return Math.hypot(q.x - p.x, q.y - p.y);
+      };
+    if (app.asking || app.splitting === null) return;
+    const ready = app
+      .splitPoints()
+      .map(x => ({ ...x, d: away(x.at) }))
+      .sort((a, b) => a.d - b.d)[0];
+    if (ready?.d <= 10) return ready.node;
+    if (app.loops.current) return;
+    const c = wayCoords(app.ds, app.splitting),
+      q = m.unproject([p.x, p.y]),
+      on = c.length > 1 ? project([q.lng, q.lat], c).at : null;
+    // Right at its end a road can not be split.
+    if (!on || away(on) > 20) return;
+    const w = app.ds.way(app.splitting)!;
+    const end = isClosed(w) ? [] : [c[0], c[c.length - 1]];
+    return end.some(e => dist(e, on) < 1 || away(e) < 8) ? undefined : on;
   }
   /** Whether this is the stop that can be dragged now. */
   private onMoving(p: { x: number; y: number }, r: number) {
@@ -1039,8 +1134,9 @@ export class MapView {
       ? `ask|${ask.map(r => r.way)}`
       : app.splitting === null
         ? ''
-        : `${ds.rev}|${app.splitting}|${app.loops.current?.pointing}|${app.firstCut}`;
+        : `${ds.rev}|${app.splitting}|${app.loops.current?.pointing}|${app.firstCut}|${app.selected}`;
     if (pk !== this.last.split) {
+      this.preview(null);
       this.last.split = pk;
       this.put(
         'splitpts',
@@ -1048,7 +1144,9 @@ export class MapView {
           ? ask.flatMap(r => r.cuts.map(c => point(c.at, { junction: true })))
           : app
               .splitPoints()
-              .map(p => point(p.at, { node: p.node, junction: p.junction, first: p.node === app.firstCut }))
+              .map(p =>
+                point(p.at, { node: p.node, junction: p.junction, first: String(p.node) === String(app.firstCut) }),
+              )
               .sort((a, b) => Number((a.properties as any).junction) - Number((b.properties as any).junction)),
       );
     }
@@ -1197,13 +1295,35 @@ export class MapView {
     }
     return id;
   }
+  private halo(): string {
+    const id = 'halo';
+    if (!this.marks.has(id)) {
+      this.marks.add(id);
+      if (this.map.hasImage(id)) this.map.removeImage(id);
+      this.map.addImage(id, haloMark(), { pixelRatio: MARK });
+    }
+    return id;
+  }
   private arrow(color: string, plain = false): string {
     const id = (plain ? 'plain ' : 'arrow ') + color;
     if (!this.map.hasImage(id)) this.map.addImage(id, arrowMark(color, plain), { pixelRatio: MARK });
     return id;
   }
   /** The line of the open route: what is only shown, and the way it goes. Stretches of one `run` follow each other without a gap. */
-  private route: { plain: Drawn[]; flow: Drawn[]; zoom: number } = { plain: [], flow: [], zoom: -1 };
+  private route: {
+    plain: Drawn[];
+    flow: Drawn[];
+    zoom: number;
+    legs: Map<number, LonLat[]>;
+    whole: Map<number, number>;
+  } = NO_LINE;
+  /** The same as it is drawn at this zoom, in degrees, and which part of it each road has. */
+  private shaped: { lines: Spot[][]; plain: LonLat[][]; parts: Map<number, Part[]> } = {
+    lines: [],
+    plain: [],
+    parts: new Map(),
+  };
+  private stopMarks: Mark[] = [];
   /** Curves and the distance from the road are as large on the screen at every zoom, so the line is worked out again when that has changed. */
   private drawLine() {
     const m = this.map,
@@ -1217,7 +1337,8 @@ export class MapView {
         c.map((p): LonLat => {
           const l = m.unproject([p.x, p.y]);
           return [l.lng, l.lat];
-        });
+        }),
+      dots = (c: Spot[]): LonLat[] => c.map(p => [p.x, p.y]);
     const list = flow.map(px),
       look = (color: string) => ({ color, arrow: this.arrow(color), plain: this.arrow(color, true) }),
       joints: any[] = [];
@@ -1226,13 +1347,86 @@ export class MapView {
         p = a?.c.at(-1);
       if (!a || a.run !== b.run || k < 0.5 || p!.x !== b.c[0].x || p!.y !== b.c[0].y) return;
       const c = connect(a, b, width);
-      if (c) joints.push(line(back(c), { off: 0, ...look(b.color) }));
+      if (c) joints.push(line(back(c), look(b.color)));
     });
+    const lines = list.map(l =>
+        besideRoad(l, width).map((p): Spot => {
+          const g = m.unproject([p.x, p.y]);
+          return { x: g.lng, y: g.lat, at: p.at };
+        }),
+      ),
+      rest = plain.map(l => {
+        const s = px(l),
+          [a, z] = [s.c[0], s.c[s.c.length - 1]];
+        return back(s.c.length > 3 && a.x === z.x && a.y === z.y ? besideRing(s, width) : besideRoad(s, width));
+      });
     this.put('flow', [
-      ...plain.map(l => line(back(rounded(px(l), width)), { off: l.off, color: l.color })),
-      ...list.map((l, i) => line(back(rounded(l, width)), { off: flow[i].off, ...look(l.color) })),
+      ...rest.map((c, i) => line(c, { color: plain[i].color })),
+      ...lines.map((c, i) => line(dots(c), look(list[i].color))),
       ...joints,
     ]);
+    // Every road has brought its own points into the line, which tells where its part is.
+    const of = new Map<LonLat, number>(),
+      parts = new Map<number, Part[]>();
+    for (const [index, c] of this.route.legs) for (const p of c) of.set(p, index);
+    flow.forEach((l, i) => {
+      let run = 0;
+      l.c.forEach((p, k) => {
+        const index = of.get(p),
+          q = list[i].c,
+          from = run;
+        if (k) run += Math.hypot(q[k].x - q[k - 1].x, q[k].y - q[k - 1].y);
+        if (index === undefined || !k) return;
+        const mine = parts.get(index) ?? [],
+          last = mine[mine.length - 1];
+        if (last?.line === i && last.to === from) last.to = run;
+        else mine.push({ line: i, from, to: run });
+        parts.set(index, mine);
+      });
+    });
+    this.shaped = { lines, plain: rest, parts };
+    this.renderPicked();
+  }
+  /** The chosen road, the other times the route takes it, and what is pointed at in a list. Nothing else is drawn for that, so it is quick. */
+  renderPicked() {
+    const { app } = this,
+      r = app.route;
+    if (!this.ready) return;
+    if (!r || app.onLine) {
+      this.put('picked', []);
+      this.put('pickedstops', []);
+      return;
+    }
+    const main = new Set(app.chosen.size ? app.chosen : app.member === null ? [] : [app.member]),
+      same = app.member === null || app.chosen.size ? [] : (repeatsOf(r).get(app.member)?.all ?? []),
+      also = new Set([...same, ...app.pointed].filter(i => !main.has(i)));
+    const color = lineColorOf(r.tags),
+      look = { arrow: this.arrow(color), plain: this.arrow(color, true) },
+      { lines, plain, parts } = this.shaped;
+    // On the inside of a very sharp turn nearly nothing of a short road may be left of the line. Then the road itself is shown.
+    const seen = (cs: LonLat[][]) =>
+      cs.some(c => {
+        const q = c.map(p => this.map.project(p));
+        return q.some(p => Math.hypot(p.x - q[0].x, p.y - q[0].y) > 8);
+      });
+    const of = (i: number, on: boolean) => {
+      const whole = this.route.whole.get(i),
+        drawn = (parts.get(i) ?? [])
+          .map(p => partOf(lines[p.line], p.from, p.to).map((p): LonLat => [p.x, p.y]))
+          .filter(c => c.length > 1),
+        road = this.route.legs.get(i);
+      return [
+        ...(whole === undefined ? [] : [line(plain[whole], { main: on, arrow: look.plain, plain: look.plain })]),
+        ...(seen(drawn) || !road || road.length < 2 ? drawn : [road]).map(c => line(c, { main: on, ...look })),
+      ];
+    };
+    this.put('picked', [...[...also].flatMap(i => of(i, false)), ...[...main].flatMap(i => of(i, true))]);
+    this.put(
+      'pickedstops',
+      this.stopMarks
+        .filter(s => s.members.some(i => also.has(i)) && !s.members.some(i => main.has(i)))
+        .map(s => point(s.at, { mark: this.halo(), shift: [s.shift, 0] })),
+    );
   }
   private renderSelected() {
     const { app } = this,
@@ -1263,8 +1457,9 @@ export class MapView {
           ]
         : [];
     if (!r) {
-      this.route = { plain: [], flow: [], zoom: -1 };
-      for (const s of ['old', 'sel', 'flow', 'gaps', 'selstops', 'range']) this.put(s, []);
+      this.route = NO_LINE;
+      this.stopMarks = [];
+      for (const s of ['old', 'sel', 'flow', 'gaps', 'selstops', 'range', 'picked', 'pickedstops']) this.put(s, []);
       const cut = app.splitting !== null ? wayCoords(ds, app.splitting) : [];
       if (cut.length > 1) this.put('range', [line(cut, {})]);
       if (ask.length) this.put('range', ask);
@@ -1340,16 +1535,28 @@ export class MapView {
       lines.map(l => line(l.all, { ...l.p, off: l.off })),
     );
     // First what the route has but does not drive: the rest of a loop, or of the road being laid. It gets no arrows. Then the way it goes.
-    const own = lines.map(l => ({ ...l, color: l.faint ? mix(color) : color })),
-      every = [...rest.map(l => ({ ...l, faint: false })), ...own];
-    const plain = every
-      .filter(l => l.faint || l.all.length > l.c.length)
-      .map(l => ({ c: l.all, off: l.off, color: l.color, run: l.run }));
+    const own = lines.map(l => ({
+        ...l,
+        index: (l.p as { index: number }).index,
+        color: l.faint ? mix(color) : color,
+      })),
+      every = [...rest.map(l => ({ ...l, index: -1, faint: false })), ...own];
+    const extra = every.filter(l => l.faint || l.all.length > l.c.length),
+      plain = extra.map(l => ({ c: l.all, off: l.off, color: l.color, run: l.run }));
     const flow = joinLines(
       every.filter(l => !l.faint).map(({ c, off, color, run }) => ({ c, off, color, run })),
       (a, b) => a.off === b.off && a.run === b.run,
+      200, // it goes round where the road ends
     );
-    this.route = { plain, flow, zoom: -1 };
+    this.route = {
+      plain,
+      flow,
+      zoom: -1,
+      legs: new Map(own.filter(l => !l.faint).map(l => [l.index, l.c])),
+      whole: new Map(extra.flatMap((l, i) => (l.index >= 0 && !l.faint ? [[l.index, i]] : []))),
+    };
+    this.stopMarks = [];
+    const marks = this.numbers(r, color);
     this.drawLine();
     this.put(
       'old',
@@ -1369,38 +1576,52 @@ export class MapView {
             .map(w => wayCoords(ds, w))
             .filter(c => c.length > 1)
             .map(c => line(c, {}));
-    this.put(
-      'range',
-      ask.length
-        ? ask
-        : cutting.length
-          ? cutting
-          : pickedRoad.length
-            ? pickedRoad
-            : legs
-                .filter(l => !l.missing && (app.chosen.size ? app.chosen.has(l.index) : l.index === app.member))
-                .map(l => line(legWhole(ds, l), {})),
-    );
-    this.put('selstops', [
-      ...pickedStop,
-      ...servedStops(ds, r).flatMap((s, i) => {
-        if (!s.at) return [];
-        const active = s.entries.some(e => e.index === app.member);
-        return [
-          point(s.at, {
-            mark: this.mark(String(i + 1), color, active),
-            over: active ? 1e6 : i,
-            color,
-            index: s.entries[0].index,
-            type: s.entries[0].member.type,
-            ref: s.entries[0].member.ref,
-            active,
-          }),
-        ];
-      }),
-    ]);
+    this.put('range', ask.length ? ask : cutting.length ? cutting : pickedRoad);
+    this.put('selstops', [...pickedStop, ...marks]);
+  }
+  /** The numbers of the stops. Where the route stops twice at one place they are side by side, and from three on the others are only counted. */
+  private numbers(r: OsmRelation, color: string) {
+    const { app } = this,
+      here = new Map<string, { i: number; s: ServedStop }[]>();
+    servedStops(app.ds, r).forEach((s, i) => {
+      if (!s.at) return;
+      const k = s.at.join(),
+        l = here.get(k);
+      l ? l.push({ i, s }) : here.set(k, [{ i, s }]);
+    });
+    const active = (s: ServedStop) => s.entries.some(e => e.index === app.member);
+    return [...here.values()].flatMap(l => {
+      const on = Math.max(
+          0,
+          l.findIndex(x => active(x.s)),
+        ),
+        shown = l.length > 2 ? [l[on], l[(on + 1) % l.length]] : l;
+      return shown.map(({ i, s }, k) => {
+        const dx = l.length === 1 ? 0 : k ? APART : -APART,
+          more = l.length > 2 && k === 1,
+          lit = !more && active(s);
+        this.stopMarks.push({
+          at: s.at!,
+          shift: dx,
+          members: (more ? l.filter((_, n) => n !== on).map(x => x.s) : [s]).flatMap(s => s.entries.map(e => e.index)),
+        });
+        return point(s.at!, {
+          mark: this.mark(more ? `+${l.length - 1}` : String(i + 1), color, lit),
+          over: lit ? 1e6 : more ? i - 0.5 : i,
+          color,
+          dx,
+          shift: [dx, 0],
+          index: s.entries[0].index,
+          type: s.entries[0].member.type,
+          ref: s.entries[0].member.ref,
+          active: lit,
+        });
+      });
+    });
   }
 }
+/** No route is open. */
+const NO_LINE = { plain: [], flow: [], zoom: -1, legs: new Map(), whole: new Map() };
 const MARK = 3,
   FONT = '750 11px "Overpass Variable"';
 /** A disc in the route's colour with a thin white border, as the route line has. The picked stop is yellow with a ring of that colour. */
@@ -1432,6 +1653,19 @@ function stopMark(n: string, color: string, on: boolean) {
     x.fillText(d, at, radius + (box.actualBoundingBoxAscent - box.actualBoundingBoxDescent) / 2);
     at += w[i] + gap;
   });
+  return x.getImageData(0, 0, s, s);
+}
+/** What lies behind the number of a stop that is pointed at. */
+function haloMark() {
+  const r = 17,
+    s = r * 2 * MARK,
+    c = document.createElement('canvas');
+  c.width = c.height = s;
+  const x = c.getContext('2d')!;
+  x.fillStyle = token('--map-selected-also');
+  x.beginPath();
+  x.arc(s / 2, s / 2, s / 2, 0, Math.PI * 2);
+  x.fill();
   return x.getImageData(0, 0, s, s);
 }
 /** A key of the keyboard at the road it chooses: yellow on dark, and the other way round with ⇧, which goes further. */

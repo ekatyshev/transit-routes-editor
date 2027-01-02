@@ -14,7 +14,7 @@ import {
   stopEntries,
 } from './members';
 import { type Mode, modeOf } from './modes';
-import { cutsFor, type GapPlan, type Loose, ringCuts, stopPositions } from './paths';
+import { cutsFor, type GapPlan, inCount, type Loose, ringCuts, stopPositions } from './paths';
 import { type Path, Router, type Span, wayCost } from './router';
 import { isDirectional, isRing, type Leg, legCoords, traceRoute } from './trace';
 
@@ -288,8 +288,11 @@ export function withStops(ds: Dataset, r: OsmRelation, add: StopChange[], drop: 
   const out = new Set(drop.map(d => key(d.member)));
   let ms = r.members.filter(m => !(out.has(key(m)) && classify(ds, m) !== 'path')),
     least = 0;
-  const { line } = measure(ds, traceRoute(ds, r));
-  for (const a of add) {
+  const { line } = measure(ds, traceRoute(ds, r)),
+    count = inCount(line, stopPositions(line, stopEntries(ds, r)));
+  const first = add.filter(a => count(a.along) === a.along),
+    past = add.filter(a => count(a.along) !== a.along).map(a => ({ ...a, along: count(a.along) }));
+  for (const a of [...first, ...past]) {
     const m = { ...a.member, role: canonicalRole(ds, a.member) || a.member.role },
       stops = stopEntries(ds, { ...r, members: ms }),
       at = stopPositions(line, stops);
@@ -319,6 +322,7 @@ interface Seen {
 /** Where each stop is on the way, and whether the route really passes it. */
 function seen(ds: Dataset, r: OsmRelation, legs: Leg[]): Seen[] {
   const { line, starts } = measure(ds, legs),
+    round = lineLength(line),
     mode = modeOf(r.tags),
     mine = new Set(legs.map(l => l.way));
   const stops = servedStops(ds, r),
@@ -344,7 +348,7 @@ function seen(ds: Dataset, r: OsmRelation, legs: Leg[]): Seen[] {
           ? -1
           : Math.max(
               0,
-              starts.findLastIndex(s => s <= p.along! + 0.01),
+              starts.findLastIndex(s => s <= (p.along! > round + 0.01 ? p.along! - round : p.along!) + 0.01),
             ),
     };
   });

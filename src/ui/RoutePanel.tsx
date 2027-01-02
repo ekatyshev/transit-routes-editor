@@ -6,6 +6,7 @@ import { isEmptyLine, masterOf } from '../model/create';
 import { guessSchema, memberPoint, type ServedStop, type StopEntry, servedStops } from '../model/members';
 import { colorOf, MODES, modeOf } from '../model/modes';
 import { planTurn } from '../model/paths';
+import { repeatsOf } from '../model/repeats';
 import { unevenTags } from '../model/sync';
 import { isRing, type Link, legCoords, linksOf, traceRoute } from '../model/trace';
 import type { Issue } from '../model/validate';
@@ -15,7 +16,7 @@ import { keyText, leaveField } from './keys';
 import { label, languageName, shown } from './lang';
 import { Picker, Suggest } from './Picker';
 import { Badge, Chevron, CROSS, count, DOWN, icon, routeTitle, Sign, Spinner, UP, useMenu } from './parts';
-import { Actions, CopyLink, Edited, onHold, PEN, RouteItem } from './RouteItem';
+import { Actions, Edited, Links, onHold, PEN, RouteItem } from './RouteItem';
 
 const lineTitle = (m: OsmRelation) => shown(m.tags, 'name') ?? `Line ${m.tags?.ref ?? ''}`;
 /** A route_master that does not say its type is drawn like the route it belongs to. */
@@ -23,15 +24,21 @@ const badgeOf = (m: OsmRelation, r: OsmRelation) =>
   modeOf(m.tags).id === 'other' ? { ...m, tags: { ...m.tags, route_master: r.tags?.route ?? '' } } : m;
 
 /** Done: the field that is still being edited is left first, so that it counts. */
-export function finish(app: App) {
+export async function finish(app: App) {
   leaveField();
   app.retry('form');
   if (document.querySelector('.panel form.tagedit .bad'))
     return app.say('Two tags have the same key. Remove one of them first', 'error', 'form');
+  await app.pending;
   app.setEditing(false);
 }
+/** Cancel: the same, but what was changed since Edit goes. */
+function cancel(app: App) {
+  leaveField();
+  return app.session.cancel();
+}
 
-const PLUS = icon('M10 4.500v11M4.500 10h11');
+const VARIANT = icon('M3 5.500h14M3 10h7M3 14.500h5M14.500 10v7M11 13.500h7');
 const PLATFORM = icon('M5 17V4.500h8v6H5M3 17h5M15.500 12v5M13 14.500h5'),
   KEYBOARD = icon(
     'M2.500 5.500h15v9.500h-15zM5.500 8.500h.01M8.500 8.500h.01M11.500 8.500h.01M14.500 8.500h.01M6.500 12h7',
@@ -171,15 +178,16 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
       )}
     </nav>
   );
-  // One place for it, whether or not there is a line yet.
-  const another = app.mayEdit && !rerouting && (
+  // Apart from the others, which change the route that is open.
+  const another = (
     <button
-      className="ghost variant"
+      className="quiet icon apart"
+      aria-label="Create route variant"
       data-tip={`Create route variant\nA new, empty route of this line with the same number, colour, operator and network${master ? '' : '. The line is created as well'}`}
-      data-name=""
+      disabled={rerouting}
       onClick={() => app.newVariant()}
     >
-      {PLUS}Create route variant
+      {VARIANT}
     </button>
   );
   const uneven = master ? unevenTags(app.ds, master) : [],
@@ -200,6 +208,11 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
     <div className="editing">
       <b>Editing</b>
       <span className="grow" />
+      {!app.rerouting.rest && (
+        <button data-tip={'Cancel\nLeave without the changes made since Edit'} onClick={() => cancel(app)}>
+          Cancel
+        </button>
+      )}
       <button
         className="main"
         data-tip="Done"
@@ -235,7 +248,6 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
                 ref={menu.button}
                 aria-label={app.mayEdit ? 'Edit in another editor' : undefined}
                 data-tip={app.mayEdit ? 'Edit in another editor' : undefined}
-                data-name=""
                 aria-expanded={more}
                 onClick={menu.toggle}
               >
@@ -272,29 +284,30 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
       </button>
     </div>
   );
-  const look = { '--c': colorOf((whole ?? r).tags) } as any;
   if (app.onLine && master)
     return (
-      <aside className="panel" style={look} inert={!!app.asking}>
+      <aside className="panel" inert={!!app.asking}>
         <header>
           {top}
           {nav}
-          {another}
         </header>
         {mode ?? start(master.id)}
-        {app.editMode && !differ && !isEmptyLine(master) && (
+        {app.editMode && (
           <div className="tools">
-            <button
-              disabled={!uneven.length}
-              data-tip={
-                uneven.length
-                  ? 'Compare the tags of the line with those of its variants'
-                  : 'The shared tags are the same on the whole line'
-              }
-              onClick={() => app.set({ dialog: { kind: 'sync', master: master.id } })}
-            >
-              Sync tags with variants
-            </button>
+            {!differ && !isEmptyLine(master) && (
+              <button
+                disabled={!uneven.length}
+                data-tip={
+                  uneven.length
+                    ? 'Compare the tags of the line with those of its variants'
+                    : 'The shared tags are the same on the whole line'
+                }
+                onClick={() => app.set({ dialog: { kind: 'sync', master: master.id } })}
+              >
+                Sync tags with variants
+              </button>
+            )}
+            {another}
           </div>
         )}
         {differ}
@@ -326,11 +339,10 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
       </aside>
     );
   return (
-    <aside className="panel" style={look} inert={!!app.asking}>
+    <aside className="panel" inert={!!app.asking}>
       <header>
         {top}
         {nav}
-        {another}
       </header>
       {!edit && start(r.id)}
       {mode}
@@ -373,6 +385,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
               {CONVERT}
             </Tool>
           )}
+          {another}
           <span className="grow" />
           <button
             className="quiet icon"
@@ -433,7 +446,6 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
             role="tab"
             aria-selected={tab === k}
             data-tip={t}
-            data-name=""
             data-key={TABS[(TABS.indexOf(tab) + 1) % 3] === k ? ']' : tab === k ? undefined : '['}
             onClick={() => setTab(k)}
           >
@@ -448,7 +460,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
         ))}
       </div>
       <div className="scroll">
-        {tab === 'stops' && <Stops app={app} stops={stops} />}
+        {tab === 'stops' && <Stops app={app} r={r} stops={stops} />}
         {tab === 'ways' && <Ways app={app} r={r} />}
         {tab === 'info' && !edit && <TagView tags={r.tags ?? {}} />}
         {tab === 'info' && edit && (
@@ -465,7 +477,44 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
   );
 }
 
+/** What is pointed at in a list, by mouse or keyboard, is shown on the map. */
+const shows = (app: App, members: number[] = []) => ({
+  onMouseEnter: () => app.point(members),
+  onMouseLeave: () => app.point([]),
+  onFocus: () => app.point(members),
+  onBlur: () => app.point([]),
+});
+type Repeats = ReturnType<typeof repeatsOf>;
+/** Which time this is that the route has the stop or road. A click goes on to the next one. */
+function Nth({
+  app,
+  of,
+  what,
+  go,
+}: {
+  app: App;
+  of: ReturnType<Repeats['get']>;
+  what: string;
+  go: (i: number) => void;
+}) {
+  if (!of) return null;
+  const n = of.all.length;
+  return (
+    <button
+      className="nth"
+      data-tip={`This ${what} is in the route ${n} times`}
+      onClick={() => {
+        app.point([]);
+        go(of.all[of.nth % n]);
+      }}
+    >
+      {of.nth} of {n}
+    </button>
+  );
+}
+
 function Issues({ app, list }: { app: App; list: Issue[] }) {
+  useEffect(() => () => app.point([]), []);
   const open = app.panelMaybe;
   if (!list.length) return null;
   const main = list.filter(i => i.severity !== 'maybe'),
@@ -473,7 +522,7 @@ function Issues({ app, list }: { app: App; list: Issue[] }) {
   return (
     <ul className="issues">
       {shown.map(i => (
-        <li key={i.code + i.title} className={i.severity}>
+        <li key={i.code + i.title} className={i.severity} {...shows(app, i.members)}>
           <Sign of={i.severity === 'maybe' ? 'maybe' : 'error'} />
           <button
             className="text"
@@ -500,8 +549,16 @@ function Issues({ app, list }: { app: App; list: Issue[] }) {
           {app.editing && i.code === 'gaps' && !i.bulk && (
             <button onClick={() => app.fillGap(i.members![0])}>Fill{i.members!.length > 1 ? ' first' : ''}</button>
           )}
-          {app.editing && i.fix && (
-            <button data-tip={i.fix.about} data-name="" onClick={() => app.fix(i)}>
+          {app.editing && i.code === 'gaps' && !i.bulk && !app.rerouting.rest && app.sortPlan() && (
+            <button
+              data-tip="Puts the ways in the order in which the route passes its stops. Shows the result first"
+              onClick={() => app.planSort()}
+            >
+              Fix order…
+            </button>
+          )}
+          {app.editing && i.fix && !(i.code === 'gaps' && !i.bulk && app.sortPlan()) && (
+            <button data-tip={i.fix.about} onClick={() => app.fix(i)}>
               {i.fix.label}
             </button>
           )}
@@ -530,7 +587,10 @@ const STOP_ROLES = [
   'stop_entry_only',
   'stop_exit_only',
 ];
-function Stops({ app, stops }: { app: App; stops: ServedStop[] }) {
+function Stops({ app, r, stops }: { app: App; r: OsmRelation; stops: ServedStop[] }) {
+  const repeats = repeatsOf(r),
+    same = repeats.get(app.member ?? -1)?.all ?? [];
+  useEffect(() => () => app.point([]), []);
   const drag = useRef<number[] | null>(null),
     [over, setOver] = useState<{ stop: number; down: boolean } | null>(null),
     on = useRef<HTMLElement>(null);
@@ -556,6 +616,7 @@ function Stops({ app, stops }: { app: App; stops: ServedStop[] }) {
     app.set({ member: e.index, single: single ? e.index : null, chosen: new Set() });
     if (e.at) app.flyTo(e.at);
   };
+  const entryAt = (i: number) => stops.flatMap(s => s.entries).find(e => e.index === i)!;
   /** What can be done with a whole stop, or with one of its two rows. `k` is the place of the stop. */
   const acts = (k: number, which: StopEntry[]) => {
     const ix = which.map(e => e.index),
@@ -607,7 +668,7 @@ function Stops({ app, stops }: { app: App; stops: ServedStop[] }) {
   const link = (e: StopEntry, name: string) =>
     app.ds.get(keyIn(e)) && (
       <span className="hover-acts">
-        <CopyLink app={app} url={app.linkToElement(e.member.type, e.member.ref)} name={name} />
+        <Links app={app} type={e.member.type} id={e.member.ref} name={name} />
       </span>
     );
   const handle = app.editing && (
@@ -632,18 +693,21 @@ function Stops({ app, stops }: { app: App; stops: ServedStop[] }) {
               : 'Not downloaded');
         const chosen = s.entries.some(e => e.index === app.member),
           single = pair && chosen && app.single === app.member,
-          whole = chosen && !single;
+          whole = chosen && !single,
+          ix = s.entries.map(e => e.index),
+          times = [main, ...both].map(e => repeats.get(e.index)).find(Boolean);
         return (
           <li
             key={`${main.index}:${main.member.ref}`}
             ref={whole ? (on as RefObject<HTMLLIElement>) : undefined}
             className={
-              (whole ? 'on ' : '') +
+              (whole ? 'on ' : !chosen && ix.some(i => same.includes(i)) ? 'also ' : '') +
               (pair ? 'both ' : '') +
               (over?.stop === k ? (over.down ? 'over down' : 'over') : '')
             }
+            {...shows(app, ix)}
             draggable={app.editing}
-            onDragStart={start(s.entries.map(e => e.index))}
+            onDragStart={start(ix)}
             onDragOver={e => {
               e.preventDefault();
               const down = !!drag.current && drag.current[0] < first(k);
@@ -668,6 +732,7 @@ function Stops({ app, stops }: { app: App; stops: ServedStop[] }) {
             >
               {name}
             </button>
+            <Nth app={app} of={times} what="stop" go={i => choose(entryAt(i), false)()} />
             {!pair && link(main, name)}
             {pair && (
               <div className="parts">
@@ -722,7 +787,10 @@ function Ways({ app, r }: { app: App; r: OsmRelation }) {
     legs = traceRoute(app.ds, r),
     links = linksOf(app.ds, r, legs),
     two = links.some(l => l.some(x => x.rail === 1)),
-    old = app.rerouting.oldRoads();
+    old = app.rerouting.oldRoads(),
+    repeats = repeatsOf(r),
+    same = repeats.get(app.member ?? -1)?.all ?? [];
+  useEffect(() => () => app.point([]), []);
   useEffect(() => {
     on.current?.scrollIntoView({ block: 'nearest' });
   }, [app.member]);
@@ -795,14 +863,13 @@ function Ways({ app, r }: { app: App; r: OsmRelation }) {
             name =
               label(t) ??
               (l.missing ? (app.ds.isDeleted('w' + l.way) ? 'Deleted in OSM' : 'Not downloaded') : 'Unnamed');
-          const more = [t.junction, m.role && `role ${m.role}`, l.lane > 0 && `pass ${l.lane + 1}`]
-            .filter(Boolean)
-            .join(' · ');
+          const more = [t.junction, m.role && `role ${m.role}`].filter(Boolean).join(' · ');
           return (
             <WayRow
               key={l.index}
               at={app.member === l.index ? on : undefined}
-              className={ticked || app.member === l.index ? 'on' : ''}
+              className={ticked || app.member === l.index ? 'on' : same.includes(l.index) ? 'also' : ''}
+              shows={shows(app, [l.index])}
               onHold={() => app.editing && tick([l.index], !app.chosen.has(l.index))}
             >
               {links[n].map(k => (
@@ -829,9 +896,10 @@ function Ways({ app, r }: { app: App; r: OsmRelation }) {
                 <span>{name}</span>
                 {more && <small>{more}</small>}
               </button>
+              <Nth app={app} of={repeats.get(l.index)} what="way" go={i => click(i, false)} />
               {!l.missing && (
                 <span className="hover-acts">
-                  <CopyLink app={app} url={app.linkToElement('way', l.way)} name={name} />
+                  <Links app={app} type="way" id={l.way} name={name} />
                 </span>
               )}
               {app.editing && app.member === l.index && (
@@ -920,11 +988,13 @@ function Ways({ app, r }: { app: App; r: OsmRelation }) {
 function WayRow({
   at,
   className,
+  shows,
   onHold: f,
   children,
 }: {
   at?: RefObject<HTMLLIElement | null>;
   className: string;
+  shows: object;
   onHold: () => void;
   children: ReactNode;
 }) {
@@ -932,7 +1002,7 @@ function WayRow({
   latest.current = f;
   const hold = useRef(onHold(() => latest.current()));
   return (
-    <li ref={at} className={className} {...hold.current}>
+    <li ref={at} className={className} {...shows} {...hold.current}>
       {children}
     </li>
   );

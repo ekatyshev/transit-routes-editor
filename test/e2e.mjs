@@ -2370,10 +2370,10 @@ try {
     await q.mouse.click(...places[2], { button: 'right' });
     await q.getByRole('menuitem', { name: 'Split', exact: true }).click();
     await q.waitForTimeout(900);
-    await q.getByText('Click the two points').waitFor();
+    await q.getByText('Click the two places where the loop should be split').waitFor();
     await q.mouse.click(...places[2]);
     await q.waitForTimeout(300);
-    await q.getByText('Click the second point').waitFor();
+    await q.getByText('Click the second place').waitFor();
     if (shots) await q.screenshot({ path: `${shots}/65-second.png` });
     await q.mouse.click(...places[7]);
     await q.getByRole('button', { name: 'Split and continue' }).waitFor();
@@ -2667,9 +2667,11 @@ try {
     assert.equal(await q.evaluate(() => app.editMode), false);
     await q.keyboard.press('o');
     assert.equal(await q.evaluate(() => app.dialog), null);
+    // Nothing but opening the place in another editor, which needs no login here.
     await q.mouse.click(600, 250, { button: 'right' });
-    await q.waitForTimeout(200);
-    assert.equal(await q.locator('.context').count(), 0);
+    await q.locator('.context').waitFor();
+    assert.deepEqual(await q.getByRole('menuitem').allInnerTexts(), ['Open location']);
+    await q.keyboard.press('Escape');
     assert.ok(await q.getByRole('button', { name: 'Log in' }).isVisible());
     const road = await q.evaluate(() => {
       const at = mapView.map.project([44.8003, 41.7]),
@@ -2678,7 +2680,11 @@ try {
     });
     await q.mouse.click(...road, { button: 'right' });
     await q.locator('.context').waitFor();
-    assert.deepEqual(await q.getByRole('menuitem').allInnerTexts(), ['Copy link']);
+    assert.deepEqual(await q.getByRole('menuitem').allInnerTexts(), [
+      'Copy link',
+      'Open on the practice server',
+      'Open location',
+    ]);
     await q.keyboard.press('Escape');
     assert.ok(await q.getByPlaceholder('Find place to preload routes').isDisabled());
     assert.ok(await q.getByRole('button', { name: 'Load', exact: true }).isDisabled());
@@ -3329,7 +3335,7 @@ try {
     });
     await q.getByRole('button', { name: 'Also in 1 other route' }).click();
     await q.getByRole('button', { name: 'Draw new path' }).waitFor();
-    await q.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await q.getByLabel('Find and replace').getByRole('button', { name: 'Cancel', exact: true }).click();
     const before = await ways();
     await q.evaluate(() => app.fillGap(app.issuesOf(106).find(i => i.code === 'gaps').members[1]));
     await q.waitForTimeout(600);
@@ -3339,6 +3345,112 @@ try {
     await q.getByText('Replaced in 1 other route').waitFor();
     assert.notEqual(await ways(), before);
     assert.ok(await q.evaluate(() => app.ds.relation(100).members.some(m => m.ref === 1017)));
+    await q.close();
+  });
+  await step('shows what is in a route twice, and takes back what was done since Edit', async () => {
+    const q = await b.newPage({ viewport: { width: 1440, height: 900 } });
+    q.on('pageerror', e => errors.push(e.message));
+    await q.goto(url);
+    await q.waitForFunction(() => window.app?.listed.length > 5 && !app.busy);
+    const state = () => q.evaluate(() => [app.ds.edits.size, app.editMode]),
+      drawn = () => q.evaluate(async () => (await mapView.map.getSource('picked').getData()).features.length),
+      onMap = at =>
+        q.evaluate(at => {
+          const x = mapView.map.project(at),
+            d = document.querySelector('.map').getBoundingClientRect();
+          return [d.x + x.x, d.y + x.y];
+        }, at);
+    // The route goes there and back.
+    await q.evaluate(async () => {
+      await app.open(100, true, true);
+      await app.change([100], 'x', tx =>
+        tx.members(100, ms => {
+          const s = ms.filter(m => m.type === 'node'),
+            w = ms.filter(m => m.type === 'way');
+          return [...s, ...w, ...w.slice().reverse()];
+        }),
+      );
+      app.setEditing(false);
+    });
+    await q.waitForTimeout(900);
+    await q.getByRole('tab', { name: /^Ways/ }).click();
+    const rows = q.locator('.panel .ways li:not(.gap)'),
+      badge = q.getByRole('button', { name: /^1 of 2/ }).first();
+    assert.equal(await drawn(), 0);
+    await rows.nth(1).hover();
+    await q.waitForTimeout(200);
+    assert.ok((await drawn()) > 0);
+    await q.mouse.move(700, 30);
+    await q.waitForTimeout(200);
+    assert.equal(await drawn(), 0);
+    await badge.click();
+    // It goes on to where the route comes back along the same way.
+    assert.deepEqual(
+      await q.evaluate(() => {
+        const ms = app.route.members;
+        return [ms[app.member].ref, app.member];
+      }),
+      await q.evaluate(() => {
+        const ms = app.route.members,
+          at = ms.findIndex(m => m.type === 'way');
+        return [ms[at].ref, ms.findLastIndex(m => m.ref === ms[at].ref)];
+      }),
+    );
+    if (shots) await q.screenshot({ path: `${shots}/80-twice.png` });
+    // Ways in a muddle are put in order by the stops.
+    await q.evaluate(async () => {
+      app.setEditing(true);
+      await app.undo();
+      await app.change([100], 'x', tx =>
+        tx.members(100, ms => {
+          const s = ms.filter(m => m.type === 'node'),
+            w = ms.filter(m => m.type === 'way');
+          return [...s, ...w.filter((_, i) => i % 2), ...w.filter((_, i) => !(i % 2))];
+        }),
+      );
+    });
+    await q.waitForTimeout(600);
+    const gaps = () => q.evaluate(() => app.issuesOf(100).some(i => i.code === 'gaps'));
+    assert.ok(await gaps());
+    await q.evaluate(() => app.sortPlan() && app.planSort());
+    await q.getByRole('dialog').getByRole('button', { name: 'Use this order' }).click();
+    await q.waitForTimeout(400);
+    assert.equal(await gaps(), false);
+    // What was done before stays, and only what came after Edit is dropped.
+    await q.getByRole('button', { name: 'Done', exact: true }).click();
+    await q.waitForTimeout(300);
+    const before = await state();
+    await q.getByRole('button', { name: 'Edit', exact: true }).click();
+    const cancel = q.locator('.panel').getByRole('button', { name: 'Cancel', exact: true });
+    await cancel.click();
+    await q.waitForTimeout(200);
+    assert.equal(await q.getByRole('dialog').count(), 0);
+    assert.deepEqual(await state(), before);
+    await q.getByRole('button', { name: 'Edit', exact: true }).click();
+    // A road is split where it has no point.
+    const mid = await q.evaluate(() => {
+      const w = app.ds.way(app.route.members.filter(m => m.type === 'way')[1].ref),
+        [x, y] = w.nodes.map(n => app.ds.coord(n));
+      app.startSplit(w.id);
+      return [x[0] + (y[0] - x[0]) * 0.4, x[1] + (y[1] - x[1]) * 0.4];
+    });
+    await q.waitForTimeout(1200);
+    const here = await onMap(mid);
+    await q.mouse.move(here[0], here[1] + 4);
+    await q.waitForTimeout(300);
+    if (shots) await q.screenshot({ path: `${shots}/81-split-anywhere.png` });
+    await q.mouse.click(here[0], here[1] + 4);
+    await q.getByRole('button', { name: 'Split and continue' }).click();
+    await q.waitForTimeout(500);
+    assert.ok((await state())[0] > before[0]);
+    await cancel.click();
+    if (shots) await q.screenshot({ path: `${shots}/82-cancel.png` });
+    await q.getByRole('button', { name: 'Keep editing' }).click();
+    assert.equal((await state())[1], true);
+    await cancel.click();
+    await q.getByRole('button', { name: 'Discard changes' }).click();
+    await q.waitForTimeout(400);
+    assert.deepEqual(await state(), before);
     await q.close();
   });
   await step('offers the backgrounds of this place, and goes back where one ends', async () => {

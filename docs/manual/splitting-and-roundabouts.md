@@ -13,12 +13,12 @@ If no route needs a split any more and it has not been saved yet, TREdi undoes i
 ## Split a road by hand
 
 1. Right-click the road and choose **Split**, or choose it in the **Ways** tab and press **Split…**.
-2. Click the point where the road should be split. Large yellow points are intersections.
+2. Click where the road should be split. Large yellow points are intersections. Between the points of the road a new one is added, which does not change its shape. Beside a stop of the open route there is a point ready to click.
 3. Confirm with **Split and continue**.
 
 If the road is in the open route, both parts stay in it. Remove the one that is not used.
 
-A closed way, such as a roundabout, is split at two points, because one cut does not divide it. Click one after the other. To choose another first point, click the first one again. Each route keeps the parts it runs over. Where a route enters or leaves the loop at other points, the loop is split there too, so that the route stays connected. If the open route ends on the loop, all parts stay in it, and you remove those it does not use.
+A closed way, such as a roundabout, is split at two places, because one cut does not divide it. Click one after the other, anywhere on it. To choose another first place, click the first one again. Each route keeps the parts it runs over. Where a route enters or leaves the loop at other points, the loop is split there too, so that the route stays connected. If the open route ends on the loop, all parts stay in it, and you remove those it does not use.
 
 ## Roundabouts
 

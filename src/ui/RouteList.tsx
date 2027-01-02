@@ -7,7 +7,7 @@ import type { Area } from '../osm/backend';
 import type { OsmRelation } from '../osm/types';
 import { shown } from './lang';
 import { ModeIcon } from './ModeIcon';
-import { MultiSwitch, List as Options, step } from './Picker';
+import { List as Options, step } from './Picker';
 import { Badge, CROSS, count, icon, NewRoute, REFRESH, routeTitle, Spinner, useMenu } from './parts';
 import { Actions, Edited, onHold, RouteItem } from './RouteItem';
 
@@ -292,7 +292,7 @@ const List = memo(
                     <button
                       className="refresh"
                       aria-label={`Load ${area.name} again`}
-                      data-tip="Not loaded. Try again"
+                      data-tip={'Try again\nThis place could not be loaded'}
                       onClick={() => app.reloadAreas(area.id)}
                     >
                       <span className="flag maybe">{REFRESH}</span>
@@ -340,7 +340,7 @@ const List = memo(
             </span>
             <button
               ref={menu.button}
-              className={'quiet icon' + (app.filtered ? ' set' : '')}
+              className={'light icon' + (app.filtered ? ' set' : '')}
               aria-expanded={menu.open}
               aria-label="Filters"
               data-tip={`Filters\n${picked ? `Shown: ${picked}` : 'Choose which routes to show'}`}
@@ -442,15 +442,25 @@ const List = memo(
               Edit selected
             </button>
           )}
-          <MultiSwitch
-            label="View"
-            value={app.compact ? 'compact' : 'list'}
-            onChange={v => app.setCompact(v === 'compact')}
-            options={[
-              { value: 'list', label: 'List', icon: ROWS },
-              { value: 'compact', label: 'Compact', icon: NUMBERS },
-            ]}
-          />
+          <span className="views" role="group" aria-label="View">
+            {(
+              [
+                [false, 'List', ROWS],
+                [true, 'Compact', NUMBERS],
+              ] as const
+            ).map(([v, name, pic]) => (
+              <button
+                key={name}
+                className="light icon"
+                aria-label={name}
+                data-tip={name}
+                aria-pressed={app.compact === v}
+                onClick={() => app.setCompact(v)}
+              >
+                {pic}
+              </button>
+            ))}
+          </span>
         </div>
         <div
           className={'rows' + (app.checked.size ? ' ticking' : '') + (app.compact && groups.length ? ' compact' : '')}

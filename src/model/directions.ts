@@ -3,7 +3,7 @@ import type { LonLat, Member, OsmRelation } from '../osm/types';
 import { pathLine, planV2, type V2Plan } from './create';
 import { dist, lineLength, project } from './geo';
 import { canonicalRole, classify, type ServedStop, servedStops } from './members';
-import { countGaps, cutsFor, stopPositions } from './paths';
+import { countGaps, cutsFor, fromFirstStop, stopPositions, stopsFirst } from './paths';
 import { legCoords, traceLine, traceRoute } from './trace';
 
 /** One of the two routes a relation is split into. `ways` is null when they have to be looked up in the road network. */
@@ -48,6 +48,8 @@ export function cutsOfBoth(ds: Dataset, p: V2Plan): Map<number, number[]> {
 
 /** A route listed in the order it runs, there and then back: it only has to be parted in the middle. */
 function alongOrder(ds: Dataset, r: OsmRelation, wanted?: number): Directions | null {
+  const moved = fromFirstStop(ds, r);
+  if (moved) r = { ...r, members: stopsFirst(ds, r.members, moved) };
   const clean = { ...r, members: r.members.map(m => (classify(ds, m) === 'path' ? { ...m, role: '' } : m)) };
   const legs = traceRoute(ds, clean),
     stops = servedStops(ds, r),

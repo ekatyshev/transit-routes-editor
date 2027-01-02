@@ -1,10 +1,11 @@
-import { ANY, LEFT } from './editor/common';
+import { ANY, BLANK, LEFT } from './editor/common';
 import { Loops } from './editor/loops';
 import { Moving } from './editor/moving';
 import { Positions } from './editor/positions';
 import { Replacing } from './editor/replacing';
 import { Rerouting } from './editor/rerouting';
 import { Saving } from './editor/saving';
+import { Session } from './editor/session';
 import { Suggestions } from './editor/suggestions';
 import { Tabs } from './editor/tabs';
 import { applyTagOp, type TagOp } from './model/bulk';
@@ -29,7 +30,7 @@ import {
 } from './model/create';
 import { cutsOfBoth, type Directions, planDirections } from './model/directions';
 import { buildFlow, type Choice, Driver } from './model/drive';
-import { boxCentre, boxContains, boxOf, growBox, inBox, project } from './model/geo';
+import { boxCentre, boxContains, boxOf, dist, growBox, inBox, project } from './model/geo';
 import { applyStep, planStep, type Stand, type Step, seatOf, stepCuts } from './model/lay';
 import { covers, ESRI_LAYER, INDEX_URL, within as inOutline, type Layer, readIndex, sampleTile } from './model/layers';
 import { isRoundabout } from './model/loops';
@@ -44,6 +45,7 @@ import {
   platformsOf,
   servedStops,
   stopEntries,
+  wayCoords,
 } from './model/members';
 import { colorOf, isRoute, MODES, modeOf, roadMode } from './model/modes';
 import { learnRules, type NameRule, nameParts, PLAIN, setNameRules } from './model/names';
@@ -64,7 +66,8 @@ import {
 import { besidePartner, platformOf } from './model/position';
 import { isRest, keptStand, rerouted, restOf } from './model/reroute';
 import { type Path, Router } from './model/router';
-import { loopCuts, splitWay, undoSplits, unsureTurns } from './model/split';
+import { applySort, type StopSort, sortByStops } from './model/sort';
+import { type Place, planPlaces, splitAtPlaces, splitWay, undoSplits, unsureTurns } from './model/split';
 import { deleteStop, shapeNodes } from './model/stops';
 import { syncTags, variantsOf } from './model/sync';
 import { isClosed, isRing, traceRoute } from './model/trace';
@@ -144,6 +147,8 @@ export type Dialog =
   | { kind: 'opposite'; route: number; matches: Match[] }
   | { kind: 'directions'; route: number; plan: Directions; members: Member[] }
   | { kind: 'sync'; master: number }
+  | { kind: 'discard'; all: number; routes: number }
+  | { kind: 'sort'; route: number; plan: StopSort; members: Member[] }
   | {
       kind: 'split';
       roads: {
@@ -183,11 +188,11 @@ const defaults = (): Settings => ({
 });
 
 /** What to do once roads are split, and where: positions in the nodes of each road. */
-type SplitPlan<P> = { plan: P; cuts: Map<number, number[]> } | { error: string } | null;
+/** `fresh` are places to cut where the road has no point yet. */
+type SplitPlan<P> = { plan: P; cuts: Map<number, number[]>; fresh?: LonLat[] } | { error: string } | null;
 const cutsIn = (p: SplitPlan<unknown>) => JSON.stringify(p && 'cuts' in p ? [...p.cuts] : []);
 
 /** The step that makes a new, empty route. */
-const BLANK = 'New route';
 /** The names in a value with several, such as “City Bus;Blue Line”. */
 const parts = (v?: string) =>
   (v ?? '')
@@ -211,6 +216,8 @@ export class App {
   readonly positions = new Positions(this);
   /** A part of a route that other routes have too, and its new path. */
   readonly replacing = new Replacing(this);
+  /** What was done since Edit was pressed. */
+  readonly session = new Session(this);
   /** Dragging a stop to another place. */
   readonly moves = new Moving(this);
   ds = new Dataset();
@@ -349,7 +356,7 @@ export class App {
   /** The road being split by hand. */
   splitting: number | null = null;
   /** A closed way is split at two points. This is the one chosen first. */
-  firstCut: number | null = null;
+  firstCut: Place | null = null;
   /** Streets are being read in the background, without holding anything up. */
   reading = false;
   busy: string | null = null;
@@ -371,6 +378,14 @@ export class App {
   /** Set by the map: current bounds, and a way to move the view. */
   view: () => { bbox: BBox; zoom: number } = () => ({ bbox: [0, 0, 0, 0], zoom: 0 });
   flyTo: (to: BBox | LonLat, near?: number) => void = () => {};
+  /** What is pointed at in a list, as positions in relation.members. Only the map shows it, so nothing else is drawn again. */
+  pointed: number[] = [];
+  showPointed: () => void = () => {};
+  point(ix: number[]) {
+    if (ix.length === this.pointed.length && ix.every((x, i) => x === this.pointed[i])) return;
+    this.pointed = ix;
+    this.showPointed();
+  }
   version = 0;
 
   private subs = new Set<() => void>();
@@ -497,6 +512,7 @@ export class App {
   };
   snapshot = () => this.version;
   emit() {
+    this.session.follow();
     this.suggestions.follow();
     this.replacing.follow();
     this.version++;
@@ -1145,6 +1161,22 @@ export class App {
       element: { type, id },
     });
   }
+  /** The page of OSM with the history of an element. None for what is not in OSM yet, and none in the sample town. */
+  pageOf(type: OsmElement['type'], id: number): string | null {
+    return id < 0 || this.backend.name === 'demo' ? null : `${SERVERS[this.backend.name].web}/${type}/${id}`;
+  }
+  /** JOSM only answers when it runs with Remote Control. Its own page would show nothing, so it is asked from here. */
+  async askJosm(url: string) {
+    // Safari does not let a page ask a program of this computer, so there it opens as a page.
+    if (/^((?!chrome|android).)*safari/i.test(navigator.userAgent))
+      return void window.open(url, '_blank', 'noreferrer');
+    try {
+      await fetch(url, { mode: 'no-cors', signal: AbortSignal.timeout(8000) });
+      this.say('Opened in JOSM');
+    } catch {
+      this.say('JOSM does not answer. Start it, and turn on Remote Control in its preferences', 'error');
+    }
+  }
   private address(l: Link) {
     return (l.relation ?? 1) < 0 || (l.element?.id ?? 1) < 0 || env.VITE_DEMO === '1'
       ? null
@@ -1471,6 +1503,8 @@ export class App {
   setEditing(on: boolean) {
     if (on && !this.mayEdit) return;
     if (!on && this.rerouting.rest) return void this.say('Join the old route, end it, or cancel rerouting first');
+    const left = on ? undefined : this.session.leave();
+    if (left !== undefined) return void this.open(left);
     this.editId = on ? this.selected : null;
     if (!on) {
       this.leaveTool();
@@ -1483,13 +1517,17 @@ export class App {
   /** Opens a route to look at, or with `edit` to change it. The one being edited stays so when it is opened again. */
   async open(id: number | null, zoom = false, edit = false) {
     if (!this.mayEdit) edit = false;
-    if (id !== this.selected) this.dropBlank();
+    if (id !== this.selected) {
+      const left = this.session.leave();
+      if (id === null && left) id = left;
+    }
     if (edit) this.editId = id;
     else if (this.editId !== id) this.editId = null;
     this.selected = id;
     this.member = null;
     this.chosen = new Set();
     this.hover = null;
+    this.pointed = [];
     this.onLine = id !== null && isLine(this.ds.relation(id));
     this.stopEdit = null;
     if (id !== null && !this.onLine && this.areas.length) this.list([id]);
@@ -1616,7 +1654,14 @@ export class App {
     }));
   }
   /** All edits go through here: fresh data first, then one undoable step. */
-  async edit<T>(ids: number[], label: string, fn: (tx: Tx) => T, join = false): Promise<T | undefined> {
+  edit<T>(ids: number[], label: string, fn: (tx: Tx) => T, join = false): Promise<T | undefined> {
+    const made = this.makeEdit(ids, label, fn, join);
+    this.pending = made;
+    return made;
+  }
+  /** The last change that was begun. */
+  pending: Promise<unknown> = Promise.resolve();
+  private async makeEdit<T>(ids: number[], label: string, fn: (tx: Tx) => T, join: boolean): Promise<T | undefined> {
     this.retry('edit');
     if (!this.mayEdit) {
       this.say(
@@ -1749,6 +1794,43 @@ export class App {
       now?.fix?.run(tx);
       this.suggestions.suitsNext = true;
     });
+  }
+  private sorted: { r: OsmRelation; geo: number; plan: StopSort | null } | null = null;
+  /** The ways of the open route in the order of its stops, where that closes gaps. */
+  sortPlan(): StopSort | null {
+    const r = this.route;
+    if (!r) return null;
+    if (this.sorted?.r !== r || this.sorted.geo !== this.ds.geoRev)
+      this.sorted = { r, geo: this.ds.geoRev, plan: sortByStops(this.ds, r, this.leftHand) };
+    return this.sorted.plan;
+  }
+  /** Show what the order of the stops makes of the ways. Nothing changes before `applySort`. */
+  async planSort() {
+    const id = this.selected!;
+    if (!(await this.refresh([id])) || this.selected !== id) return;
+    const plan = this.sortPlan();
+    if (!plan) return this.say('The stops do not give the ways a better order any more');
+    this.set({ dialog: { kind: 'sort', route: id, plan, members: this.route!.members } });
+  }
+  /** `keep` are the ways that are not on the way between the stops and stay all the same. */
+  async applySort(id: number, was: Member[], plan: StopSort, keep: Set<number>) {
+    this.set({ dialog: null });
+    if (!(await this.refresh([id])) || this.selected !== id) return;
+    if (!sameMembers(this.route!.members, was)) {
+      await this.planSort();
+      return this.say('Someone else has changed this route meanwhile. Check the order again');
+    }
+    if (
+      !(await this.change([id], 'Fix order', tx => {
+        applySort(tx, id, plan, keep);
+        this.suggestions.suitsNext = true;
+      }))
+    )
+      return;
+    this.member = null;
+    this.chosen = new Set();
+    const left = countGaps(traceRoute(this.ds, this.route!));
+    this.say(left ? `The ways follow the stops now. ${counted(left, 'gap')} left` : 'The ways follow the stops now');
   }
   setRole(i: number, role: string) {
     const id = this.selected!;
@@ -1981,7 +2063,7 @@ export class App {
     this.emit();
   }
   /** A click on a stop or road with no tool on: to the open route, or else a look at what uses it. */
-  touch(type: OsmElement['type'], id: number, at: LonLat, again: boolean) {
+  touch(type: OsmElement['type'], id: number, at: LonLat, again: boolean, pass?: number) {
     const r = this.route;
     if (!r) return this.pick(type, id, at);
     const has = r.members.flatMap((m, i) => (m.type === type && m.ref === id ? [i] : []));
@@ -1993,9 +2075,10 @@ export class App {
       return this.pick(type, id, at);
     }
     this.picked = null;
-    // Another click on a road the route passes twice goes on to the next pass.
+    // The line that was clicked is meant first. Another click on a road the route takes twice goes on to the next time.
     if (has.length && (!again || !this.editing)) {
-      const member = has[(has.indexOf(this.member ?? -1) + 1) % has.length];
+      const now = has.indexOf(this.member ?? -1),
+        member = pass !== undefined && has.includes(pass) && now < 0 ? pass : has[(now + 1) % has.length];
       // The point of a stop position on the road is its own, unlike the number beside it.
       const own = classify(this.ds, r.members[member]) === 'stop';
       return this.set({ member, single: own ? member : null, chosen: new Set() });
@@ -2029,7 +2112,6 @@ export class App {
     const w = this.ds.way(way);
     if (!w) return;
     if (isClosed(w) && !isRing(w)) return this.say('An area can not be split');
-    if (w.nodes.length < 3) return this.say('This road has no point in the middle to split at');
     this.leaveTool();
     this.tool = 'split';
     this.splitting = way;
@@ -2041,7 +2123,7 @@ export class App {
     this.loadForTool();
   }
   /** Points inside the road, those where another road meets it first of all. */
-  splitPoints(): { node: number; at: LonLat; junction: boolean }[] {
+  splitPoints(): { node: Place; at: LonLat; junction: boolean }[] {
     const w = this.splitting === null ? undefined : this.ds.way(this.splitting);
     if (!w || (this.loops.current && !this.loops.current.pointing)) return [];
     const arcs = this.loops.current?.arcs,
@@ -2050,24 +2132,34 @@ export class App {
     for (const o of this.ds.all('way') as Generator<OsmWay>)
       if (o.id !== w.id && !(arcs && isRoundabout(o)) && (o.tags?.highway || o.tags?.railway))
         for (const n of o.nodes) if (inner.has(n)) met.add(n);
-    return [...inner].flatMap(node => {
+    const points: { node: Place; at: LonLat; junction: boolean }[] = [...inner].flatMap(node => {
       const at = this.ds.coord(node);
       return at ? [{ node, at, junction: met.has(node) }] : [];
     });
+    if (this.loops.current) return points;
+    // Opposite the stops of the open route the road is ready to be split as well.
+    const c = wayCoords(this.ds, w.id),
+      all = [...points.map(p => p.at), ...(isClosed(w) ? [] : [c[0], c[c.length - 1]])];
+    for (const s of this.route && !this.onLine ? servedStops(this.ds, this.route) : []) {
+      const p = s.at && c.length > 1 ? project(s.at, c) : null;
+      if (!p || p.d > 25 || all.some(q => dist(q, p.at) < 4)) continue;
+      all.push(p.at);
+      points.push({ node: p.at, at: p.at, junction: false });
+    }
+    if (
+      typeof this.firstCut === 'object' &&
+      this.firstCut &&
+      !points.some(p => String(p.node) === String(this.firstCut))
+    )
+      points.push({ node: this.firstCut, at: this.firstCut, junction: false });
+    return points;
   }
-  async splitAt(node: number) {
+  /** A click on the road being split: at one of its points, or between them. */
+  async splitAt(place: Place) {
     const way = this.splitting!,
-      w = this.ds.way(way),
-      index = () => this.ds.way(way)?.nodes.indexOf(node) ?? -1;
-    if (w && isClosed(w)) return this.splitLoop(way, node);
-    const plan = await this.confirmSplits(() => {
-      const i = index();
-      return i > 0 && i < this.ds.way(way)!.nodes.length - 1 ? { plan: true, cuts: new Map([[way, [i]]]) } : null;
-    }, false);
-    if (!plan) return;
-    const ids = await this.edit(this.selected === null ? [] : [this.selected], 'Split road', tx =>
-      splitWay(tx, way, [index()]),
-    );
+      w = this.ds.way(way);
+    if (w && isClosed(w)) return this.splitLoop(way, place);
+    const ids = await this.splitPlaces(way, [place]);
     if (!ids) return;
     this.leaveTool();
     const used = this.route?.members.some(m => m.type === 'way' && ids.includes(m.ref));
@@ -2079,24 +2171,13 @@ export class App {
   }
 
   /** One cut does not divide a loop, so it takes two points. Each route keeps the parts it runs over, which may need cuts where others come and go. */
-  private async splitLoop(way: number, node: number) {
+  private async splitLoop(way: number, node: Place) {
     const a = this.firstCut;
-    if (a === null || a === node) {
+    if (a === null || String(a) === String(node)) {
       this.firstCut = a === null ? node : null;
       return this.emit();
     }
-    const cuts = () => {
-      const w = this.ds.way(way);
-      return w && isClosed(w) ? loopCuts(this.ds, way, [a, node]) : [];
-    };
-    const plan = await this.confirmSplits(() => {
-      const at = cuts();
-      return at.length > 1 ? { plan: true, cuts: new Map([[way, at]]) } : null;
-    }, false);
-    if (!plan) return;
-    const ids = await this.edit(this.selected === null ? [] : [this.selected], 'Split road', tx =>
-      splitWay(tx, way, cuts()),
-    );
+    const ids = await this.splitPlaces(way, [a, node]);
     if (!ids) return;
     this.leaveTool();
     const n = new Set(this.route?.members.flatMap(m => (m.type === 'way' && ids.includes(m.ref) ? [m.ref] : []))).size,
@@ -2108,6 +2189,16 @@ export class App {
           ? `${what} split. The route keeps only what it drives`
           : `${what} split. Every route on it keeps what it drives`,
     );
+  }
+
+  /** Asks first. The new points and the split are one change, so that nothing is left of them when it is undone or not wanted. */
+  private async splitPlaces(way: number, places: Place[]): Promise<number[] | undefined> {
+    const ok = await this.confirmSplits(() => {
+      const p = planPlaces(this.ds, way, places);
+      return p && { plan: true, cuts: new Map([[way, p.at]]), fresh: p.fresh };
+    }, false);
+    if (!ok) return;
+    return this.edit(this.selected === null ? [] : [this.selected], 'Split road', tx => splitAtPlaces(tx, way, places));
   }
 
   private lacking(id: number) {
@@ -2229,7 +2320,10 @@ export class App {
    * Start a new route and open it for editing at once. With a stop or road to start from, its way is laid from
    * there by keyboard. The number, type and the rest are filled in in the panel, whenever that suits.
    */
-  async newRoute(from?: { type: OsmElement['type']; id: number; at: LonLat }) {
+  newRoute(from?: { type: OsmElement['type']; id: number; at: LonLat }) {
+    return this.session.making(() => this.makeRoute(from));
+  }
+  private async makeRoute(from?: { type: OsmElement['type']; id: number; at: LonLat }) {
     if (!this.mayEdit) return;
     if (from) this.suit(from.type, from.id);
     else this.startMode = 'bus';
@@ -2238,7 +2332,7 @@ export class App {
       !from || (from.type === 'way' && !isPlatformTags(t))
         ? null
         : { type: from.type, ref: from.id, role: isStopTags(t) && !isPlatformTags(t) ? 'stop' : 'platform' };
-    this.dropBlank();
+    const beside = this.session.leave() ?? this.selected;
     const id = await this.edit([], BLANK, tx =>
       tx.create({
         type: 'relation',
@@ -2252,6 +2346,7 @@ export class App {
       }),
     );
     if (id === undefined) return;
+    this.session.note(id, { beside });
     if (stop?.role === 'platform') this.positions.wait(id, [stop]);
     this.list([id]);
     await this.open(id, false, true);
@@ -2271,7 +2366,10 @@ export class App {
     this.lookAhead();
   }
   /** A new route beside the open one, in the same line. Without a line both get one, in the same step, so that undoing takes both back. */
-  async newVariant() {
+  newVariant() {
+    return this.session.making(() => this.makeVariant());
+  }
+  private async makeVariant() {
     const id = this.selected;
     if (id === null || !this.mayEdit || this.rerouting.rest) return;
     const like = isLine(this.route) ? undefined : id;
@@ -2284,23 +2382,14 @@ export class App {
         tx => createVariant(tx, line, like),
       );
     if (made === undefined) return;
+    this.session.note(made, {
+      beside: id,
+      variant: true,
+      line: line === undefined ? masterOf(this.ds, made)?.id : undefined,
+    });
     this.list([made]);
     await this.open(made, false, true);
     return this.loadForTool();
-  }
-  /** A new route that was left before anything was done to it goes away without a trace. */
-  private dropBlank() {
-    const id = this.selected,
-      last = this.ds.past.at(-1);
-    if (id === null || id > 0 || last?.label !== BLANK || last.after !== this.ds.edits || last.before.has('r' + id))
-      return;
-    this.ds.undo();
-    this.ds.future.pop();
-    this.listed = this.listed.filter(i => i !== id);
-    this.selected = null;
-    this.editId = null;
-    this.leaveTool();
-    this.saving.keepDraft();
   }
   /** Go on from the end of the open route. */
   async continueRoute() {
@@ -2632,6 +2721,8 @@ export class App {
           }),
         };
       });
+      // Places without a point are only asked about for a single road.
+      for (const at of p.fresh ?? []) roads[0].cuts.push({ at, cross: '' });
       const cuts = roads.flatMap(r => r.cuts.map(c => c.at));
       if (cuts.length) this.flyTo(boxOf(cuts, 0.0008));
       const were = [...p.cuts.keys()].map(w => this.ds.way(w));

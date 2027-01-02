@@ -44,6 +44,19 @@ describe('tags of a line', () => {
       ['operator', false, false],
     ]);
   });
+  it('are common when more than two thirds of the variants agree and the route_master does not say otherwise', () => {
+    const d = world(
+      Rel(1, '', { type: 'route', route: 'bus', operator: 'X', colour: 'red', network: 'N' }),
+      Rel(2, '', { type: 'route', route: 'bus', operator: 'X', colour: 'red', network: 'N' }),
+      Rel(4, '', { type: 'route', route: 'bus', operator: 'X', colour: 'blue' }),
+      Rel(3, 'r1 r2 r4', { type: 'route_master', route_master: 'bus', operator: 'Y' }),
+    );
+    const t = Object.fromEntries(unevenTags(d, d.relation(3)!).map(x => [x.key, x.common]));
+    // Two of three are enough.
+    expect(t).toEqual({ operator: undefined, colour: 'red', network: 'N' });
+    const half = line({}, { colour: 'red' }, {});
+    expect(unevenTags(half, half.relation(3)!)[0].common).toBeUndefined();
+  });
   it('are set on the route_master and its variants, the vehicle under the right key', () => {
     const d = line({ route_master: 'tram' }, { operator: 'X' }, {});
     expect(unevenTags(d, d.relation(3)!)[0]).toMatchObject({

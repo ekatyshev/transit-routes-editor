@@ -2,7 +2,7 @@ import { type MouseEvent, type TouchEvent, useRef } from 'react';
 import type { App } from '../app';
 import { modeOf } from '../model/modes';
 import { type Issue, worst } from '../model/validate';
-import type { OsmRelation } from '../osm/types';
+import type { Kind, OsmRelation } from '../osm/types';
 import { shown } from './lang';
 import { Badge, icon, routeTitle } from './parts';
 
@@ -27,21 +27,45 @@ export const PEN = icon(
 const LINK = icon(
   'M8.500 11.500l3-3M9.500 6l1.700-1.700a3.200 3.200 0 0 1 4.500 4.500L14 10.500M10.500 14l-1.700 1.700a3.200 3.200 0 0 1-4.500-4.500L6 9.500',
 );
-/** A small chain that copies a link. Without a link, for what is not in OSM yet, there is none. */
-export const CopyLink = ({ app, url, name }: { app: App; url: string | null; name: string }) =>
-  url !== null && (
-    <button data-tip="Copy link" aria-label={`Copy link to ${name}`} onClick={() => app.copyLink(url)}>
-      {LINK}
-    </button>
+const OUT = icon('M8.500 4.500H4.500v11h11v-4M11.500 4h4.500v4.500M16 4l-6.500 6.500');
+/** What the page of OSM that has an element is called. */
+export const pageName = (app: App) =>
+  app.backend.name === 'sandbox' ? 'Open on the practice server' : 'Open on osm.org';
+/** A small chain that copies a link, and the page of OSM. What is not in OSM yet has neither. */
+export const Links = ({ app, type, id, name }: { app: App; type: Kind; id: number; name: string }) => {
+  const url = type === 'relation' && modeled(app, id) ? app.linkTo(id) : app.linkToElement(type, id),
+    page = app.pageOf(type, id);
+  return (
+    <>
+      {url !== null && (
+        <button data-tip="Copy link" aria-label={`Copy link to ${name}`} onClick={() => app.copyLink(url)}>
+          {LINK}
+        </button>
+      )}
+      {page !== null && (
+        <a
+          href={page}
+          target="_blank"
+          rel="noreferrer"
+          data-tip={pageName(app)}
+          aria-label={`${pageName(app)}: ${name}`}
+        >
+          {OUT}
+        </a>
+      )}
+    </>
   );
+};
+/** A route or line, which opens by itself. Any other relation here is a stop. */
+const modeled = (app: App, id: number) => /^route(_master)?$/.test(app.ds.relation(id)?.tags?.type ?? '');
 /** Buttons that show while a row is pointed at. `link` is the relation a link opens, `edit` the route to change. */
 export const Actions = ({ app, edit, link, name }: { app: App; edit?: number; link: number; name: string }) => {
   const pen = edit !== undefined && app.mayEdit,
-    url = app.linkTo(link);
+    has = app.linkTo(link) !== null || app.pageOf('relation', link) !== null;
   return (
-    (pen || url !== null) && (
+    (pen || has) && (
       <span className="hover-acts">
-        <CopyLink app={app} url={url} name={name} />
+        <Links app={app} type="relation" id={link} name={name} />
         {pen && (
           <button data-tip="Edit" aria-label={`Edit ${name}`} onClick={() => app.open(edit, true, true)}>
             {PEN}
@@ -91,12 +115,12 @@ function Flag({ app, r, inPanel }: { app: App; r: OsmRelation; inPanel?: boolean
   return (
     <>
       {maybe.length > 0 && (
-        <span className="flag maybe" data-tip={title(maybe)}>
+        <span className="flag maybe" data-list="" data-tip={title(maybe)}>
           {maybe.length}
         </span>
       )}
       {sure.length > 0 && (
-        <span className={'flag' + (worst(is) === 'blocker' ? ' stop' : '')} data-tip={title(sure)}>
+        <span className={'flag' + (worst(is) === 'blocker' ? ' stop' : '')} data-list="" data-tip={title(sure)}>
           {worst(is) === 'blocker' ? '!' : sure.length}
         </span>
       )}

@@ -97,7 +97,7 @@ export class Router {
     ds: Dataset,
     private mode: Mode,
     prefer: Set<number> = new Set(),
-    restrictTo?: Set<number>,
+    private restrictTo?: Set<number>,
   ) {
     const ways: OsmWay[] = [],
       use = new Map<number, number>();
@@ -348,7 +348,8 @@ export class Router {
       const { best, prev } = this.search(
         [...starts.values()],
         e => want.has(e.id) && --left === 0,
-        dearest + straight * 12 + 6000,
+        // On a whole city a path that is far too long is as good as none. Among the ways of one route any will do.
+        this.restrictTo ? Infinity : dearest + straight * 12 + 6000,
       );
       for (const s of seats) {
         const b = best[s.edge.id];

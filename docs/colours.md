@@ -106,6 +106,10 @@ The scale that the names above are made of.
 | `--uui-neutral-70` | `#474a59` |  |  |
 | `--uui-neutral-80` | `#303240` | Dark backgrounds and signs |  |
 | `--uui-neutral-90` | `#1d1e26` | Darkest |  |
+| `--uui-secondary-10` | `#ebedf5` | Light grey icon button, pointed at |  |
+| `--uui-secondary-20` | `#e1e3eb` | The same, pressed, or showing the view that is chosen |  |
+| `--uui-secondary-50` | `#6c6f80` | Icon of a light grey button |  |
+| `--uui-secondary-70` | `#303240` | The same, when it is chosen |  |
 
 ## Selection and dark parts
 
@@ -115,6 +119,8 @@ The editor’s own.
 | --- | --- | --- |
 | `--app-selected` | `#ffc93c` | Chosen stop or road, bar while editing, crossings to click. Also on the map |
 | `--app-selected-row` | `#fff3cf` | Chosen row in the list of stops or roads |
+| `--app-also-row` | `#fff9e8` | The other rows of a stop or road that is in the route more than once, when one of them is chosen |
+| `--map-selected-also` | `#ffe79a` | The same on the map, and what is pointed at in the lists |
 | `--app-inverted` | `#303240` | Tips, hints over the map, dot of an edited route |
 | `--app-inverted-text` | `#fff` | Text on dark |
 | `--app-inverted-faint` | `#303240f2` | Name of the stop under the pointer |

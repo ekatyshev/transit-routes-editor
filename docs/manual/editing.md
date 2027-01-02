@@ -2,6 +2,8 @@
 
 Open a route and press **Edit**. Press **Done** to stop editing. Your changes are kept for [review](saving.md), and nothing is sent to OpenStreetMap by it.
 
+**Cancel** stops editing too, and drops everything you have changed since you pressed **Edit**, also in other routes. You are asked first if there is anything to lose. Changes from before stay, and **Undo** brings back what was dropped.
+
 ![A route being edited, with a stop chosen](images/editing-stops.png)
 
 ## Add and remove on the map
@@ -10,7 +12,7 @@ Zoom in until you see single streets. Then:
 
 | Action | Result |
 | --- | --- |
-| Click a stop or road | Adds it to the route, or selects it if it is there already |
+| Click a stop or road | Adds it to the route, or selects it if it is there already. If it is there more than once, each click selects the next one |
 | `Shift` + click | Removes it from the route, also when zoomed out |
 | `Alt` + click on a road | Adds it a second time, for routes that pass it twice |
 
@@ -39,7 +41,7 @@ Right-click the stop and choose **Edit stop**, or click it in the **Stops** tab 
 
 ## Move a stop
 
-Right-click the stop and choose **Edit stop**, or click it in the **Stops** tab and press **Edit stop…**. Then drag the stop on the map..
+Right-click the stop and choose **Edit stop**, or click it in the **Stops** tab and press **Edit stop…**. Then drag the stop on the map.
 
 A stop that is a point of a road is different, because moving the point would bend the road:
 
@@ -56,6 +58,8 @@ Click a way to see it on the map. While editing, a chosen way has buttons to cha
 
 Tick several ways to remove them together. With `Shift`, everything between two ways is ticked. On a touch screen, hold a way to tick it. Ticked ways that follow each other can also be [applied to other routes, or replaced in all routes that have them](many-routes.md#the-same-roads-for-several-routes).
 
+When a way is in the route more than once, the buttons act only on the row you have chosen. The other rows have a lighter colour.
+
 ## Fill a gap
 
 A gap is shown in the **Ways** tab and as a dashed red line on the map. Click it to see the place.
@@ -64,6 +68,17 @@ A gap is shown in the **Ways** tab and as a dashed red line on the map. Click it
 - **Split there** is offered where the route turns off partway along a road. It keeps only the part that is driven.
 
 If no connection is found, add a road by hand and try again.
+
+## Fix the order of ways
+
+When all roads of a route are there but their order is mixed up, the stops can tell the right one.
+
+1. Press **Fix order…** beside the gaps in the problems.
+2. TREdi looks for the way through all stops, using only the roads that the route has. The window shows the new order, and what is left without a connection.
+3. Roads that are not on that way are listed apart. They stay at the end of the route, unless you tick them to take them out.
+4. Press **Use this order**.
+
+The stops have to be in the right order first.
 
 ## Build path from stops
 

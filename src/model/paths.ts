@@ -320,28 +320,82 @@ export const pathEnd = (ds: Dataset, r: OsmRelation) => {
   return p.length ? p[p.length - 1] + 1 : r.members.length;
 };
 
-/** Position of each stop along the line, picking for repeats and loops the first pass after the previous stop. */
-export function stopPositions(
-  line: LonLat[],
-  stops: { at?: LonLat }[],
-  reach = 80,
-): { along: number | null; d: number; inOrder: boolean }[] {
-  let prev = -Infinity;
-  return stops.map(s => {
-    if (!s.at || line.length < 2) return { along: null, d: Infinity, inOrder: true };
-    const c = passes(s.at, line, reach);
-    if (!c.length) {
-      const p = project(s.at, line);
-      return { along: null, d: p.d, inOrder: true };
-    }
-    const ok = c.filter(p => p.along >= prev - 30).sort((a, b) => a.along - b.along)[0];
-    const pick = ok ?? c.reduce((a, b) => (b.d < a.d ? b : a));
-    if (ok) prev = ok.along;
-    return { along: pick.along, d: pick.d, inOrder: !!ok };
-  });
+export interface StopPosition {
+  along: number | null;
+  d: number;
+  inOrder: boolean;
+}
+/**
+ * Position of each stop along the line, picking for repeats and loops the first pass after the previous stop.
+ * The ways of a circular route may be listed from any place, not only from the first stop. Where that is so,
+ * the count goes past the end of the line: positions are then larger than its length.
+ */
+export function stopPositions(line: LonLat[], stops: { at?: LonLat }[], reach = 80): StopPosition[] {
+  const near = stops.map(s => (s.at && line.length > 1 ? passes(s.at, line, reach) : [])),
+    off = stops.map(s => (s.at && line.length > 1 ? project(s.at, line).d : Infinity));
+  const count = (out: StopPosition[]) => out.filter(p => !p.inOrder).length;
+  const walk = (start: number, round: number): StopPosition[] => {
+    // The longest row of stops that follow each other along the line. All others are out of order.
+    type Seat = { i: number; along: number; d: number; prev: Seat | null };
+    const rows: Seat[] = []; // of each length the one that ends first
+    near.forEach((c, i) => {
+      const on = (round ? [...c, ...c.map(p => ({ ...p, along: p.along + round }))] : c)
+        .filter(p => p.along >= start - 30 && (!round || p.along <= start + round + 30))
+        .sort((a, b) => a.along - b.along);
+      if (!on.length) return;
+      for (let n = rows.length; n >= 0; n--) {
+        const prev = n ? rows[n - 1] : null,
+          p = prev ? on.find(p => p.along >= prev.along - 30) : on[0];
+        if (p && (!rows[n] || p.along < rows[n].along)) rows[n] = { ...p, i, prev };
+      }
+    });
+    const row = new Map<number, Seat>();
+    for (let s: Seat | null = rows.at(-1) ?? null; s; s = s.prev) row.set(s.i, s);
+    return near.map((c, i) => {
+      if (!c.length) return { along: null, d: off[i], inOrder: true };
+      const ok = row.get(i),
+        pick = ok ?? c.reduce((a, b) => (b.d < a.d ? b : a));
+      return { along: pick.along, d: pick.d, inOrder: !!ok };
+    });
+  };
+  let best = walk(-Infinity, 0);
+  if (!count(best) || line.length < 4 || dist(line[0], line[line.length - 1]) > 1) return best;
+  const round = lineLength(line);
+  // Any of the first stops may itself be the one in the wrong place.
+  for (const p of near
+    .filter(c => c.length)
+    .slice(0, 2)
+    .flat()) {
+    const other = walk(p.along, round);
+    if (count(other) < count(best)) best = other;
+  }
+  return best;
+}
+/** Brings a place on the line into the same count as the stops: where that goes past the end, what lies before the first stop comes last. */
+export function inCount(line: LonLat[], pos: StopPosition[]): (along: number) => number {
+  const round = lineLength(line),
+    first = pos.find(p => p.along !== null)?.along ?? 0;
+  return pos.some(p => p.inOrder && p.along !== null && p.along > round + 1)
+    ? along => (along < first - 30 ? along + round : along)
+    : along => along;
+}
+/** The ways of a circular route, listed from the road with the first stop. Null when they start there already or the route is not a closed loop. */
+export function fromFirstStop(ds: Dataset, r: OsmRelation): Member[] | null {
+  const legs = traceRoute(ds, r);
+  if (legs.length < 2 || countGaps(legs) || legs.some(l => l.missing)) return null;
+  const line = traceLine(ds, legs),
+    round = lineLength(line),
+    pos = stopPositions(line, servedStops(ds, r));
+  if (!pos.some(p => p.inOrder && p.along !== null && p.along > round + 1)) return null;
+  const first = pos.find(p => p.along !== null)!.along! % round;
+  let run = 0;
+  const k = legs.findIndex(l => (run += lineLength(legCoords(ds, l))) > first + 1);
+  if (k < 1) return null;
+  const ways = [...legs.slice(k), ...legs.slice(0, k)].map(l => r.members[l.index]);
+  return countGaps(traceRoute(ds, { ...r, members: ways })) ? null : ways;
 }
 /** Every separate time the line comes near the point. */
-function passes(p: LonLat, line: LonLat[], reach: number) {
+export function passes(p: LonLat, line: LonLat[], reach: number) {
   const out: { along: number; d: number }[] = [];
   let run = 0,
     open = false;
@@ -381,8 +435,9 @@ export function stopInsertIndex(ds: Dataset, r: OsmRelation, at: LonLat | undefi
     const best = extra.reduce((b, x, i) => (x < extra[b] ? i : b), 0);
     return dist(on.at(-1)!.at!, at) <= extra[best] ? end : on[best].entries[0].index;
   }
-  const pos = stopPositions(line, stops);
-  const after = pos.findIndex(p => p.along !== null && p.inOrder && p.along > me.along);
+  const pos = stopPositions(line, stops),
+    along = inCount(line, pos)(me.along);
+  const after = pos.findIndex(p => p.along !== null && p.inOrder && p.along > along);
   return after < 0 ? end : Math.min(...groupAt(ds, r, stops[after].index));
 }
 
