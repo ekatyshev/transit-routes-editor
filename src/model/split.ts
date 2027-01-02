@@ -137,9 +137,9 @@ function passes(ds: Dataset, r: OsmRelation, loop: OsmWay): Pass[] {
 /**
  * Where to cut a loop so that a route can use the part between these points. Every other route on it is cut free
  * at the points where it comes and goes as well, or its roads would no longer meet the pieces at their ends.
- * `besides` is a route that gets all its roads anew, so it does not matter where it ran.
+ * `besides` is a route that gets all its roads anew, so it does not matter where it ran, or one as it is without the roads it loses.
  */
-export function loopCuts(ds: Dataset, wayId: number, at: number[], besides?: number): number[] {
+export function loopCuts(ds: Dataset, wayId: number, at: number[], besides?: number | OsmRelation): number[] {
   const w = ds.way(wayId)!,
     own = [...new Set(at)].map(n => w.nodes.indexOf(n)).filter(i => i >= 0);
   if (own.length < 2) return [];
@@ -149,7 +149,7 @@ export function loopCuts(ds: Dataset, wayId: number, at: number[], besides?: num
       ...ds
         .parents('way', wayId)
         .filter(r => r.id !== besides)
-        .flatMap(r => passes(ds, r, w))
+        .flatMap(r => passes(ds, typeof besides === 'object' && besides.id === r.id ? besides : r, w))
         .flatMap(p => p.joints)
         .map(n => w.nodes.indexOf(n)),
     ]),

@@ -57,7 +57,7 @@ export function ringCuts(
   ds: Dataset,
   path: Path,
   open: { start: boolean; end: boolean },
-  besides?: number,
+  besides?: number | OsmRelation,
 ): Map<number, number[]> {
   const cuts = new Map<number, number[]>();
   for (const o of overLoops(ds, path)) {

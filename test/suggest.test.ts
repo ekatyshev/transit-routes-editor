@@ -229,3 +229,67 @@ describe('ways for changed stops', () => {
     expect(offerPath(d, d.relation(100)!, was, false)).toBeNull();
   });
 });
+
+describe('a roundabout on a suggested path', () => {
+  /** A road 1-2, a roundabout 2-5-4-3 driven in this order, and roads to the east (4-6) and the south (5-7). */
+  const ring = (members: string, first = 2) => {
+    const o = [2, 5, 4, 3],
+      k = o.indexOf(first),
+      n = [...o.slice(k), ...o.slice(0, k), first];
+    return world(
+      N(1, 0, 0),
+      N(2, 4, 0),
+      N(3, 5, 1),
+      N(4, 6, 0),
+      N(5, 5, -1),
+      N(6, 10, 0),
+      N(7, 5, -6),
+      W(1, [1, 2]),
+      W(2, n, { highway: 'primary', junction: 'roundabout' }),
+      W(3, [4, 6]),
+      W(4, [5, 7]),
+      N(50, 1, -0.1, { ...BUS, name: 'A' }),
+      N(51, 9, -0.1, { ...BUS, name: 'B' }),
+      N(52, 4.9, -5, { ...BUS, name: 'C' }),
+      Rel(100, members),
+      Rel(2, 'w1 w2 w3'),
+    );
+  };
+  const driven = (d: Dataset, id: number) => traceRoute(d, d.relation(id)!).flatMap((l, i) => l.nodes.slice(i ? 1 : 0));
+  it.each([2, 5, 4, 3])('is split so that the route gets only what it drives, drawn from point %i', first => {
+    const d = ring('n50@platform w1', first),
+      was = base(d);
+    change(d, ms => [ms[0], m('n51@platform'), ms[1]]);
+    expect([...lay(d, was).cuts.keys()]).toEqual([2]);
+    expect(driven(d, 100)).toEqual([1, 2, 5, 4, 6]);
+    expect(
+      ways(d, 100)
+        .slice(1, -1)
+        .flatMap(w => d.way(w)!.nodes)
+        .includes(3),
+    ).toBe(false);
+    expect(driven(d, 2)).toEqual([1, 2, 5, 4, 6]);
+  });
+  it.each([2, 5, 4, 3])('is cut only where it is left now when the exit changes, drawn from point %i', first => {
+    const d = ring('n50@platform n51@platform w1 w2 w3', first);
+    d.change('x', tx => tx.members(2, () => [m('w1')]));
+    const was = base(d);
+    change(d, ms => [ms[0], m('n52@platform'), ...ms.slice(2)]);
+    const o = lay(d, was);
+    expect(o.cuts.get(2)).toHaveLength(2);
+    expect(driven(d, 100)).toEqual([1, 2, 5, 7]);
+    expect(countGaps(traceRoute(d, d.relation(100)!))).toBe(0);
+  });
+  it.each([2, 5, 4, 3])('is left alone when the path over it stays as it is, drawn from point %i', first => {
+    const d = ring('n50@platform w1 w2 w3', first),
+      was = base(d);
+    d.change('x', tx => {
+      tx.put(N(8, 12, 0));
+      tx.put(W(9, [6, 8]));
+      tx.put(N(53, 11, -0.1, { ...BUS, name: 'D' }));
+    });
+    change(d, ms => [ms[0], m('n53@platform'), ...ms.slice(1)]);
+    expect(lay(d, was).cuts.size).toBe(0);
+    expect(ways(d, 100)).toEqual([1, 2, 3, 9]);
+  });
+});

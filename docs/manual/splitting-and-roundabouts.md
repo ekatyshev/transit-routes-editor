@@ -28,7 +28,7 @@ When you click a roundabout at the end of a route, TREdi asks which exit the rou
 
 Choose an exit on the map or in the panel, or press its number. The exit road is added, and of the roundabout only the part that is driven. For that the roundabout is split where the route enters and leaves it, and you are asked first, unless it is already split there. If the route goes all the way round and back, nothing is split.
 
-**Build path from stops** and **Fill** do the same with each roundabout on the way: the route gets only the part that is driven. A roundabout at the very start or end of a path stays whole.
+**Build path from stops**, **Fill**, and the path that is [suggested after you change stops](rerouting.md#suggestions), do the same with each roundabout on the way: the route gets only the part that is driven. A roundabout at the very start or end of a path stays whole.
 
 Many routes in OSM contain a whole roundabout, and that is fine too. The map then shows all of it, with arrows only on the part that is driven. Every other closed way is shown in the same way.
 

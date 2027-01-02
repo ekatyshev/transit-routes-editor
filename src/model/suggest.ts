@@ -14,9 +14,9 @@ import {
   stopEntries,
 } from './members';
 import { type Mode, modeOf } from './modes';
-import { cutsFor, type GapPlan, type Loose, stopPositions } from './paths';
+import { cutsFor, type GapPlan, type Loose, ringCuts, stopPositions } from './paths';
 import { type Path, Router, type Span, wayCost } from './router';
-import { isDirectional, type Leg, legCoords, traceRoute } from './trace';
+import { isDirectional, isRing, type Leg, legCoords, traceRoute } from './trace';
 
 /**
  * Stops and ways of a route follow each other: after a change of its ways the stops along the new path are suggested,
@@ -420,8 +420,30 @@ const nodesOf = (ds: Dataset, s: Span) => {
   return s.from > s.to ? n.reverse() : n;
 };
 
+/** Let the first span begin, or the last one end, at this node. On a closed way that may be beyond its first node, which takes a span more. */
+function reach(ds: Dataset, spans: Span[], node: number, first: boolean) {
+  const s = spans.at(first ? 0 : -1)!,
+    w = ds.way(s.way)!,
+    end = first ? 'from' : 'to';
+  if (!isRing(w)) {
+    s[end] = first ? w.nodes.indexOf(node) : w.nodes.lastIndexOf(node);
+    return;
+  }
+  const up = s.to > s.from === first, // whether the numbers fall towards the node
+    at = w.nodes.flatMap((n, i) => (n === node ? [i] : [])),
+    on = at.filter(i => (up ? i <= s[end] : i >= s[end])),
+    last = w.nodes.length - 1;
+  if (!at.length || on.length) {
+    s[end] = !at.length ? -1 : up ? Math.max(...on) : Math.min(...on);
+    return;
+  }
+  s[end] = up ? 0 : last;
+  const more = { way: s.way, from: up ? last : 0, to: up ? last : 0 };
+  more[end] = at[0];
+  first ? spans.unshift(more) : spans.push(more);
+}
 /** Fit a path that begins and ends on the present way into it. Legs that stay as they are are left alone. */
-function splice(ds: Dataset, legs: Leg[], path: Path, prev?: Seen, next?: Seen): PathOffer | null {
+function splice(ds: Dataset, r: OsmRelation, legs: Leg[], path: Path, prev?: Seen, next?: Seen): PathOffer | null {
   const spans = path.spans.map(s => ({ ...s }));
   const on = (s: Span, about: number, first: boolean) => {
     const n = nodesOf(ds, s),
@@ -444,25 +466,40 @@ function splice(ds: Dataset, legs: Leg[], path: Path, prev?: Seen, next?: Seen):
   if (prev) {
     from = on(spans[0], prev.leg, true);
     if (from < 0) return null;
-    spans[0].from = ds.way(spans[0].way)!.nodes.indexOf(legs[from].nodes[0]);
+    reach(ds, spans, legs[from].nodes[0], true);
   }
   if (next) {
     to = on(spans.at(-1)!, next.leg, false);
     if (to < 0) return null;
-    spans.at(-1)!.to = ds.way(spans.at(-1)!.way)!.nodes.lastIndexOf(legs[to].nodes.at(-1)!);
+    reach(ds, spans, legs[to].nodes.at(-1)!, false);
   }
   if (from > to || spans.some(s => s.from < 0 || s.to < 0 || s.from === s.to)) return null;
-  const same = (s: Span, l: Leg) => {
-    const n = nodesOf(ds, s);
-    return s.way === l.way && n.length === l.nodes.length && n[0] === l.nodes[0] && n[1] === l.nodes[1];
+  /** How many spans at this end run just as the leg does. Over the first node of a closed way it takes two of them. */
+  const same = (l: Leg, first: boolean) => {
+    const s = spans.at(first ? 0 : -1),
+      w = s && ds.way(s.way);
+    if (!w || s.way !== l.way) return 0;
+    const two = spans.at(first ? 1 : -2),
+      size = isRing(w) && spans.length > 1 && two!.way === s.way ? 2 : 1,
+      n = (first ? spans.slice(0, size) : spans.slice(-size)).flatMap((x, i) => nodesOf(ds, x).slice(i ? 1 : 0));
+    return n.length === l.nodes.length && n[0] === l.nodes[0] && n[1] === l.nodes[1] ? size : 0;
   };
-  while (prev && spans.length && from <= to && same(spans[0], legs[from])) {
-    spans.shift();
-    from++;
+  // A closed way with nothing before or after it does not tell where the route comes on to it or leaves it.
+  const open = {
+    start: !prev || from === 0 || !!legs[from].gapBefore,
+    end: !next || to === legs.length - 1 || !!legs[to + 1].gapBefore,
+  };
+  for (; prev && spans.length && from <= to; from++) {
+    const n = same(legs[from], true);
+    if (!n) break;
+    spans.splice(0, n);
+    open.start = false;
   }
-  while (next && spans.length && from <= to && same(spans.at(-1)!, legs[to])) {
-    spans.pop();
-    to--;
+  for (; next && spans.length && from <= to; to--) {
+    const n = same(legs[to], false);
+    if (!n) break;
+    spans.splice(-n);
+    open.end = false;
   }
   if (!spans.length && from > to) return null;
   const old = legs.slice(from, to + 1),
@@ -531,14 +568,18 @@ function splice(ds: Dataset, legs: Leg[], path: Path, prev?: Seen, next?: Seen):
       }
       return out;
     });
+  const rings = ringCuts(ds, plain, open, {
+    ...r,
+    members: [...r.members.slice(0, first), { type: 'relation', ref: 0, role: '' }, ...r.members.slice(last + 1)],
+  });
   return {
     kind: 'path',
-    plan: { path: plain, first, last, loose },
+    plan: { path: plain, first, last, loose, rings },
     off: [],
     add: once,
     gone,
     longer: len(add) - len(gone),
-    cuts: cutsFor(ds, plain, loose),
+    cuts: new Map([...cutsFor(ds, plain, loose), ...rings]),
   };
 }
 
@@ -553,7 +594,7 @@ export function offerPath(ds: Dataset, r: OsmRelation, was: Shape, leftHand: boo
       ...(f.next ? [onLeg(f.legs, f.next)] : []),
     ];
     const res = new Router(ds, modeOf(r.tags), new Set(f.legs.map(l => l.way))).through(points, leftHand);
-    const o = 'path' in res ? splice(ds, f.legs, res.path, f.prev, f.next) : null;
+    const o = 'path' in res ? splice(ds, r, f.legs, res.path, f.prev, f.next) : null;
     return o?.add.length ? { ...o, off: names(f.group.map(g => g.stop)) } : null;
   }
   return offerShorter(ds, r, was, leftHand);
@@ -616,7 +657,7 @@ function offerShorter(ds: Dataset, r: OsmRelation, was: Shape, leftHand: boolean
     const direct = router.through([onLeg(legs, a), onLeg(legs, b)], leftHand),
       round = router.through([onLeg(legs, a), ...gone.map(at => ({ at })), onLeg(legs, b)], leftHand);
     if (!('path' in direct) || !('path' in round)) continue;
-    const o = splice(ds, legs, direct.path, a, b);
+    const o = splice(ds, r, legs, direct.path, a, b);
     // The way there has to be about as long as the one through those stops. Otherwise something else was the reason for it.
     if (!o || o.longer > -150 || old < 1.25 * (old + o.longer) || round.path.length < 0.9 * old) continue;
     return say(o, ks);
