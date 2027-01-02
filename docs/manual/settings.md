@@ -14,7 +14,14 @@ The sample town works without a server, so these are not there.
 
 ![Settings for the names of routes](images/settings-names.png)
 
-**Traffic drives on the** right or left. This decides on which side of the road stops are looked for and the route is drawn.
+**Traffic drives on the** left or right. This decides on which side of the road stops are looked for and the route is drawn.
+
+### Stop positions
+
+A platform is where people wait, and a stop position is the point on the road where the vehicle stops. Both settings are off at first, and count for the platforms you add from then on.
+
+- **Add the stop position to the route together with its platform** adds the one that is on the map already.
+- **Create a stop position on the road when the platform has none** makes a new point on the road beside the platform. If the platform is not at the path of the route yet, this waits until it is.
 
 ### Names of routes
 

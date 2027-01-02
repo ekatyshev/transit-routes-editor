@@ -1,9 +1,9 @@
-import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type DragEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { App } from '../app';
 import { hexOf } from '../model/colours';
 import { isEmptyLine, masterOf } from '../model/create';
-import { guessSchema, memberPoint, type StopEntry, servedStops, stopEntries } from '../model/members';
+import { guessSchema, memberPoint, type ServedStop, type StopEntry, servedStops } from '../model/members';
 import { colorOf, MODES, modeOf } from '../model/modes';
 import { planTurn } from '../model/paths';
 import { unevenTags } from '../model/sync';
@@ -80,7 +80,7 @@ type Tab = 'stops' | 'ways' | 'info';
 const TABS: Tab[] = ['stops', 'ways', 'info'];
 export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
   const [tab, setTab] = useState<Tab>(isBlank(r) ? 'info' : 'stops');
-  const stops = stopEntries(app.ds, r),
+  const stops = servedStops(app.ds, r),
     legs = traceRoute(app.ds, r),
     issues = app.issuesOf(r.id),
     schema = guessSchema(app.ds, r),
@@ -99,7 +99,13 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
   }, [r.id]);
   useEffect(() => {
     if (app.member !== null)
-      setTab(stops.some(s => s.index === app.member) ? 'stops' : legs.some(l => l.index === app.member) ? 'ways' : tab);
+      setTab(
+        stops.some(s => s.entries.some(e => e.index === app.member))
+          ? 'stops'
+          : legs.some(l => l.index === app.member)
+            ? 'ways'
+            : tab,
+      );
   }, [app.member]);
   // Only when the download that follows selecting a route was cancelled or failed.
   const lack = app.busy || app.settling === r.id || app.filling === r.id ? 0 : app.missing(r.id).length;
@@ -442,7 +448,7 @@ export function RoutePanel({ app, r }: { app: App; r: OsmRelation }) {
         ))}
       </div>
       <div className="scroll">
-        {tab === 'stops' && <Stops app={app} r={r} stops={stops} />}
+        {tab === 'stops' && <Stops app={app} stops={stops} />}
         {tab === 'ways' && <Ways app={app} r={r} />}
         {tab === 'info' && !edit && <TagView tags={r.tags ?? {}} />}
         {tab === 'info' && edit && (
@@ -482,10 +488,23 @@ function Issues({ app, list }: { app: App; list: Issue[] }) {
             <b>{i.title}</b>
             {i.detail && <small>{i.detail}</small>}
           </button>
+          {app.editing && !app.rerouting.rest && app.replacing.sameProblem(i) > 0 && (
+            <button
+              className="also"
+              data-tip="Shows these routes. Then you draw the new path once for all"
+              onClick={() => app.replacing.findProblem(i)}
+            >
+              Also in {count(app.replacing.sameProblem(i), 'other route')}
+            </button>
+          )}
           {app.editing && i.code === 'gaps' && !i.bulk && (
             <button onClick={() => app.fillGap(i.members![0])}>Fill{i.members!.length > 1 ? ' first' : ''}</button>
           )}
-          {app.editing && i.fix && <button onClick={() => app.fix(i)}>{i.fix.label}</button>}
+          {app.editing && i.fix && (
+            <button data-tip={i.fix.about} data-name="" onClick={() => app.fix(i)}>
+              {i.fix.label}
+            </button>
+          )}
         </li>
       ))}
       {list.length > main.length && (
@@ -503,13 +522,21 @@ function Issues({ app, list }: { app: App; list: Issue[] }) {
   );
 }
 
-function Stops({ app, r, stops }: { app: App; r: OsmRelation; stops: StopEntry[] }) {
-  const drag = useRef<number | null>(null),
-    [over, setOver] = useState<number | null>(null),
-    on = useRef<HTMLLIElement>(null);
+const STOP_ROLES = [
+  'platform',
+  'platform_entry_only',
+  'platform_exit_only',
+  'stop',
+  'stop_entry_only',
+  'stop_exit_only',
+];
+function Stops({ app, stops }: { app: App; stops: ServedStop[] }) {
+  const drag = useRef<number[] | null>(null),
+    [over, setOver] = useState<{ stop: number; down: boolean } | null>(null),
+    on = useRef<HTMLElement>(null);
   useEffect(() => {
     on.current?.scrollIntoView({ block: 'nearest' });
-  }, [app.member]);
+  }, [app.member, app.single]);
   if (!stops.length)
     return (
       <p className="empty">
@@ -518,111 +545,155 @@ function Stops({ app, r, stops }: { app: App; r: OsmRelation; stops: StopEntry[]
           : 'Zoom in and click the platforms on the map in travel order. The path can then be built for you.'}
       </p>
     );
-  // Numbered as on the map: a stop position and its platform are one stop, so the second of them gets a plain dot.
-  const number = new Map(servedStops(app.ds, r).map((s, i) => [s.entries[0].index, i + 1]));
+  const first = (k: number) => stops[k].entries[0].index,
+    after = (k: number) => stops[k].entries.at(-1)!.index + 1,
+    keyIn = (e: StopEntry) => keyOf(e.member.type, e.member.ref);
+  const start = (which: number[]) => (e: DragEvent) => {
+    e.stopPropagation(); // a row is dragged without the rest of its stop
+    drag.current = which;
+  };
+  const choose = (e: StopEntry, single: boolean) => () => {
+    app.set({ member: e.index, single: single ? e.index : null, chosen: new Set() });
+    if (e.at) app.flyTo(e.at);
+  };
+  /** What can be done with a whole stop, or with one of its two rows. `k` is the place of the stop. */
+  const acts = (k: number, which: StopEntry[]) => {
+    const ix = which.map(e => e.index),
+      [one] = which,
+      role = which.length === 1,
+      moves = !role || stops[k].entries.length === 1 || one.cls === 'stop';
+    return (
+      <span className="acts">
+        {/* A platform is moved together with its stop position, by the stop they make. */}
+        {moves && (
+          <>
+            <button
+              className="icon"
+              aria-label="Move up"
+              data-tip="Move up"
+              data-key="Alt + ↑"
+              disabled={!k}
+              onClick={() => app.move(ix, first(k - 1))}
+            >
+              {UP}
+            </button>
+            <button
+              className="icon"
+              aria-label="Move down"
+              data-tip="Move down"
+              data-key="Alt + ↓"
+              disabled={k === stops.length - 1}
+              onClick={() => app.move(ix, after(k + 1))}
+            >
+              {DOWN}
+            </button>
+          </>
+        )}
+        {role && <Role value={one.member.role} options={STOP_ROLES} onChange={v => app.setRole(one.index, v)} />}
+        <button data-tip={'Remove\nTake it out of this route'} data-key="Delete" onClick={() => app.remove(ix)}>
+          Remove
+        </button>
+        {role && app.ds.get(keyIn(one)) && (
+          <button
+            data-tip="Rename, move or delete the stop itself"
+            onClick={() => app.editStop(one.member.type, one.member.ref)}
+          >
+            Edit stop…
+          </button>
+        )}
+      </span>
+    );
+  };
+  const link = (e: StopEntry, name: string) =>
+    app.ds.get(keyIn(e)) && (
+      <span className="hover-acts">
+        <CopyLink app={app} url={app.linkToElement(e.member.type, e.member.ref)} name={name} />
+      </span>
+    );
+  const handle = app.editing && (
+    <span className="drag" data-tip="Drag to reorder">
+      {DRAG}
+    </span>
+  );
   return (
     <ol className={'stops' + (app.editing ? ' movable' : '')}>
       {stops.map((s, k) => {
+        // The name is that of the platform, and the same for both.
+        const both = [...s.entries].sort((a, b) => Number(b.cls === 'platform') - Number(a.cls === 'platform')),
+          [main] = both,
+          pair = both.length > 1;
         const name =
-          shown(app.ds.get(keyOf(s.member.type, s.member.ref))?.tags, 'name') ||
+          both.map(e => shown(app.ds.get(keyIn(e))?.tags, 'name')).find(Boolean) ||
           s.name ||
-          (app.ds.get(keyOf(s.member.type, s.member.ref))
+          (app.ds.get(keyIn(main))
             ? 'Unnamed stop'
-            : app.ds.isDeleted(keyOf(s.member.type, s.member.ref))
+            : app.ds.isDeleted(keyIn(main))
               ? 'Deleted in OSM'
               : 'Not downloaded');
+        const chosen = s.entries.some(e => e.index === app.member),
+          single = pair && chosen && app.single === app.member,
+          whole = chosen && !single;
         return (
           <li
-            key={s.index + ':' + s.member.ref}
-            ref={app.member === s.index ? on : undefined}
-            className={(app.member === s.index ? 'on ' : '') + (over === s.index ? 'over ' : '')}
+            key={`${main.index}:${main.member.ref}`}
+            ref={whole ? (on as RefObject<HTMLLIElement>) : undefined}
+            className={
+              (whole ? 'on ' : '') +
+              (pair ? 'both ' : '') +
+              (over?.stop === k ? (over.down ? 'over down' : 'over') : '')
+            }
             draggable={app.editing}
-            onDragStart={() => {
-              drag.current = s.index;
-            }}
+            onDragStart={start(s.entries.map(e => e.index))}
             onDragOver={e => {
               e.preventDefault();
-              setOver(s.index);
+              const down = !!drag.current && drag.current[0] < first(k);
+              if (over?.stop !== k || over.down !== down) setOver({ stop: k, down });
             }}
             onDragEnd={() => setOver(null)}
             onDrop={() => {
               setOver(null);
-              if (drag.current !== null) app.move(drag.current, s.index);
+              const from = drag.current;
               drag.current = null;
+              // On its own stop nothing changes. Further down it goes after the stop it is dropped on, further up before it.
+              if (from && !s.entries.some(e => e.index === from[0]))
+                app.move(from, from[0] < first(k) ? after(k) : first(k));
             }}
           >
-            {app.editing && (
-              <span className="drag" data-tip="Drag to reorder">
-                {DRAG}
-              </span>
-            )}
-            {number.has(s.index) ? <span className="num">{number.get(s.index)}</span> : <span className="num dot" />}
+            {handle}
+            <span className="num">{k + 1}</span>
             <button
               className="text"
-              data-tip={s.member.role || 'no role'}
-              onClick={() => {
-                app.set({ member: s.index, chosen: new Set() });
-                if (s.at) app.flyTo(s.at);
-              }}
+              data-tip={pair ? undefined : main.member.role || 'no role'}
+              onClick={choose(main, false)}
             >
               {name}
             </button>
-            {app.ds.get(keyOf(s.member.type, s.member.ref)) && (
-              <span className="hover-acts">
-                <CopyLink app={app} url={app.linkToElement(s.member.type, s.member.ref)} name={name} />
-              </span>
+            {!pair && link(main, name)}
+            {pair && (
+              <div className="parts">
+                {both.map(e => {
+                  const picked = single && e.index === app.member,
+                    what = e.cls === 'platform' ? 'Platform' : 'Stop position';
+                  return (
+                    <div
+                      key={e.cls}
+                      ref={picked ? (on as RefObject<HTMLDivElement>) : undefined}
+                      className={picked ? 'on' : ''}
+                      draggable={app.editing && e.cls === 'stop'}
+                      onDragStart={e.cls === 'stop' ? start([e.index]) : undefined}
+                    >
+                      {e.cls === 'stop' && handle}
+                      <button className="text" data-tip={e.member.role || 'no role'} onClick={choose(e, true)}>
+                        {what}
+                      </button>
+                      {link(e, `${what}, ${name}`)}
+                      {app.editing && picked && acts(k, [e])}
+                    </div>
+                  );
+                })}
+              </div>
             )}
-            {app.editing && app.member === s.index && (
-              <span className="acts">
-                <button
-                  className="icon"
-                  aria-label="Move up"
-                  data-tip="Move up"
-                  data-key="Alt + ↑"
-                  disabled={!k}
-                  onClick={() => app.move(s.index, stops[k - 1].index)}
-                >
-                  {UP}
-                </button>
-                <button
-                  className="icon"
-                  aria-label="Move down"
-                  data-tip="Move down"
-                  data-key="Alt + ↓"
-                  disabled={k === stops.length - 1}
-                  onClick={() => app.move(s.index, stops[k + 1].index)}
-                >
-                  {DOWN}
-                </button>
-                <Role
-                  value={s.member.role}
-                  options={[
-                    'platform',
-                    'platform_entry_only',
-                    'platform_exit_only',
-                    'stop',
-                    'stop_entry_only',
-                    'stop_exit_only',
-                  ]}
-                  onChange={v => app.setRole(s.index, v)}
-                />
-                <button
-                  data-tip={'Remove\nTake it out of this route'}
-                  data-key="Delete"
-                  onClick={() => app.remove([s.index])}
-                >
-                  Remove
-                </button>
-                {app.ds.get(keyOf(s.member.type, s.member.ref)) && (
-                  <button
-                    data-tip="Rename or delete the stop itself"
-                    onClick={() => app.editStop(s.member.type, s.member.ref)}
-                  >
-                    Edit stop…
-                  </button>
-                )}
-              </span>
-            )}
+            {app.editing && whole && acts(k, s.entries)}
           </li>
         );
       })}
@@ -710,19 +781,9 @@ function Ways({ app, r }: { app: App; r: OsmRelation }) {
           </label>
           <span className="grow" />
           {n > 0 && (
-            <>
-              <button
-                className="ghost"
-                disabled={!whole}
-                data-tip={whole ? undefined : 'Only for ways that follow each other'}
-                onClick={() => app.set({ dialog: { kind: 'segment', route: r.id } })}
-              >
-                Apply to other routes
-              </button>
-              <button className="ghost" onClick={() => app.remove([...app.chosen])}>
-                Remove
-              </button>
-            </>
+            <button className="ghost" onClick={() => app.remove([...app.chosen])}>
+              Remove
+            </button>
           )}
         </div>
       )}
@@ -829,6 +890,30 @@ function Ways({ app, r }: { app: App; r: OsmRelation }) {
           );
         })}
       </ol>
+      {app.editing && n > 0 && (
+        <div className="more-acts">
+          <button
+            className="ghost"
+            disabled={!whole}
+            data-tip={whole ? undefined : 'Only for ways that follow each other'}
+            onClick={() => app.replacing.shareChosen()}
+          >
+            Apply to other routes
+          </button>
+          <button
+            className="ghost"
+            disabled={!whole}
+            data-tip={
+              whole
+                ? 'Lists the routes with these ways. Then you draw the new path once'
+                : 'Only for ways that follow each other'
+            }
+            onClick={() => app.replacing.findChosen()}
+          >
+            Find in all routes and replace
+          </button>
+        </div>
+      )}
     </>
   );
 }

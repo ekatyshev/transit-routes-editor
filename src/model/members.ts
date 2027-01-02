@@ -95,15 +95,17 @@ export interface ServedStop {
   entries: StopEntry[];
 }
 export function servedStops(ds: Dataset, r: OsmRelation): ServedStop[] {
-  const out: ServedStop[] = [];
-  for (const e of stopEntries(ds, r)) {
-    const last = out[out.length - 1];
+  const out: ServedStop[] = [],
+    all = stopEntries(ds, r);
+  for (const [i, e] of all.entries()) {
+    const last = out[out.length - 1],
+      next = all[i + 1];
     const pair =
       last &&
       last.entries.length === 1 &&
-      last.entries[0].cls !== e.cls &&
-      near(last.at, e.at) &&
-      (!last.name || !e.name || last.name === e.name);
+      fits(last.entries[0], e) &&
+      // Where names do not tell, a platform that comes after it and is much nearer is meant.
+      !(next && !(last.name && e.name) && fits(e, next) && away(e.at!, next.at!) * 2 < away(e.at!, last.at!));
     if (pair) {
       last.entries.push(e);
       last.name ||= e.name;
@@ -123,7 +125,41 @@ export function isCircular(ds: Dataset, r: OsmRelation): boolean {
     (!!a.name && a.name === b.name && near(a.at, b.at))
   );
 }
-const near = (a?: LonLat, b?: LonLat) =>
-  !!a && !!b && Math.hypot((a[0] - b[0]) * Math.cos((a[1] * Math.PI) / 180), a[1] - b[1]) * 111320 < 120;
+const away = (a: LonLat, b: LonLat) =>
+  Math.hypot((a[0] - b[0]) * Math.cos((a[1] * Math.PI) / 180), a[1] - b[1]) * 111320;
+const near = (a?: LonLat, b?: LonLat) => !!a && !!b && away(a, b) < 120;
+/** A platform and a stop position that can be one stop. */
+export const fits = (a: StopEntry, b: StopEntry) =>
+  a.cls !== b.cls && near(a.at, b.at) && (!a.name || !b.name || a.name === b.name);
+/** A member together with the platform or stop position it makes one stop with. */
+export const groupAt = (ds: Dataset, r: OsmRelation, index: number): number[] =>
+  servedStops(ds, r)
+    .find(s => s.entries.some(e => e.index === index))
+    ?.entries.map(e => e.index) ?? [index];
+/** Of every stop position its platform, wherever it is in the list: some list all stop positions first, then all platforms. */
+export function platformsOf(ds: Dataset, r: OsmRelation): Map<Member, Member> {
+  const out = new Map<Member, Member>();
+  for (const s of servedStops(ds, r)) {
+    const [p, q] = s.entries;
+    if (q) out.set((p.cls === 'stop' ? p : q).member, (p.cls === 'stop' ? q : p).member);
+  }
+  const taken = new Set(out.values()),
+    all = stopEntries(ds, r),
+    some = all.flatMap(a =>
+      a.cls === 'stop' && !out.has(a.member)
+        ? all.flatMap(b =>
+            b.cls === 'platform' && !taken.has(b.member) && fits(a, b) && (a.name || away(a.at!, b.at!) < 40)
+              ? [{ a: a.member, b: b.member, d: away(a.at!, b.at!) }]
+              : [],
+          )
+        : [],
+    );
+  for (const x of some.sort((a, b) => a.d - b.d))
+    if (!out.has(x.a) && !taken.has(x.b)) {
+      out.set(x.a, x.b);
+      taken.add(x.b);
+    }
+  return out;
+}
 export const pathIndexes = (ds: Dataset, r: OsmRelation) =>
   r.members.flatMap((m, i) => (classify(ds, m) === 'path' ? [i] : []));

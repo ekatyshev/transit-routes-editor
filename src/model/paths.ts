@@ -1,7 +1,7 @@
 import type { Dataset, Tx } from '../osm/dataset';
 import type { LonLat, Member, OsmRelation, OsmWay } from '../osm/types';
 import { dist, lineLength, project } from './geo';
-import { classify, pathIndexes, type ServedStop, servedStops, stopEntries } from './members';
+import { classify, groupAt, pathIndexes, type ServedStop, servedStops, stopEntries } from './members';
 import { modeOf } from './modes';
 import type { Path, Router } from './router';
 import { loopCuts, piecesAlong, splitWay } from './split';
@@ -281,12 +281,14 @@ export function stopsFirst(ds: Dataset, ms: Member[], ways?: Member[]): Member[]
 export function removeMembers(tx: Tx, id: number, indexes: Set<number>) {
   tx.members(id, ms => ms.filter((_, i) => !indexes.has(i)));
 }
-export function moveMember(tx: Tx, id: number, from: number, to: number) {
-  tx.members(id, ms => {
-    const [m] = ms.splice(from, 1);
-    ms.splice(to, 0, m);
-    return ms;
-  });
+/** Puts members before another one. `before` is its position, or the number of members for the end. */
+export function moveMembers(tx: Tx, id: number, which: number[], before: number) {
+  const set = new Set(which);
+  tx.members(id, ms => [
+    ...ms.filter((_, i) => i < before && !set.has(i)),
+    ...which.map(i => ms[i]),
+    ...ms.filter((_, i) => i >= before && !set.has(i)),
+  ]);
 }
 
 /** Where a clicked road belongs: a gap it touches, else an end it touches, else the nearest gap. */
@@ -381,13 +383,14 @@ export function stopInsertIndex(ds: Dataset, r: OsmRelation, at: LonLat | undefi
   }
   const pos = stopPositions(line, stops);
   const after = pos.findIndex(p => p.along !== null && p.inOrder && p.along > me.along);
-  return after < 0 ? end : stops[after].index;
+  return after < 0 ? end : Math.min(...groupAt(ds, r, stops[after].index));
 }
 
 export const countGaps = (legs: Leg[]) => legs.filter(l => l.gapBefore).length;
 export interface Repair {
   ways: Member[];
-  label: string;
+  /** What it does, in words. */
+  about: string;
   complete: boolean;
 }
 /**
@@ -440,17 +443,18 @@ export function repairOrder(ds: Dataset, r: OsmRelation): Repair | null {
     b.drop ? dropped++ : turned++;
   }
   const sorted = now.gaps ? sortedWays(ds, r) : null;
-  if (sorted && score(sorted).gaps < now.gaps) return { ways: sorted, label: 'Put ways in order', complete: false };
+  if (sorted && score(sorted).gaps < now.gaps)
+    return { ways: sorted, about: 'Puts the ways in order', complete: false };
   if (!turned && !dropped) return null;
   return {
     ways,
     complete: !now.gaps && !now.wrong,
-    label: [
-      turned && 'Turn reversed ways round',
-      dropped && `${turned ? 'drop' : 'Drop'} ${dropped === 1 ? 'a repeated way' : `${dropped} repeated ways`}`,
+    about: [
+      turned && 'Turns reversed ways round',
+      dropped && `${turned ? 'drops' : 'Drops'} ${dropped === 1 ? 'a repeated way' : `${dropped} repeated ways`}`,
     ]
       .filter(Boolean)
-      .join(', '),
+      .join(' and '),
   };
 }
 /** Chain ways end to end. Returns null when that would not reduce the number of gaps. */
@@ -550,7 +554,7 @@ export function planSegment(ds: Dataset, target: OsmRelation, segment: Leg[]): S
     // replace legs a..b-1
     const old = legs.slice(a, b).map(l => l.way),
       neu = segment.map(l => l.way);
-    if (old.length === neu.length && old.every((w, i) => w === neu[i])) return no('Already follows this segment');
+    if (old.length === neu.length && old.every((w, i) => w === neu[i])) return no('Already has this path');
     const from = a < legs.length ? legs[a].index : legs[legs.length - 1].index + 1;
     return {
       route: target.id,
@@ -578,7 +582,7 @@ export function planSegment(ds: Dataset, target: OsmRelation, segment: Leg[]): S
       q = legs.findIndex(l => l.nodes.includes(E));
     return no(p > q ? 'Runs the other way' : 'Joins in the middle of a road; split that road first');
   }
-  return no(has(S) || has(E) ? 'Touches only one end of the segment' : 'Does not meet the segment');
+  return no(has(S) || has(E) ? 'Meets only one end of the path' : 'Does not meet the path');
 }
 export function applySegment(tx: Tx, plan: SegmentPlan, segment: Leg[]) {
   tx.members(plan.route, ms => {

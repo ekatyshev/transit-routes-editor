@@ -102,6 +102,8 @@ export class MapView {
     sel: '',
     drive: '',
     split: '',
+    move: '',
+    swap: '',
     visible: null as unknown,
     offer: null as unknown,
     offerOff: null as unknown,
@@ -279,6 +281,8 @@ export class MapView {
       'drivepts',
       'drivekeys',
       'splitpts',
+      'moveway',
+      'movept',
     ])
       m.addSource(s, { type: 'geojson', data: fc(), ...(s === 'flow' && { tolerance: 0 }) }); // small curves would be simplified away
     const L = (id: string, source: string, type: string, paint: any, layout: any = {}, filter?: any) =>
@@ -560,6 +564,14 @@ export class MapView {
       'circle-stroke-color': token('--map-direction'),
       'circle-stroke-width': 2,
     });
+    // The stop that can be dragged, and the road it stays on.
+    L('moveway', 'moveway', 'line', { 'line-color': token('--map-direction'), 'line-width': byZoom(3, 5) });
+    L('movept', 'movept', 'circle', {
+      'circle-radius': 8,
+      'circle-color': token('--app-selected'),
+      'circle-stroke-color': token('--map-direction'),
+      'circle-stroke-width': 2.5,
+    });
     this.ready = true;
     // Marks drawn before the font has arrived are drawn again.
     document.fonts.load(FONT, '0123456789').then(
@@ -633,6 +645,7 @@ export class MapView {
           : undefined,
       });
     });
+    this.drags();
     // Right click, or a long press where there is no mouse.
     const box = m.getCanvasContainer();
     let timer = 0,
@@ -734,7 +747,13 @@ export class MapView {
                     : ['selstops', 'selstops-n', 'stops', ...(t === 'none' ? ['routes', 'roads', 'sel'] : [])],
           4,
         );
-      m.getCanvas().style.cursor = t === 'newstop' ? 'crosshair' : hit.length ? 'pointer' : '';
+      m.getCanvas().style.cursor = this.onMoving(e.point, 12)
+        ? 'move'
+        : t === 'newstop'
+          ? 'crosshair'
+          : hit.length
+            ? 'pointer'
+            : '';
     });
     m.on('zoom', () => {
       if (Math.abs(m.getZoom() - this.route.zoom) > 0.3 && this.route.flow.length) this.drawLine();
@@ -754,6 +773,49 @@ export class MapView {
     this.app.emit();
     this.app.loadForTool();
     this.app.fetchHere();
+  }
+  /** Whether this is the stop that can be dragged now. */
+  private onMoving(p: { x: number; y: number }, r: number) {
+    const at = this.app.moves.ready && this.app.moves.now,
+      q = at && this.map.project(at);
+    return !!q && Math.hypot(q.x - p.x, q.y - p.y) <= r;
+  }
+  private drags() {
+    const m = this.map,
+      { moves } = this.app;
+    let from: { x: number; y: number } | null = null,
+      to: LonLat | null = null;
+    // Ten pixels on the screen, but never more than three metres.
+    const snap = () =>
+      Math.min(3, (10 * 156543 * Math.cos((m.getCenter().lat * Math.PI) / 180)) / 2 ** (m.getZoom() + 1));
+    const down = (r: number) => (e: maplibregl.MapMouseEvent | maplibregl.MapTouchEvent) => {
+      const one = e instanceof maplibregl.MapMouseEvent ? !e.originalEvent.button : e.points.length === 1;
+      if (from && !one) return stop();
+      if (!one || moves.at || !this.onMoving(e.point, r)) return;
+      e.preventDefault(); // the map stays where it is
+      from = e.point;
+      to = null;
+    };
+    const go = (e: maplibregl.MapMouseEvent | maplibregl.MapTouchEvent) => {
+      if (!from || (!to && Math.hypot(e.point.x - from.x, e.point.y - from.y) < 4)) return;
+      to = [e.lngLat.lng, e.lngLat.lat];
+      moves.drag(to, snap());
+    };
+    const end = () => {
+      if (from && to) moves.drop(to, snap());
+      from = to = null;
+    };
+    const stop = () => {
+      if (from && to) moves.cancel();
+      from = to = null;
+    };
+    m.on('mousedown', down(12));
+    m.on('touchstart', down(24));
+    m.on('mousemove', go);
+    m.on('touchmove', go);
+    window.addEventListener('mouseup', end); // also outside the map
+    m.on('touchend', end);
+    m.on('touchcancel', stop);
   }
   /** Roads and stops can be clicked: no tool is on, or a route is being rerouted. */
   private get free() {
@@ -939,8 +1001,13 @@ export class MapView {
       this.renderSelected();
     } else if (Math.abs(m.getZoom() - this.route.zoom) > 0.02) this.drawLine();
     this.renderDrive();
-    const o = app.suggestions.offer;
-    if (o !== this.last.offer || app.suggestions.skipped !== this.last.offerOff) {
+    // The old and the new path for other routes are shown in place of a suggestion.
+    const rp = app.replacing.now?.stage === 'preview' ? app.replacing.now : null,
+      o = rp ? null : app.suggestions.offer,
+      swapKey = rp ? `${ds.rev}|${rp.old}|${[...rp.on]}` : '';
+    if (o !== this.last.offer || app.suggestions.skipped !== this.last.offerOff || swapKey !== this.last.swap) {
+      this.last.swap = swapKey;
+      const swap = rp && app.replacing.lines();
       this.last.offer = o;
       this.last.offerOff = app.suggestions.skipped;
       const dot = (part: string) => (x: { at: LonLat; member: { type: 'node' | 'way' | 'relation'; ref: number } }) =>
@@ -954,9 +1021,19 @@ export class MapView {
               ...o.gone.map(c => line(c, { part: 'gone', off })),
               ...(o.kind === 'path' ? o.add.map(c => line(c, { part: 'add' })) : []),
             ]
-          : [],
+          : [
+              ...(swap?.gone ?? []).map(c => line(c, { part: 'gone', off })),
+              ...(swap?.add ?? []).map(c => line(c, { part: 'add' })),
+            ],
       );
       this.put('offerpts', o?.kind === 'stops' ? [...o.add.flatMap(dot('add')), ...o.drop.flatMap(dot('gone'))] : []);
+    }
+    const mk = app.moves.ready ? `${ds.rev}|${app.stopEdit?.id}|${app.moves.at}` : '';
+    if (mk !== this.last.move) {
+      this.last.move = mk;
+      const at = mk && app.moves.now;
+      this.put('moveway', mk ? app.moves.lines().map(c => line(c, {})) : []);
+      this.put('movept', at ? [point(at, {})] : []);
     }
     const pk = ask.length
       ? `ask|${ask.map(r => r.way)}`

@@ -218,7 +218,7 @@ describe('path edits', () => {
     );
     const r = repairOrder(d, d.relation(1)!)!;
     expect(r.ways.map(x => x.ref)).toEqual([1, 2, 3, 4, 5, 6]);
-    expect(r.label).toMatch(/Turn reversed ways round, drop a repeated way/);
+    expect(r.about).toBe('Turns reversed ways round and drops a repeated way');
   });
   it('puts a clicked road in the gap it touches and a clicked stop where it lies', () => {
     const d = world(

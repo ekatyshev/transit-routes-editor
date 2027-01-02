@@ -4,6 +4,7 @@ import { dist, lineLength, project } from './geo';
 import {
   canonicalRole,
   classify,
+  groupAt,
   isPlatformTags,
   isStopTags,
   memberName,
@@ -238,9 +239,12 @@ export function offerStops(ds: Dataset, r: OsmRelation, was: Shape, leftHand: bo
     .map(({ member, name, at, along }) => ({ member, name, at, along }));
   const drop = !left
     ? []
-    : entries.flatMap(e =>
-        e.at && was.stops.has(key(e.member)) && away(e.at, was.pieces) <= AWAY && away(e.at, now.pieces) > AWAY
-          ? [{ member: e.member, name: e.name, at: e.at, along: 0 }]
+    : servedStops(ds, r).flatMap(s =>
+        // A stop position goes where its platform goes.
+        s.at && away(s.at, was.pieces) <= AWAY && away(s.at, now.pieces) > AWAY
+          ? s.entries.flatMap(e =>
+              e.at && was.stops.has(key(e.member)) ? [{ member: e.member, name: e.name, at: e.at, along: 0 }] : [],
+            )
           : [],
       );
   return add.length || drop.length ? { kind: 'stops', add, drop, gone: leftBehind(ds, was, now) } : null;
@@ -291,7 +295,14 @@ export function withStops(ds: Dataset, r: OsmRelation, add: StopChange[], drop: 
       at = stopPositions(line, stops);
     const after = stops[at.findIndex(p => p.along !== null && p.inOrder && p.along > a.along)];
     // They come in the order of travel, so none goes before the last one put in, such as on the way back over the same road.
-    const i = Math.max(least, after ? after.index : stops.length ? stops[stops.length - 1].index + 1 : 0);
+    const i = Math.max(
+      least,
+      after
+        ? Math.min(...groupAt(ds, { ...r, members: ms }, after.index))
+        : stops.length
+          ? stops[stops.length - 1].index + 1
+          : 0,
+    );
     ms = [...ms.slice(0, i), m, ...ms.slice(i)];
     least = i + 1;
   }

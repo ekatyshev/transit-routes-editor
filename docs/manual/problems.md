@@ -12,11 +12,13 @@ In the panel, **Hide possible issues** hides the yellow ones for now. To turn th
 
 Click a problem to see the place on the map. Many problems have a button to fix them, which appears once you press **Edit**. Each fix can be undone.
 
+When other routes have the same gap at the same place, the link **Also in** stands beside it, with their number. Press it to [draw the missing path once for all of them](many-routes.md#find-a-part-of-a-route-in-all-routes-and-replace-it).
+
 ## Certain problems
 
 | Message | What to do |
 | --- | --- |
-| Gaps in the path | **Fill** looks for the missing roads, see [gaps](editing.md#fill-a-gap). If the ways are only in the wrong order, **Put ways in order** or **Turn reversed ways round** is offered as well. |
+| Gaps in the path | **Fill** looks for the missing roads, see [gaps](editing.md#fill-a-gap). If the ways are only in the wrong order, **Fix order** is offered as well: it puts them in order, turns reversed ones round and drops repeated ones. Point at the button to see what it does here. |
 | Stops out of order | **Order along the path** sorts them in travel order. |
 | Members no longer in OSM | **Remove them** takes out what others have deleted. |
 | Unknown route type | Choose the type in the **Info** tab. |
@@ -33,9 +35,9 @@ Click a problem to see the place on the map. Many problems have a button to fix 
 | Members with an unusual role | **Set standard roles** |
 | No ways yet, or no stops yet | [Add them](editing.md). |
 | No route number (ref) | Fill in **Number** in the **Info** tab, if the route has one. |
-| From or to is missing | **Take them from the end stops** |
+| From or to is missing | **Use end stops** takes the names of the first and the last stop. |
 | No name | **Use this name** takes the suggested one. |
-| Not marked as PTv2 | **Add public_transport:version=2** |
+| Not marked as PTv2 | **Mark as PTv2** adds the tag `public_transport:version=2`. |
 | Uses color instead of colour | **Rename to colour** |
 | Not in a route_master | **Create one** puts the route into a new [line](lines.md). |
 

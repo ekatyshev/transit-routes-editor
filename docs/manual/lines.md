@@ -1,6 +1,6 @@
 # Lines and variants
 
-A line holds the routes that belong together, such as both directions of a bus. In OpenStreetMap it is a `route_master`. In the list a line is one row; its variants are in the panel on the right.
+A line holds the routes that belong together, such as both directions of a bus. In OpenStreetMap it is a `route_master`. In the list a line is one row; its variants are in the panel on the right. When you open a line, you see its first variant with a red problem, or else the first one with a yellow one. Without problems it is the first variant.
 
 ![A whole line, with its variants above](images/line.png)
 

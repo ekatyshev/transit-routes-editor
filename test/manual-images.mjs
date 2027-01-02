@@ -116,6 +116,15 @@ async function picture(name, f) {
   await c.close();
 }
 
+/** Press a key, and agree to a split if that is asked. */
+const press = async (h, key) => {
+  await h.q.keyboard.press(key);
+  await h.q.waitForTimeout(900);
+  const ok = h.button('Split and continue');
+  if (await ok.isVisible()) await ok.click();
+  await h.calm();
+};
+
 await picture('window', async h => {
   await h.open('2');
 });
@@ -148,6 +157,21 @@ await picture('route-panel', async h => {
   await h.open('2');
   return '.panel';
 });
+await picture('replace', async h => {
+  await h.q.evaluate(async () => {
+    await app.open(100, true, true);
+    const w = app.route.members.flatMap((m, i) => (m.type === 'way' ? [i] : []));
+    app.set({ chosen: new Set([w[1], w[2]]) });
+  });
+  await h.tab(/^Ways/);
+  await h.button('Find in all routes and replace').click();
+  await h.button('Draw new path').click();
+  for (const k of ['1', '3', '2', '3', 'Enter']) {
+    await h.calm();
+    await press(h, k);
+  }
+  await h.button(/^Replace in/, false).waitFor();
+});
 await picture('problems', async h => {
   await h.open('4', true);
   return ['.panel > header', '.panel .issues'];
@@ -167,14 +191,6 @@ const draw = async (h, name, k) => {
   await h.q.mouse.click(...(await h.spot(at)), { button: 'right' });
   await h.q.getByRole('menuitem', { name: 'New route from here' }).click();
   await h.q.waitForFunction(() => app.drive?.choices.length > 0 && !app.busy);
-  await h.calm();
-};
-/** Press a key, and agree to a split if that is asked. */
-const press = async (h, key) => {
-  await h.q.keyboard.press(key);
-  await h.q.waitForTimeout(900);
-  const ok = h.button('Split and continue');
-  if (await ok.isVisible()) await ok.click();
   await h.calm();
 };
 await picture('drawing', async h => {

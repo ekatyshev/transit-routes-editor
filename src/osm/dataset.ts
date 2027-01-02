@@ -202,6 +202,11 @@ export class Dataset {
     }
     return s?.label;
   }
+  /** Makes one step of all after the first `n`. */
+  squash(n: number) {
+    const all = this.past.splice(n);
+    if (all.length) this.past.push({ label: all.at(-1)!.label, before: all[0].before, after: all.at(-1)!.after });
+  }
   /** Everything was saved, but the ids and versions it got are not known. What was changed has to be read again. */
   forgetEdits() {
     for (const k of this.edits.keys()) {

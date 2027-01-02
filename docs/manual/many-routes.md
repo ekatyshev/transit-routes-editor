@@ -28,10 +28,26 @@ The **Line** tab puts the ticked routes into [one new line](lines.md#make-a-new-
 
 ## The same roads for several routes
 
-When several routes use the same new path, change one and copy it to the others:
+There are two ways to change the path of many routes at once. Both start in the **Ways** tab: open a route, press **Edit**, and tick ways that follow each other.
 
-1. Open the route, press **Edit**, and tick the ways in the **Ways** tab. They have to follow each other without a gap.
-2. Press **Apply to other routes**.
-3. Tick the routes that should get these ways. Only loaded routes that meet the stretch in the same direction are offered. Those that cannot take it are listed with the reason.
+### Find a part of a route in all routes and replace it
 
-What these routes have between the two ends is replaced. Their stops do not change.
+Use this when several routes run along the same roads and the path there has to change in all of them.
+
+1. Tick the ways that should be replaced, and press **Find in all routes and replace**. TREdi lists the routes that have the same ways in a row. Loaded routes come first, then OpenStreetMap is asked for more.
+2. Press **Draw new path** and draw it once, as in [rerouting](rerouting.md). Press **Join the old route** where the new path ends.
+3. The old path is now red on the map and the new one green. Untick the routes that should stay as they are, and press **Replace in**.
+
+![The old and the new path, and the routes that would get it](images/replace.png)
+
+Routes in the opposite direction are listed apart and are not ticked. They are there only when the new roads may be driven that way.
+
+After you have changed a part of a route in another way, such as by rerouting or filling a gap, TREdi looks by itself whether loaded routes have the old path there. **Show routes** lists them with both paths, and **Dismiss** leaves them as they are.
+
+### Copy ways to other routes
+
+Use this when one route is right already. Tick its ways and press **Apply to other routes**. Every route that meets these ways at both ends can get them, whatever it has in between.
+
+### What changes
+
+Only the ways between the two ends are replaced. Stops do not change. Routes that cannot take the new path are listed with the reason. Undo takes the change back in all routes at once.

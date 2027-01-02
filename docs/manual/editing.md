@@ -21,6 +21,10 @@ A new stop or road goes to the place in the order where it fits. On a touch scre
 - Drag a stop by the dots before it to change the order, or click it and use the arrows.
 - Click a stop to change its role, or to **Remove** it from the route.
 
+When the route has both the platform and the stop position of a stop, they stand together under one number and name, as **Platform** and **Stop position**. They move and are removed together. Click one of the two to change its role, or to remove only that one. The stop position can also be moved alone, for routes that list all stop positions apart from the platforms.
+
+TREdi can add or create the stop position by itself when you add a platform. Turn it on in the [settings](settings.md#stop-positions).
+
 ## Add a new stop
 
 Right-click an empty place and choose **Add new stop**. Or press the **New platform** button in the panel and click the place on the map; press **Done** above the map when you have added enough.
@@ -33,7 +37,16 @@ Right-click the stop and choose **Edit stop**, or click it in the **Stops** tab 
 
 **Delete** removes the stop from the map, not only from the route. TREdi first asks OpenStreetMap what else uses it. If anything does, you see what it is and choose between **Keep it** and **Delete everywhere**. When the stop is a point of a road, only its stop tags are removed and the road stays whole.
 
-Existing stops cannot be moved in TREdi.
+## Move a stop
+
+Right-click the stop and choose **Edit stop**, or click it in the **Stops** tab and press **Edit stop…**. Then drag the stop on the map..
+
+A stop that is a point of a road is different, because moving the point would bend the road:
+
+- **Move along the way**: drag the stop along the marked road. The shape of the road does not change. A stop position always moves like this.
+- **Detach from the way** makes the stop a point of its own, which you can put anywhere. The road stays whole, and every route keeps the stop.
+
+All routes that use the stop follow it. Undo puts it back.
 
 ## Ways tab
 
@@ -41,7 +54,7 @@ Existing stops cannot be moved in TREdi.
 
 Click a way to see it on the map. While editing, a chosen way has buttons to change its role, to **Remove** it, to [split it](splitting-and-roundabouts.md), and to [reroute from it](rerouting.md).
 
-Tick several ways to remove them together. With `Shift`, everything between two ways is ticked. On a touch screen, hold a way to tick it. Ticked ways that follow each other can also be [applied to other routes](many-routes.md#the-same-roads-for-several-routes).
+Tick several ways to remove them together. With `Shift`, everything between two ways is ticked. On a touch screen, hold a way to tick it. Ticked ways that follow each other can also be [applied to other routes, or replaced in all routes that have them](many-routes.md#the-same-roads-for-several-routes).
 
 ## Fill a gap
 

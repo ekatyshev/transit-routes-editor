@@ -7,6 +7,7 @@ import { type Directions, planDirections, withStop } from '../model/directions';
 import { dist, lineLength } from '../model/geo';
 import { isPlatformTags, type ServedStop, servedStops } from '../model/members';
 import { isMaster } from '../model/modes';
+import { piecesOf } from '../model/split';
 import { unevenTags, variantsOf } from '../model/sync';
 import { sameMembers } from '../osm/dataset';
 import { describeChanges } from '../osm/describe';
@@ -42,8 +43,6 @@ export function Dialogs({ app }: { app: App }) {
       return <Opposite app={app} d={d} close={close} />;
     case 'sync':
       return <Sync app={app} master={d.master} close={close} />;
-    case 'segment':
-      return <Segment app={app} route={d.route} close={close} />;
     case 'conflicts':
       return <Conflicts app={app} d={d} close={close} />;
     case 'split':
@@ -273,7 +272,12 @@ function Save({ app, close }: { app: App; close: () => void }) {
                           {diffTags(b?.tags, e.tags)}
                           {members(e)}
                           {e.type === 'way' && b?.type === 'way' && b.nodes.length !== e.nodes.length && (
-                            <li>shortened by a split</li>
+                            <li>
+                              {(piecesOf(app.ds, b)?.length ?? 0) > 1 ? 'shortened by a split' : 'points changed'}
+                            </li>
+                          )}
+                          {e.type === 'node' && b?.type === 'node' && (e.lat !== b.lat || e.lon !== b.lon) && (
+                            <li>moved {Math.max(1, Math.round(dist([e.lon, e.lat], [b.lon, b.lat])))} m</li>
                           )}
                         </ul>
                       )}
@@ -648,88 +652,6 @@ function Sync({ app, master, close }: { app: App; master: number; close: () => v
   );
 }
 
-function Segment({ app, route, close }: { app: App; route: number; close: () => void }) {
-  const [plans] = useState(() => app.segmentPlans(route)),
-    fits = plans.filter(p => p.ok && p.note === ''),
-    rest = plans.filter(p => !p.ok && !/Does not meet/.test(p.note));
-  const [on, setOn] = useState(() => new Set<number>());
-  const legs = app.segment(route),
-    broken = legs.some(l => l.missing) || legs.slice(1).some(l => l.gapBefore);
-  const row = (id: number) => {
-    const r = app.ds.relation(id)!;
-    return <RouteLabel r={r} />;
-  };
-  return (
-    <Modal
-      wide
-      title={`Apply ${count(legs.length, 'way')} to other routes`}
-      onClose={close}
-      foot={
-        <>
-          <button onClick={close}>Cancel</button>
-          <button className="main" disabled={!on.size} onClick={() => app.shareSegment(route, [...on])}>
-            Apply to {count(on.size, 'route')}
-          </button>
-        </>
-      }
-    >
-      {broken ? (
-        <p>This stretch has a gap. Fill it first, then apply it to other routes.</p>
-      ) : (
-        <>
-          <p>
-            These loaded routes meet the stretch in the same direction. What they have between its ends is replaced; a
-            route that only starts or ends there is extended. Stops are not changed.
-          </p>
-          {!fits.length && (
-            <p>
-              <b>No other loaded route fits.</b>
-            </p>
-          )}
-          <ul className="plain">
-            {fits.map(p => (
-              <li key={p.route}>
-                <label className="item">
-                  <input
-                    type="checkbox"
-                    checked={on.has(p.route)}
-                    onChange={() => {
-                      const s = new Set(on);
-                      s.has(p.route) ? s.delete(p.route) : s.add(p.route);
-                      setOn(s);
-                    }}
-                  />
-                  {row(p.route)}
-                  <small>
-                    {p.removed
-                      ? `${count(p.removed, 'way')} out, ${p.added} in`
-                      : `extended by ${count(p.added, 'way')}`}
-                  </small>
-                </label>
-              </li>
-            ))}
-          </ul>
-          {rest.length > 0 && (
-            <details>
-              <summary>{count(rest.length, 'route')} cannot take it</summary>
-              <ul className="plain">
-                {rest.map(p => (
-                  <li key={p.route}>
-                    <div className="item">
-                      {row(p.route)}
-                      <small>{p.note}</small>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
-        </>
-      )}
-    </Modal>
-  );
-}
-
 function Bulk({ app, close }: { app: App; close: () => void }) {
   const [kind, setKind] = useState<TagOp['kind']>('set'),
     [key, setKey] = useState('operator'),
@@ -898,7 +820,7 @@ function Bulk({ app, close }: { app: App; close: () => void }) {
             <ul className="plain">
               {[...fixes].map(([c, f]) => (
                 <li key={c}>
-                  <label>
+                  <label data-tip={f.about || undefined}>
                     <input
                       type="checkbox"
                       checked={on.has(c)}

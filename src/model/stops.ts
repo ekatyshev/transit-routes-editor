@@ -13,9 +13,10 @@ function withoutStop(t: Tags = {}): Tags {
   if (out.amenity === 'ferry_terminal') delete out.amenity;
   return out;
 }
-const waysOf = (ds: Dataset, node: number) => ([...ds.all('way')] as OsmWay[]).filter(w => w.nodes.includes(node));
+export const waysOf = (ds: Dataset, node: number) =>
+  ([...ds.all('way')] as OsmWay[]).filter(w => w.nodes.includes(node));
 /** Relations in which a stop is a stop. A point that stays in its road must stay in the others, such as turn restrictions. */
-const isTransit = (r: OsmRelation) => ['route', 'route_master', 'public_transport'].includes(r.tags?.type ?? '');
+export const isTransit = (r: OsmRelation) => ['route', 'route_master', 'public_transport'].includes(r.tags?.type ?? '');
 
 /** Take a stop out of a relation. A stop area that has nothing else goes too. */
 function takeOut(tx: Tx, from: OsmRelation, type: Kind, id: number) {

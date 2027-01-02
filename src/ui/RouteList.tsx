@@ -490,6 +490,12 @@ const List = memo(
   (a, b) => a.covered === b.covered && a.of.every((x, i) => x === b.of[i]),
 );
 
+/** Which variant a line opens with: one that needs a look comes first, as far as its problems are known and shown. */
+const firstOf = (app: App, items: OsmRelation[]): OsmRelation | undefined =>
+  items.find(r => app.seenIssues(r.id).some(i => i.severity !== 'maybe')) ??
+  items.find(r => app.seenIssues(r.id).length) ??
+  items[0];
+
 /** A line that does not say its type is drawn like its routes. */
 const badgeOf = (master: OsmRelation, items: OsmRelation[]) =>
   modeOf(master.tags).id === 'other'
@@ -535,7 +541,7 @@ function Chip({ app, master, items }: { app: App; master?: OsmRelation; items: O
       onMouseEnter={() => app.set({ hover: ids })}
       onMouseLeave={() => app.set({ hover: null })}
       {...(can && hold.current)}
-      onClick={e => (e.shiftKey && can ? check() : app.open((current ?? items[0] ?? r).id, true))}
+      onClick={e => (e.shiftKey && can ? check() : app.open((current ?? firstOf(app, items) ?? r).id, true))}
     >
       <Badge r={shownAs} plain />
       {(sure > 0 || maybe) && <i className={'spot' + (sure ? ' sure' : '')} />}
@@ -572,7 +578,7 @@ function Line({ app, master, items }: { app: App; master: OsmRelation; items: Os
   const latest = useRef(check);
   latest.current = check;
   const hold = useRef(onHold(() => latest.current())),
-    id = (current ?? items[0] ?? master).id;
+    id = (current ?? firstOf(app, items) ?? master).id;
   return (
     <div
       className={'item line' + (current ? ' on' : '')}

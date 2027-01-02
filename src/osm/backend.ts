@@ -25,6 +25,10 @@ export interface Settings {
   names?: NameRule[] | null;
   /** False hides what may be wrong but is not certain to be. */
   maybe?: boolean;
+  /** Adding a platform also adds its stop position, when there is one. */
+  addPositions?: boolean;
+  /** Adding a platform creates a stop position on the road, when there is none. */
+  makePositions?: boolean;
 }
 export const DEFAULT_OVERPASS = [
   'https://overpass-api.de/api/interpreter',

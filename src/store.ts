@@ -8,11 +8,13 @@ export const store = {
       return null;
     }
   },
-  set(k: string, v: unknown) {
+  /** False when there is no room for it. Only for unsaved changes that matters, the rest is a convenience. */
+  set(k: string, v: unknown): boolean {
     try {
       v === null ? localStorage.removeItem('tre:' + k) : localStorage.setItem('tre:' + k, JSON.stringify(v));
+      return true;
     } catch {
-      /* storage is a convenience */
+      return false;
     }
   },
 };

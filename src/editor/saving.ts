@@ -1,15 +1,15 @@
 import type { App } from '../app';
 import { DemoBackend } from '../demo/backend';
+import { type Draft, drafts } from '../drafts';
 import { isRoute } from '../model/modes';
 import { isRest, rerouted } from '../model/reroute';
 import { piecesOf, repairLate } from '../model/split';
 import { apiBlockers } from '../model/validate';
 import { signedFetch } from '../osm/auth';
 import { HttpError, LostAnswer, loadNeighbours, loadParents } from '../osm/backend';
-import type { Edits } from '../osm/dataset';
 import { type Conflict, rebase, resolve } from '../osm/merge';
 import { commitUpload, toOsc } from '../osm/osc';
-import { keyOf, type OsmElement, type OsmRelation, type OsmWay } from '../osm/types';
+import { keyOf, type OsmRelation, type OsmWay } from '../osm/types';
 import { store } from '../store';
 
 /** Keeps unsaved changes in the browser, compares them with what others did meanwhile, and sends them to OSM. */
@@ -30,49 +30,103 @@ export class Saving {
     if (this.app.selected !== id || !this.app.editing) this.app.open(id, true, true);
     this.app.say('This route is still being rerouted. Join the old route, end it, or cancel first');
   }
-  keepDraft() {
-    if (this.app.backend.name === 'demo') return;
-    store.set(
-      'draft:' + this.app.backend.name,
-      this.app.ds.edits.size
-        ? { edits: [...this.app.ds.edits], origins: [...this.app.ds.origins], splits: [...this.app.ds.splitSeen] }
-        : null,
-    );
+  /** The changes could not be kept in the browser. This is shown until they can. */
+  failed = false;
+  /** Changes are being sent to OSM. */
+  sending = false;
+  /** Of the draft this tab has read or written last. */
+  private stamp = '';
+  private changed = false;
+  private writing: Promise<void> | null = null;
+  private retrying = 0;
+  /** Keeps the changes as they are now. Of several calls in a row only the last state is written. */
+  keepDraft(): Promise<void> {
+    if (!this.app.tabs.holding) return this.writing ?? Promise.resolve();
+    this.changed = true;
+    this.writing ??= this.write().finally(() => {
+      this.writing = null;
+    });
+    return this.writing;
+  }
+  private async write() {
+    while (this.changed) {
+      this.changed = false;
+      const { ds, backend } = this.app,
+        draft: Draft = {
+          stamp: (this.stamp = `${Date.now()}-${Math.random()}`),
+          at: Date.now(),
+          edits: [...ds.edits],
+          origins: ds.edits.size ? [...ds.origins] : [],
+          splits: ds.edits.size ? [...ds.splitSeen] : [],
+        },
+        failed = !(await drafts.keep(backend.name, draft));
+      if (failed !== this.failed) {
+        this.failed = failed;
+        this.app.emit();
+      }
+    }
+    clearTimeout(this.retrying);
+    if (this.failed) this.retrying = +setTimeout(() => this.failed && this.keepDraft(), 30000);
+  }
+  /** Everything kept, or being kept, so that the page can be left. */
+  async kept(): Promise<boolean> {
+    await this.writing;
+    return !this.failed;
   }
   /** Unsaved changes of the last visit are being read. */
   restoring: Promise<unknown> | null = null;
   restoreDraft() {
-    const d = store.get<{
-      edits: [string, OsmElement | null][];
-      origins: [string, OsmElement][];
-      splits?: [number, Record<number, number>][];
-    }>('draft:' + this.app.backend.name);
-    if (!d?.edits?.length) return;
-    for (const [k, e] of d.origins) this.app.ds.base.set(k, e);
-    this.app.ds.origins = new Map(d.origins);
-    this.app.ds.splitSeen = new Map(d.splits ?? []);
-    this.app.ds.edits = new Map(d.edits) as Edits;
-    this.app.ds.reserveIds();
-    this.app.ds.geoRev++;
-    this.app.ds.touch();
-    const rel = d.edits.flatMap(([, e]) =>
-      e?.type === 'relation' && (isRoute(e.tags) || isRest(e)) ? [e as OsmRelation] : [],
-    );
-    this.app.listed = rel.filter(r => !isRest(r)).map(r => r.id);
-    this.restoring = new Promise(f => setTimeout(f)).then(() =>
-      this.app.job('Restoring your unsaved changes', async () => {
-        const ways = [
-          ...new Set(rel.flatMap(r => r.members.filter(m => m.type === 'way' && m.ref > 0).map(m => m.ref))),
-        ];
-        const nodes = rel.flatMap(r => r.members.filter(m => m.type === 'node' && m.ref > 0).map(m => m.ref));
-        this.app.ds.load(await this.app.backend.current({ ways }), 'api');
-        this.app.ds.load(
-          await this.app.backend.current({ nodes: [...nodes, ...ways.flatMap(w => this.app.ds.way(w)?.nodes ?? [])] }),
-          'api',
-        );
-        this.app.say(`Restored ${this.changes} unsaved changes`);
-      }),
-    );
+    this.stamp = '';
+    this.failed = this.changed = false;
+    this.restoring = this.readDraft();
+  }
+  /** Takes over the changes as they were kept last, here or in another tab. */
+  async readDraft() {
+    await this.writing;
+    const { app } = this,
+      { ds } = app,
+      d = await drafts.read(app.backend.name);
+    if (ds !== app.ds || !d || d.stamp === this.stamp) return;
+    const again = this.stamp !== '' || ds.edits.size > 0;
+    this.stamp = d.stamp;
+    if (!again && !d.edits.length) return;
+    const was = ds.edits;
+    for (const [k, e] of d.origins) if (!ds.base.has(k)) ds.base.set(k, e);
+    ds.origins = new Map(d.origins);
+    ds.splitSeen = new Map(d.splits ?? []);
+    ds.edits = new Map(d.edits);
+    ds.reserveIds();
+    ds.clearHistory();
+    if (again) {
+      // The other tab may have saved, so nothing read here before is sure to be the latest version.
+      ds.fresh.clear();
+      ds.parentsKnown.clear();
+      app.askedUses.clear();
+      app.suggestions.suited = null;
+      app.leaveTool();
+    }
+    ds.geoRev++;
+    ds.touch();
+    const rel = d.edits.flatMap(([, e]) => (e?.type === 'relation' && (isRoute(e.tags) || isRest(e)) ? [e] : []));
+    app.listed = [...new Set([...app.listed, ...rel.filter(r => !isRest(r)).map(r => r.id)])];
+    if (again) app.clampSelection();
+    const gone = [...was.keys()].filter(k => !ds.edits.has(k) && !k.includes('-')),
+      ids = (t: string) => gone.filter(k => k[0] === t).map(k => Number(k.slice(1)));
+    if (!rel.length && !gone.length) return app.emit();
+    await new Promise(f => setTimeout(f));
+    await app.job('Restoring your unsaved changes', async () => {
+      const members = (t: string) =>
+          rel.flatMap((r: OsmRelation) => r.members.filter(m => m.type === t && m.ref > 0).map(m => m.ref)),
+        ways = [...new Set([...members('way'), ...ids('w')])];
+      ds.load(await app.backend.current({ ways, relations: ids('r') }), 'api');
+      ds.load(
+        await app.backend.current({
+          nodes: [...members('node'), ...ids('n'), ...ways.flatMap(w => ds.way(w)?.nodes ?? [])],
+        }),
+        'api',
+      );
+      if (!again) app.say(`Restored ${this.changes} unsaved changes`);
+    });
   }
   discard() {
     this.app.ds.change('Discard all changes', tx => {
@@ -193,6 +247,7 @@ export class Saving {
         return null;
       }
       this.app.busy = 'Saving to OSM';
+      this.sending = true;
       this.app.emit();
       if (this.app.backend instanceof DemoBackend) return this.app.backend.accept(this.app.ds.edits);
       return this.app.backend
@@ -216,6 +271,7 @@ export class Saving {
               : e;
         });
     });
+    this.sending = false;
     if (!result) return;
     for (const [k, e] of this.app.ds.edits) {
       this.app.askedUses.delete(k);

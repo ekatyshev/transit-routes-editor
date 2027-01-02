@@ -20,7 +20,7 @@ const idle = () =>
 const st = f => p.evaluate(f);
 // ONLY="part of a name" runs just that step. Steps without a page of their own go on from the ones before, so those run too.
 const ONLY = process.env.ONLY,
-  OWN = /b\.new(Page|Context)\(/,
+  OWN = /b\.new(Page|Context)\(|await town\(/,
   wanted =
     ONLY &&
     readFileSync(new URL(import.meta.url), 'utf8')
@@ -1460,8 +1460,9 @@ try {
       assert.equal(await st(() => app.chosen.size), 2);
     }
     await p.getByRole('button', { name: 'Apply to other routes' }).click();
+    await p.getByText('Red is the old path, green the new one.').waitFor();
     await shot('11-segment');
-    await p.getByRole('button', { name: 'Cancel' }).last().click();
+    await p.getByRole('region', { name: 'Apply to other routes' }).getByRole('button', { name: 'Cancel' }).click();
     assert.ok(id);
   });
   await step('saves', async () => {
@@ -1966,6 +1967,9 @@ try {
     assert.equal(await card.getByRole('checkbox').count(), 3);
     await card.getByRole('checkbox').last().uncheck();
     await card.getByRole('button', { name: 'Apply' }).click();
+    // Other routes still have the old path. That is asked about once.
+    await card.getByRole('heading', { name: 'Old path in other routes' }).waitFor();
+    await card.getByRole('button', { name: 'Dismiss' }).click();
     await card.waitFor({ state: 'detached' });
     assert.equal((await names()).filter(n => n === 'High / Central').length, 1);
     await q.waitForTimeout(500);
@@ -2125,8 +2129,8 @@ try {
     });
     await q.goto(`${site}/#12.5/41.7/44.8`);
     await q.waitForFunction(() => window.mapView?.app);
-    await q.evaluate(() => {
-      mapView.app.user = { name: 'Before' };
+    await q.evaluate(async () => {
+      await mapView.app.signedIn({ name: 'Before' });
       return mapView.app.newRoute();
     });
     await q.waitForFunction(() => mapView.app.ds.edits.size === 1);
@@ -2153,7 +2157,7 @@ try {
     await q.getByRole('button', { name: 'Sign in to save' }).tap();
     await q.locator('#go').tap();
     await q.waitForFunction(() => window.mapView?.app.user?.name === 'Tester');
-    assert.ok(await q.getByRole('button', { name: 'Save to practice server' }).isVisible());
+    await q.getByRole('button', { name: 'Save to practice server' }).waitFor();
     assert.equal(await q.evaluate(() => mapView.app.ds.edits.size), 1);
     assert.equal(await q.evaluate(() => location.search), '');
     assert.ok((await q.evaluate(() => location.hash)).startsWith('#12.5/41.7'));
@@ -2685,10 +2689,7 @@ try {
     assert.ok(tiles.length);
     assert.equal(await q.getByRole('button', { name: 'Background' }).getAttribute('aria-pressed'), 'true');
     if (shots) await q.screenshot({ path: `${shots}/68-imagery.png` });
-    await q.evaluate(() => {
-      app.user = { name: 'Tester' };
-      app.emit();
-    });
+    await q.evaluate(() => app.signedIn({ name: 'Tester' }));
     for (const e of edits.slice(0, 3)) await e.first().waitFor();
     await q.keyboard.press('Control+e');
     await q.waitForFunction(() => app.editing);
@@ -2984,6 +2985,119 @@ try {
     await q.getByText('Your position could not be found').waitFor();
     await c.close();
   });
+  // A browser with a stand-in for the OSM servers, for what the sample town does not have, such as keeping changes.
+  const standIn = async c => {
+    const site = new URL(url).origin,
+      headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' },
+      el = (type, id, x) => ({ type, id, version: 1, ...x });
+    const town = [
+      el('node', 1, { lat: 41.7, lon: 44.795 }),
+      el('node', 2, { lat: 41.7, lon: 44.805 }),
+      el('way', 3, { nodes: [1, 2], tags: { highway: 'primary', name: 'Main Street' } }),
+      el('relation', 4, {
+        members: [{ type: 'way', ref: 3, role: '' }],
+        tags: { type: 'route', route: 'bus', ref: '5', name: 'Bus 5' },
+      }),
+    ];
+    await c.route(
+      u => u.origin !== site,
+      r => {
+        const u = new URL(r.request().url());
+        return u.pathname.endsWith('.json')
+          ? r.fulfill({ json: { elements: town }, headers })
+          : u.pathname.includes('interpreter')
+            ? r.fulfill({ json: { elements: [] }, headers })
+            : r.request().method() === 'OPTIONS'
+              ? r.fulfill({ status: 200, headers })
+              : r.abort();
+      },
+    );
+    const page = async (ready = () => window.mapView?.app.selected === 4 && !mapView.app.busy) => {
+      const q = await c.newPage();
+      q.on('dialog', d => d.accept());
+      q.on('pageerror', e => errors.push(String(e)));
+      await q.goto(`${site}/?relation=4#15/41.7/44.8`);
+      await q.waitForFunction(ready);
+      await q.evaluate(() => {
+        window.app = mapView.app;
+      });
+      return q;
+    };
+    return { c, page };
+  };
+  await step('edits in one tab at a time, and keeps the changes for the next one', async () => {
+    const { c, page } = await standIn(await b.newContext({ viewport: { width: 1200, height: 800 } })),
+      name = q => q.evaluate(() => [app.ds.relation(4).tags.operator, app.saving.changes, app.mayEdit].join());
+    const call = (q, operator) => q.evaluate(o => app.changeTags(4, { operator: o }), operator);
+    const one = await page();
+    await one.waitForFunction(() => app.mayEdit);
+    await one.evaluate(() => {
+      // A draft of an earlier version is moved over.
+      const was = {
+        edits: [['r4', { ...app.ds.relation(4), tags: { type: 'route', route: 'bus', operator: 'Old' } }]],
+        origins: [],
+      };
+      localStorage.setItem('tre:draft:live', JSON.stringify(was));
+    });
+    await one.reload();
+    await one.waitForFunction(() => window.mapView?.app.saving.changes === 1 && mapView.app.mayEdit);
+    await one.evaluate(() => {
+      window.app = mapView.app;
+    });
+    assert.equal(await name(one), 'Old,1,true');
+    assert.equal(await one.evaluate(() => localStorage.getItem('tre:draft:live')), null);
+    // Nothing is being edited in the first tab, so the second one goes on by itself.
+    await call(one, 'A');
+    const two = await page();
+    await two.waitForFunction(() => app.mayEdit);
+    assert.equal(await name(two), 'A,1,true');
+    await one.waitForFunction(() => !app.mayEdit);
+    // While something is, it has to be asked for.
+    await two.evaluate(() => app.open(4, false, true));
+    await call(two, 'B');
+    await one.bringToFront();
+    await one.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await one.getByText('Editing in another tab').waitFor();
+    await call(one, 'lost');
+    assert.equal(await name(one), 'A,1,false');
+    if (shots) await one.screenshot({ path: `${shots}/83-tabs.png` });
+    await one.getByRole('button', { name: 'Continue here' }).click();
+    await one.waitForFunction(() => app.mayEdit);
+    assert.equal(await name(one), 'B,1,true');
+    await two.waitForFunction(() => !app.mayEdit && !app.editMode);
+    // When the other tab is closed, the one that waits goes on.
+    await call(one, 'C');
+    await one.close({ runBeforeUnload: false });
+    await two.waitForFunction(() => app.mayEdit);
+    assert.equal(await name(two), 'C,1,true');
+    await c.close();
+  });
+  await step('warns as long as changes cannot be kept', async () => {
+    const { c, page } = await standIn(await b.newContext({ viewport: { width: 1200, height: 800 } })),
+      q = await page(),
+      note = q.getByText('Your latest changes are not kept in this browser');
+    await q.waitForFunction(() => app.mayEdit);
+    await q.evaluate(() => {
+      const put = IDBObjectStore.prototype.put,
+        set = Storage.prototype.setItem;
+      window.roomy = () =>
+        Object.assign(IDBObjectStore.prototype, { put }) && Object.assign(Storage.prototype, { setItem: set });
+      IDBObjectStore.prototype.put = Storage.prototype.setItem = () => {
+        throw new DOMException('full', 'QuotaExceededError');
+      };
+      return app.changeTags(4, { operator: 'A' });
+    });
+    await note.waitFor();
+    if (shots) await q.screenshot({ path: `${shots}/84-unkept.png` });
+    await q.evaluate(() => {
+      roomy();
+      return app.changeTags(4, { operator: 'B' });
+    });
+    await note.waitFor({ state: 'detached' });
+    await q.reload();
+    await q.waitForFunction(() => window.mapView?.app.ds.relation(4)?.tags.operator === 'B');
+    await c.close();
+  });
   await step('keeps a line without routes until it is deleted, and copies and opens links', async () => {
     const c = await b.newContext({
         viewport: { width: 1440, height: 900 },
@@ -3068,6 +3182,160 @@ try {
     await q.waitForFunction(() => window.app?.toasts.length > 0);
     if (shots) await q.screenshot({ path: `${shots}/74-link-gone.png` });
     await c.close();
+  });
+  const town = async () => {
+    const q = await b.newPage({ viewport: { width: 1440, height: 900 } });
+    q.on('pageerror', e => errors.push(e.message));
+    await q.goto(url);
+    await q.waitForFunction(() => window.app?.listed.length > 5 && !app.busy && window.mapView?.ready);
+    return q;
+  };
+  /** Ticks some of the ways of a route, by their place among its ways. */
+  const tickWays = async (q, id, at) => {
+    await q.evaluate(
+      async ([id, at]) => {
+        await app.open(id, true, true);
+        const w = app.route.members.flatMap((m, i) => (m.type === 'way' ? [i] : []));
+        app.set({ chosen: new Set(at.map(i => w[i])) });
+      },
+      [id, at],
+    );
+    await q.getByRole('tab', { name: /^Ways/ }).click();
+  };
+  await step('moves a stop on the map, and one of a road only along it', async () => {
+    const q = await town();
+    const at = id =>
+      q.evaluate(id => {
+        const n = app.ds.node(id),
+          x = mapView.map.project([n.lon, n.lat]),
+          r = document.querySelector('.map').getBoundingClientRect();
+        return [x.x + r.x, x.y + r.y];
+      }, id);
+    const drag = async (id, by, press) => {
+      await q.evaluate(id => {
+        const n = app.ds.node(id);
+        mapView.map.jumpTo({ center: [n.lon, n.lat], zoom: 17.5 });
+        app.editStop('node', id);
+      }, id);
+      await q.waitForTimeout(600);
+      if (press) await q.getByRole('button', { name: press }).click();
+      await q.waitForTimeout(300);
+      const [x, y] = await at(id);
+      await q.mouse.move(x, y);
+      await q.mouse.down();
+      await q.mouse.move(x + by[0] / 2, y + by[1] / 2, { steps: 3 });
+      await q.mouse.move(x + by[0], y + by[1], { steps: 3 });
+      await q.mouse.up();
+      await q.waitForTimeout(500);
+      const s = await q.evaluate(() => app.stopEdit.id),
+        z = await at(s);
+      return { id: s, dx: z[0] - x, dy: z[1] - y };
+    };
+    const { free, road } = await q.evaluate(async () => {
+      const free = app
+          .stopNodes()
+          .find(n => !app.ds.parents('way', n.id)?.length && n.tags.public_transport === 'platform'),
+        w = [...app.ds.all('way')].find(w => w.tags?.highway && w.nodes.length > 4);
+      await app.edit([], 'x', tx =>
+        tx.tags('node', w.nodes[2], () => ({ highway: 'bus_stop', public_transport: 'platform', bus: 'yes' })),
+      );
+      return { free: free.id, road: w.nodes[2] };
+    });
+    const a = await drag(free, [80, -60]);
+    assert.ok(a.id === free && Math.abs(a.dx - 80) < 3 && Math.abs(a.dy + 60) < 3, JSON.stringify(a));
+    const w = await drag(road, [100, -50], 'Move along the way');
+    // It follows the road, so it does not end where the pointer does.
+    assert.ok(Math.hypot(w.dx, w.dy) > 20 && Math.hypot(w.dx - 100, w.dy + 50) > 5, JSON.stringify(w));
+    await q.evaluate(() => app.undo());
+    const d = await drag(road, [60, -50], 'Detach from the way');
+    assert.ok(Math.abs(d.dx - 60) < 3 && Math.abs(d.dy + 50) < 3, JSON.stringify(d));
+    assert.equal(await q.evaluate(id => app.ds.parents('way', id).length, road), 0);
+    if (shots) await q.screenshot({ path: `${shots}/85-moved.png` });
+    await q.close();
+  });
+  await step('keeps a platform and its stop position together', async () => {
+    const q = await town();
+    await q.getByRole('button', { name: 'Settings' }).click();
+    await q.getByRole('tab', { name: 'Routes' }).click();
+    await q.getByLabel('Add the stop position to the route').check();
+    await q.getByLabel('Create a stop position on the road').check();
+    await q.getByRole('button', { name: 'Save settings' }).click();
+    const n = await q.evaluate(async () => {
+      const id = app.listed.find(i => app.ds.relation(i).tags.ref === '2');
+      await app.open(id, true, true);
+      // Take a stop out, and add it again as by a click on the map.
+      const stop = app.route.members.filter(m => m.type === 'node')[2],
+        n = app.route.members.length;
+      await app.edit([id], 'x', tx => tx.members(id, l => l.filter(m => m.ref !== stop.ref)));
+      await app.addStop('node', stop.ref);
+      return n;
+    });
+    await q.waitForFunction(n => app.route.members.length === n + 1, n);
+    const pair = q.locator('.stops > li', { hasText: 'Stop position' });
+    assert.equal(await pair.count(), 1);
+    assert.equal(await pair.locator('.num').first().textContent(), '3');
+    await pair.locator('.text').first().click();
+    await q.keyboard.press('Alt+ArrowUp');
+    await q.waitForTimeout(300);
+    assert.equal(await pair.locator('.num').first().textContent(), '2');
+    if (shots) await q.screenshot({ path: `${shots}/86-pair.png` });
+    await q.keyboard.press('Delete');
+    await q.waitForFunction(n => app.route.members.length === n - 1, n);
+    await q.close();
+  });
+  await step('replaces a part of a route in all routes that have it', async () => {
+    const q = await town();
+    await tickWays(q, 100, [1, 2]);
+    await q.getByRole('button', { name: 'Find in all routes and replace' }).click();
+    await q.getByRole('button', { name: 'Draw new path' }).click();
+    for (const k of ['1', '3', '2', '3', 'Enter']) {
+      await q.waitForFunction(() => !app.busy && (app.drive?.choices.length > 0 || app.rerouting.join()));
+      await q.keyboard.press(k);
+      await q.waitForTimeout(700);
+      const yes = q.getByRole('button', { name: 'Split and continue' });
+      if (await yes.count()) await yes.click();
+      await q.waitForTimeout(300);
+    }
+    const go = q.getByRole('button', { name: /^Replace in \d+ routes?$/ });
+    await go.waitFor();
+    assert.ok(await q.getByRole('heading', { name: 'Opposite direction' }).isVisible());
+    if (shots) await q.screenshot({ path: `${shots}/87-replace.png` });
+    const ways = () =>
+      q.evaluate(() =>
+        JSON.stringify(
+          app.listed.map(i =>
+            app.ds
+              .relation(i)
+              .members.filter(m => m.type === 'way')
+              .map(m => m.ref),
+          ),
+        ),
+      );
+    const n = +(await go.textContent()).match(/\d+/)[0];
+    assert.ok(n > 1);
+    await go.click();
+    await q.getByText(/^Replaced in \d/).waitFor();
+    // All of it is one step.
+    await q.evaluate(() => app.undo());
+    assert.equal(await q.evaluate(() => app.ds.edits.size), 0);
+    // The same gap in two routes, filled in one of them.
+    await q.evaluate(async () => {
+      for (const id of [106, 100]) await app.edit([id], 'x', tx => tx.members(id, l => l.filter(m => m.ref !== 1017)));
+      await app.open(106, true, true);
+    });
+    await q.getByRole('button', { name: 'Also in 1 other route' }).click();
+    await q.getByRole('button', { name: 'Draw new path' }).waitFor();
+    await q.getByRole('button', { name: 'Cancel', exact: true }).click();
+    const before = await ways();
+    await q.evaluate(() => app.fillGap(app.issuesOf(106).find(i => i.code === 'gaps').members[1]));
+    await q.waitForTimeout(600);
+    if (await q.evaluate(() => !!app.suggestions.offer)) await q.getByRole('button', { name: 'Dismiss' }).click();
+    await q.getByRole('button', { name: 'Show routes' }).click();
+    await go.click();
+    await q.getByText('Replaced in 1 other route').waitFor();
+    assert.notEqual(await ways(), before);
+    assert.ok(await q.evaluate(() => app.ds.relation(100).members.some(m => m.ref === 1017)));
+    await q.close();
   });
   await step('offers the backgrounds of this place, and goes back where one ends', async () => {
     const c = await b.newContext({ viewport: { width: 1200, height: 800 } }),

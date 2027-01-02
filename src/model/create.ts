@@ -7,6 +7,7 @@ import {
   isPlatformTags,
   memberName,
   memberPoint,
+  platformsOf,
   type ServedStop,
   servedStops,
 } from './members';
@@ -279,13 +280,12 @@ export function planV2(ds: Dataset, r: OsmRelation, leftHand: boolean): V2Plan |
   if (best.back && p0 && dist(p0, finish) < dist(p0, start))
     best = { there: best.back, back: best.there, score: best.score };
   const used = new Set<Member>();
-  const pick = (path: Path) => {
+  const passed = (path: Path) => {
     const line = pathLine(ds, path);
-    const total = line.length;
     return stops
       .flatMap(m => {
         const at = memberPoint(ds, m);
-        if (!at || total < 2) return [];
+        if (!at || line.length < 2) return [];
         const p = project(at, line);
         if (p.d > 60) return [];
         const side = leftHand ? -p.side : p.side;
@@ -295,12 +295,22 @@ export function planV2(ds: Dataset, r: OsmRelation, leftHand: boolean): V2Plan |
         if (path === best!.there ? /backward/.test(role) : /forward/.test(role)) return [];
         return [{ m, along: p.along }];
       })
-      .sort((a, b) => a.along - b.along)
+      .sort((a, b) => a.along - b.along);
+  };
+  const ways = [best.there, ...(best.back ? [best.back] : [])].map(passed),
+    served = new Set(ways.flatMap(l => l.map(x => x.m)));
+  // A stop position lies on the road of both directions, and goes with its platform.
+  const tied = [...platformsOf(ds, r)].filter(([, p]) => served.has(p)),
+    isTied = new Set(tied.flat());
+  const pick = (on: { m: Member; along: number }[]) => {
+    return on
+      .filter(x => !tied.some(([m]) => m === x.m))
+      .flatMap(x => [...tied.filter(([, p]) => p === x.m).map(([m]) => ({ m, along: x.along })), x])
       .map(({ m, along }) => {
         used.add(m);
-        return { m: { ...m, role: canonicalRole(ds, m) }, along };
+        return { m: { ...m, role: canonicalRole(ds, m) }, along, tied: isTied.has(m) };
       })
-      .reduce<{ m: Member; along: number }[]>((out, x) => {
+      .reduce<{ m: Member; along: number; tied: boolean }[]>((out, x) => {
         // At one stop the stop position comes before its platform.
         const p = out.at(-1),
           a = p && memberName(ds, p.m),
@@ -308,6 +318,8 @@ export function planV2(ds: Dataset, r: OsmRelation, leftHand: boolean): V2Plan |
         if (
           p?.m.role.startsWith('platform') &&
           x.m.role.startsWith('stop') &&
+          !x.tied &&
+          !p.tied &&
           x.along - p.along < 30 &&
           (!a || !b || a === b)
         )
@@ -317,8 +329,8 @@ export function planV2(ds: Dataset, r: OsmRelation, leftHand: boolean): V2Plan |
       }, [])
       .map(x => x.m);
   };
-  const there = { path: best.there, stops: pick(best.there) };
-  const back = best.back ? { path: best.back, stops: pick(best.back) } : { path: { spans: [], length: 0 }, stops: [] };
+  const there = { path: best.there, stops: pick(ways[0]) };
+  const back = best.back ? { path: best.back, stops: pick(ways[1]) } : { path: { spans: [], length: 0 }, stops: [] };
   const driven = new Set([...there.path.spans, ...back.path.spans].map(s => s.way));
   return {
     there,

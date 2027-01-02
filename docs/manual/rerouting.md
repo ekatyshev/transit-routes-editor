@@ -31,4 +31,6 @@ On the map, green is what would be added and red is what would be removed. Nothi
 - For a path, press **Use this path**.
 - **Dismiss** leaves everything as it is.
 
+When other routes still have the old path, TREdi offers to [replace it there too](many-routes.md#find-a-part-of-a-route-in-all-routes-and-replace-it).
+
 There are no suggestions for relations that hold both directions.

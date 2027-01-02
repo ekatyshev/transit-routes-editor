@@ -164,6 +164,7 @@ export class Rerouting {
         return j && { plan: j, cuts: joinCuts(this.app.ds, j) };
       });
       if (!plan || this.app.selected !== id) return;
+      this.app.replacing.hold = true;
       if (
         !(await this.app.change([id], 'Join the old route', tx => {
           joinOld(tx, id, plan);
@@ -171,11 +172,14 @@ export class Rerouting {
       )
         return;
       this.done();
+      if (this.app.replacing.now) return;
       this.app.say(
         `Rerouted. ${plan.dropped ? `${counted(plan.dropped, 'old road was', 'old roads were')} taken out. ` : ''}`,
       );
     } finally {
       if (v) v.busy = false;
+      this.app.replacing.hold = false;
+      if (!this.rest) this.app.replacing.drawn();
       this.app.emit();
     }
   }

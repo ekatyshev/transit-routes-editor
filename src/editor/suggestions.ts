@@ -169,13 +169,22 @@ export class Suggestions {
       const on = (l: StopChange[]) => l.filter(x => !this.skipped.has(keyOf(x.member.type, x.member.ref))),
         add = on(o.add),
         drop = on(o.drop);
-      if (add.length + drop.length)
+      if (add.length + drop.length) {
         await this.app.edit([id], 'Change stops to suit the path', tx => {
           this.suitsNext = true;
           this.app.member = null;
           tx.members(id, () => withStops(tx.ds, tx.ds.relation(id)!, add, drop));
+          // When the offer had stop positions, those that were not wanted stay out.
+          if (!o.add.some(x => x.member.role === 'stop'))
+            this.app.positions.wait(
+              id,
+              add.map(x => x.member),
+            );
         });
-      return add.length + drop.length ? undefined : this.dismiss();
+        await this.app.positions.settle(true);
+        return;
+      }
+      return this.dismiss();
     }
     const plan = await this.app.confirmSplits<PathOffer>(() => {
       const r = this.app.ds.relation(id),

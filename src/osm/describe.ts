@@ -1,9 +1,10 @@
 import { classify } from '../model/members';
 import { isMaster, modeOf } from '../model/modes';
+import { partTags } from '../model/move';
 import { piecesOf } from '../model/split';
 import { isStop } from '../model/stops';
 import { counted } from '../model/words';
-import type { Dataset } from './dataset';
+import { type Dataset, sameTags } from './dataset';
 import { summarise } from './osc';
 import { keyOf, type Member, type OsmElement, type OsmRelation, type OsmWay } from './types';
 
@@ -59,6 +60,7 @@ function write(ds: Dataset, room: number): string {
     );
   };
 
+  const was = (e: OsmElement) => ds.base.get(keyOf(e.type, e.id))?.tags;
   const made = s.created.filter(isRouteRel),
     gone = s.deleted.filter(isRouteRel);
   if (made.length) out.push(`add ${name(made)}`);
@@ -102,25 +104,31 @@ function write(ds: Dataset, room: number): string {
     out.push(`update ${w} of ${name(rs)}`);
   if (gone.length) out.push(`delete ${name(gone)}`);
   const newMasters = s.created.filter(e => isMaster(e.tags)).length,
-    stops = s.created.filter(e => e.type === 'node').length;
+    isNew = (e: OsmElement) => e.type === 'node' && isStop(e.tags) && (e.id < 0 || !isStop(was(e))),
+    stops = [...s.created, ...s.modified].filter(isNew).length;
   const goneMasters = s.deleted.filter(e => isMaster(e.tags)).length;
   if (goneMasters) out.push(`delete ${counted(goneMasters, 'route_master')}`);
   if (newMasters) out.push(`add ${counted(newMasters, 'route_master')}`);
   if (masters && !out.length) out.push(`update ${counted(masters, 'route_master')}`);
   if (stops) out.push(`add ${counted(stops, 'stop')}`);
   // A stop on a road is deleted by taking its tags off.
-  const was = (e: OsmElement) => ds.base.get(keyOf(e.type, e.id))?.tags,
-    touched = s.modified.filter(
-      e => e.type !== 'relation' && isStop(was(e)) && JSON.stringify(was(e)) !== JSON.stringify(e.tags),
-    );
-  const kept = touched.filter(e => isStop(e.tags)),
-    lost = touched.length - kept.length + s.deleted.filter(e => isStop(e.tags)).length;
+  const touched = s.modified.filter(
+    e => e.type !== 'relation' && isStop(was(e)) && JSON.stringify(was(e)) !== JSON.stringify(e.tags),
+  );
+  // A crossing and the like stay in the road when a stop is moved, which says nothing about the stop.
+  const kept = touched.filter(e => isStop(e.tags) && !sameTags(partTags(was(e)).stop, partTags(e.tags).stop)),
+    lost = touched.filter(e => !isStop(e.tags)).length + s.deleted.filter(e => isStop(e.tags)).length;
   const named = kept.every(e => {
     const a = was(e)!,
       b = e.tags ?? {};
     return Object.keys({ ...a, ...b }).every(k => a[k] === b[k] || /^name(:|$)/.test(k));
   });
   if (kept.length) out.push(`update ${named ? 'name' : 'tags'} of ${counted(kept.length, 'stop')}`);
+  const moved = s.modified.filter(e => {
+    const b = ds.base.get(keyOf(e.type, e.id));
+    return e.type === 'node' && b?.type === 'node' && isStop(e.tags) && (e.lat !== b.lat || e.lon !== b.lon);
+  }).length;
+  if (moved) out.push(`move ${counted(moved, 'stop')}`);
   if (lost) out.push(`delete ${counted(lost, 'stop')}`);
   if (parts.size) out.push(`split ${counted(parts.size, 'road')}${out.length ? ' to fit' : ''}`);
   if (!out.length) return ds.edits.size ? 'Update public transport routes' : '';

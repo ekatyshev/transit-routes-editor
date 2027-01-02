@@ -1,3 +1,4 @@
+import { putBack } from '../model/move';
 import { piecesOf } from '../model/split';
 import { isClosed } from '../model/trace';
 import { type Dataset, sameElement, sameMembers, sameTags } from './dataset';
@@ -138,7 +139,7 @@ export function rebase(ds: Dataset): Conflict[] {
         reasons.push('Member list');
     } else if (isSplit && el.type === 'way' && theirs.type === 'way') {
       // The pieces made here follow what was done to the road, or together they would no longer be that road.
-      const shapes = splitAgain(ds, ids, theirs);
+      const shapes = piecesOf(ds, origin as OsmWay, true) ? splitAgain(ds, ids, theirs) : null;
       if (shapes) el = { ...el, nodes: shapes[ids.indexOf(el.id)] };
       else reasons.push('You split this road, and it was changed at that place');
       split = {
@@ -197,6 +198,7 @@ export function resolve(ds: Dataset, c: Conflict, side: 'mine' | 'theirs', rest:
     ds.edits.set(c.key, c.mine && ({ ...c.mine, version: base.version } as OsmElement));
     ds.origins.set(c.key, base);
   }
+  if (c.key[0] === 'w' && (side === 'theirs' || mustUnsplit(c))) putBack(ds, base.id);
   ds.clearHistory();
   ds.geoRev++;
   ds.touch();

@@ -10,7 +10,18 @@ import { MapView, type Pick } from './map';
 import { CROSS, count, HELP, INFO, icon, Sign, Spinner, useApp } from './parts';
 import { RouteList } from './RouteList';
 import { finish, RoutePanel } from './RoutePanel';
-import { DrivePanel, driveKey, LoopPanel, loopKey, OfferPanel, PickPanel, ReroutePanel, SplitPanel } from './Start';
+import {
+  DrivePanel,
+  driveKey,
+  LoopPanel,
+  loopKey,
+  OfferPanel,
+  PickPanel,
+  ReplaceOffer,
+  ReplacePanel,
+  ReroutePanel,
+  SplitPanel,
+} from './Start';
 import { startTips } from './tips';
 
 const UNDO = icon('M7.500 4 3.500 8l4 4M3.500 8h8.500a4.300 4.300 0 0 1 0 8.600H8'),
@@ -128,7 +139,9 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
   const place = app.stopEdit,
     addStop = async (at: LonLat) => {
       const id = await app.addNewStop(at);
-      if (id !== undefined) app.set({ stopEdit: { type: 'node', id, at, made: true } });
+      if (id === undefined) return;
+      app.set({ stopEdit: { type: 'node', id, at, made: true } });
+      app.moves.start();
     };
 
   useEffect(() => {
@@ -186,7 +199,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
         else if (p.stop || p.way) app.say('That is not in this route');
         return;
       }
-      if (p.member !== undefined) return app.set({ member: p.member, chosen: new Set(), picked: null });
+      if (p.member !== undefined) return app.set({ member: p.member, single: null, chosen: new Set(), picked: null });
       if (p.stop) {
         const n = app.ds.node(p.stop.id);
         app.touch(p.stop.type, p.stop.id, n ? [n.lon, n.lat] : p.lonlat, keys.current.alt);
@@ -280,7 +293,7 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
         (app.member !== null || app.chosen.size)
       ) {
         e.preventDefault();
-        app.remove(app.chosen.size ? [...app.chosen] : [app.member!]);
+        app.remove(app.chosen.size ? [...app.chosen] : app.picks);
       } else if (e.key === 'Escape') {
         if (document.querySelector('.context')) return setMenu(null);
         app.stopEdit = null;
@@ -298,12 +311,20 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
     const shown = () => {
       app.leaving = false;
     };
+    // The tab that is looked at goes on, unless something is being edited in the other one.
+    const looked = () => {
+      if (!document.hidden) app.tabs.sync();
+    };
+    window.addEventListener('focus', looked);
+    document.addEventListener('visibilitychange', looked);
     window.addEventListener('pageshow', shown);
     window.addEventListener('keydown', key, true);
     window.addEventListener('beforeunload', leave);
     return () => {
       off();
       noTips();
+      window.removeEventListener('focus', looked);
+      document.removeEventListener('visibilitychange', looked);
       window.removeEventListener('pageshow', shown);
       window.removeEventListener('keydown', key, true);
       window.removeEventListener('beforeunload', leave);
@@ -358,14 +379,27 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
           </div>
         ) : (
           <div>
-            {n > 0 && (
-              <button
-                className="main"
-                data-tip="Your changes are kept in this browser. Log in to go on with them"
-                onClick={login}
-              >
-                {count(n, 'unsaved change')}
-              </button>
+            {app.tabs.elsewhere && app.allowed ? (
+              <>
+                <span className="elsewhere">Editing in another tab</span>
+                <button
+                  className="main"
+                  data-tip={'Continue here\nWith the same changes. The other tab can then only look'}
+                  onClick={() => app.tabs.claim(true)}
+                >
+                  Continue here
+                </button>
+              </>
+            ) : (
+              n > 0 && (
+                <button
+                  className="main"
+                  data-tip="Your changes are kept in this browser. Log in to go on with them"
+                  onClick={login}
+                >
+                  {count(n, 'unsaved change')}
+                </button>
+              )
             )}
           </div>
         )}
@@ -414,6 +448,16 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
       <main>
         <div className="map" ref={el} />
         <div className="atop">
+          {app.saving.failed && n > 0 && (
+            <div className="unkept" role="alert">
+              <Sign of="error" />
+              <span>
+                <b>Your latest changes are not kept in this browser.</b> There is no room for them. Save them to OSM or
+                download the file before you close this tab.
+              </span>
+              <button onClick={() => app.saving.review()}>Review</button>
+            </div>
+          )}
           {!app.asking && (app.tool === 'split' || app.tool === 'newstop') && (
             <div className="hint">
               <span>
@@ -440,8 +484,12 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
           <DrivePanel app={app} />
         ) : app.rerouting.rest && app.tool === 'none' ? (
           <ReroutePanel app={app} />
+        ) : app.replacing.now ? (
+          <ReplacePanel app={app} s={app.replacing.now} />
+        ) : app.suggestions.offer && !app.dialog ? (
+          <OfferPanel app={app} />
         ) : (
-          app.suggestions.offer && !app.dialog && <OfferPanel app={app} />
+          app.replacing.offer && !app.dialog && <ReplaceOffer app={app} />
         )}
         {app.editing && !app.asking && app.tool === 'none' && !app.busy && !app.reading && (
           <div className="reading">
@@ -479,7 +527,12 @@ export function Shell({ app, demo }: { app: App; demo: boolean }) {
           />
         )}
         {place && view.current && app.ds.get(keyOf(place.type, place.id)) && (
-          <StopEditor key={place.type + place.id} app={app} stop={place} at={view.current.map.project(place.at)} />
+          <StopEditor
+            key={place.type + place.id}
+            app={app}
+            stop={place}
+            at={view.current.map.project(app.moves.now ?? place.at)}
+          />
         )}
         {app.layersOpen && <LayersMenu app={app} />}
         <div className="toasts" aria-live="polite">
@@ -615,6 +668,37 @@ function ContextMenu({ app, p, close, onStop }: { app: App; p: Pick; close: () =
   );
 }
 
+/** How the stop can be moved. One that is a point of a way either stays in it or is taken out first. */
+function Place({ app }: { app: App }) {
+  const { place, along } = app.moves;
+  if (!place) return null;
+  if (place === 'way' && !along)
+    return (
+      <div className="row ways-out">
+        <button
+          type="button"
+          data-tip="Drag the stop to another place on the same road"
+          onClick={() => {
+            app.moves.along = true;
+            app.emit();
+          }}
+        >
+          Move along the way
+        </button>
+        <button
+          type="button"
+          data-tip="Make the stop a point of its own, which can be placed beside the road"
+          onClick={() => app.moves.detach()}
+        >
+          Detach from the way
+        </button>
+      </div>
+    );
+  return (
+    <small>{place === 'free' ? 'Drag the stop on the map to move it' : 'Drag the stop along the way to move it'}</small>
+  );
+}
+
 /** Rename or delete a stop. A new one is on the map already, so for it this only asks the name. */
 function StopEditor({
   app,
@@ -645,7 +729,7 @@ function StopEditor({
   };
   return (
     <form
-      className="pop stop-edit"
+      className={'pop stop-edit' + (app.moves.at ? ' moving' : '')}
       style={popAt(at)}
       onSubmit={e => {
         e.preventDefault();
@@ -669,6 +753,7 @@ function StopEditor({
           />
         </div>
       ))}
+      <Place app={app} />
       {ask && ask !== 'checking' ? (
         <>
           <p role="alert">

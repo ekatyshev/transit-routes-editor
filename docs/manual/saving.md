@@ -2,6 +2,10 @@
 
 Nothing goes to OpenStreetMap by itself. Your changes are kept in this browser, also when you close the tab, until you save or discard them. The sample town is the exception: it starts afresh each time.
 
+If the browser cannot keep your latest changes, for example because its storage is full, this is shown at the top with a **Review** button. Save or download the changes then, before you close the tab.
+
+Only one tab can edit at a time, so that two tabs do not overwrite each other. The other one shows **Editing in another tab**. Press **Continue here** to go on in this tab, with all changes made so far.
+
 ## Review
 
 The review button at the top has the number of your changes. Press it to see everything that was added, changed and deleted, with old and new values.

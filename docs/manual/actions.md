@@ -7,7 +7,7 @@ The column When tells what has to be true before you see or can use an action. T
 - You can edit: in the sample town, with **OSM read-only** as the server, or when you are logged in.
 - While editing: you have pressed **Edit** in the panel, and not **Done** yet.
 
-Things that cannot be done in TREdi: moving an existing stop, and drawing a new road.
+Drawing a new road cannot be done in TREdi.
 
 ## Finding routes
 
@@ -74,11 +74,15 @@ More about it: [Editing stops, roads and tags](editing.md).
 | Add a stop to the route | Puts it where it fits in the order | Click it on the map | While editing a route, zoomed in to single streets | |
 | Remove a stop or road on the map | Takes it out of the route. It stays on the map | `Shift` + click it on the map | While editing a route, at any zoom. Not on a touch screen | |
 | **Remove** a stop | Takes it out of the route. It stays on the map | The chosen stop in the **Stops** tab | While editing, with a stop chosen | `Delete` |
-| Move a stop | Changes its place in the order | **Stops** tab: drag it by the dots, or use **Move up** and **Move down** | While editing. The arrows need a chosen stop | `Alt + ↑` and `Alt + ↓` |
+| Change the order of stops | Moves a stop to another place in the route | **Stops** tab: drag it by the dots, or use **Move up** and **Move down** | While editing. The arrows need a chosen stop | `Alt + ↑` and `Alt + ↓` |
 | **Role** of a stop or way | Changes its role in the route | The chosen stop or way in its tab | While editing, with a stop or way chosen | |
+| Choose the platform or the stop position | Shows the role of that one, and removes or moves it alone. Only the stop position can be moved alone | **Stops** tab, under the name of the stop | While editing. The route has both | |
 | **New platform** | Adds new stops where you click, also to the route | Buttons of the panel. **Done** above the map ends it | While editing a route | `P` |
 | **Add new stop** | Puts a new stop on the map, and into the route being edited | Right-click the map | You can edit, and there is no road or stop at that place | |
 | **Edit stop** | Renames the stop itself | Right-click the stop, or the chosen stop in the **Stops** tab | You can edit. In the tab only while editing | |
+| Move a stop | Puts it at another place on the map | **Edit stop**, then drag the stop on the map | You can edit. The stop is a point of its own, or moves along its road | |
+| **Move along the way** | Lets you drag the stop along its road, which keeps its shape | **Edit stop** | You can edit. The stop is a point of a road, and not a stop position, which moves like this at once | |
+| **Detach from the way** | Makes the stop a point of its own that can be put anywhere | **Edit stop** | You can edit. The stop is a point of a road, and not a stop position | |
 | **Delete** a stop | Removes the stop from the map. If others use it, you are asked first | **Edit stop** | You can edit | |
 
 ## Roads
@@ -90,7 +94,12 @@ More about it: [Editing stops, roads and tags](editing.md) and [Splitting roads 
 | Add a road to the route | Puts it where it fits. With `Alt`, a second time | Click it on the map | While editing a route, zoomed in to single streets | |
 | Select several ways | Ticks ways, to do something with all of them | Boxes in the **Ways** tab. `Shift` ticks everything between two. On a touch screen, hold a way | While editing a route | |
 | **Remove** ways | Takes the chosen way or the ticked ways out of the route | **Ways** tab | While editing, with a way chosen or ticked | `Delete` |
-| **Apply to other routes** | Gives other routes the ticked ways | **Ways** tab | While editing. The ticked ways follow each other without a gap | |
+| **Apply to other routes** | Gives other routes the ticked ways. Shows both paths and the routes first | **Ways** tab | While editing, with ways ticked that follow each other without a gap. Not while rerouting | |
+| **Find in all routes and replace** | Lists the routes that have the ticked ways | **Ways** tab | While editing, with ways ticked that follow each other. Not while rerouting | |
+| **Also in** other routes | Lists the routes that have the same gap | Beside the gap in the problems | While editing. Loaded routes have the same gap | |
+| **Draw new path** | Starts drawing the path that all these routes get | The panel over the map | Routes were searched for, and the first way of the route is not among the ticked ones | |
+| **Replace in** or **Apply to** routes | Changes the path in all ticked routes | The panel over the map | The new path is drawn, and a route is ticked | |
+| **Show routes** with the old path | Lists the routes that still have the old path, with both paths | The panel over the map | You changed a part of a route that other loaded routes have as it was | |
 | **Fill along roads** | Finds the missing roads of a gap | The gap in the **Ways** tab, or **Fill** at the problem | While editing. The route has a gap | |
 | **Split there** | Keeps only the part of a road that is driven | The gap in the **Ways** tab | While editing. The route turns off partway along the road | |
 | **Build path from stops** | Replaces the ways by a path through all stops | Buttons of the panel | While editing a route with two stops or more. Not while rerouting | `B` |
@@ -177,6 +186,7 @@ More about it: [Reviewing and saving](saving.md).
 | Action | What it does | Where | When | Hotkey |
 | --- | --- | --- | --- | --- |
 | **Review changes** | Shows everything you have changed | At the top, with the number of changes | You can edit, and there are changes | `Ctrl + Enter` |
+| **Continue here** | Goes on editing in this tab, with all changes made so far | At the top | TREdi is being edited in another tab | |
 | **Discard all** | Drops every change. **Undo** brings them back | **Review changes** | There are changes | |
 | **Download .osc** | Saves the changes as a file for JOSM | **Review changes** | There are changes. The sample town only shows the file | |
 | Describe the changes | Says what you changed and why, and how you know | **Review changes** | The server can be saved to | |
@@ -195,7 +205,8 @@ More about it: [First steps](first-steps.md) and [Settings](settings.md).
 | **Settings** | Opens the settings. They count once you press **Save settings** | Gear at the top right | Always | `Ctrl + ,` |
 | Choose the **Server** | Goes to the real map or the practice server | **Settings**, **General** | Not in the sample town. Between the real map and the practice server only without unsaved changes | |
 | Choose the **Overpass servers** | Sets which servers are asked for routes. **Use the default servers** puts the usual ones back | **Settings**, **General** | Not in the sample town | |
-| **Traffic drives on the** right or left | Sets on which side stops are looked for and routes are drawn | **Settings**, **Routes** | Always | |
+| **Traffic drives on the** left or right | Sets on which side stops are looked for and routes are drawn | **Settings**, **Routes** | Always | |
+| **Stop positions** | Adds or creates the stop position when you add a platform | **Settings**, **Routes** | Always | |
 | **Names of routes** | Sets how names are generated | **Settings**, **Routes** | Always | |
 | **Show possible issues** | Shows or hides yellow issues everywhere | **Settings**, **Validation** | Always | |
 | **Help** | Opens this manual | At the top right | Always | |

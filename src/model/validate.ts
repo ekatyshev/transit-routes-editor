@@ -20,7 +20,8 @@ export interface Issue {
   detail?: string;
   /** Positions in relation.members this is about. */
   members?: number[];
-  fix?: { label: string; run: (tx: Tx) => void };
+  /** `about` says what a short label leaves out. */
+  fix?: { label: string; about?: string; run: (tx: Tx) => void };
   /** Safe to apply to many routes without looking at each. */
   bulk?: boolean;
 }
@@ -95,7 +96,11 @@ export function validateRoute(ds: Dataset, r: OsmRelation): Issue[] {
           : undefined,
         ...(repair && {
           bulk: repair.complete,
-          fix: { label: repair.label, run: tx => tx.members(r.id, ms => stopsFirst(ds, ms, repair.ways)) },
+          fix: {
+            label: 'Fix order',
+            about: repair.about,
+            run: tx => tx.members(r.id, ms => stopsFirst(ds, ms, repair.ways)),
+          },
         }),
       });
     }
@@ -207,7 +212,8 @@ export function validateRoute(ds: Dataset, r: OsmRelation): Issue[] {
       bulk: true,
       title: 'Not marked as PTv2',
       fix: {
-        label: 'Add public_transport:version=2',
+        label: 'Mark as PTv2',
+        about: 'Adds the tag public_transport:version=2',
         run: setTag(r, x => {
           x['public_transport:version'] = '2';
         }),
@@ -238,7 +244,8 @@ export function validateRoute(ds: Dataset, r: OsmRelation): Issue[] {
         bulk: true,
         title: 'From or to is missing',
         fix: {
-          label: 'Take them from the end stops',
+          label: 'Use end stops',
+          about: 'Takes them from the names of the first and the last stop',
           run: setTag(r, x => {
             x.from ||= a ?? '';
             x.to ||= b ?? '';

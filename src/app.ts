@@ -1,8 +1,12 @@
 import { ANY, LEFT } from './editor/common';
 import { Loops } from './editor/loops';
+import { Moving } from './editor/moving';
+import { Positions } from './editor/positions';
+import { Replacing } from './editor/replacing';
 import { Rerouting } from './editor/rerouting';
 import { Saving } from './editor/saving';
 import { Suggestions } from './editor/suggestions';
+import { Tabs } from './editor/tabs';
 import { applyTagOp, type TagOp } from './model/bulk';
 import {
   applyDirections,
@@ -31,11 +35,13 @@ import { covers, ESRI_LAYER, INDEX_URL, within as inOutline, type Layer, readInd
 import { isRoundabout } from './model/loops';
 import {
   classify,
+  groupAt,
   isPlatformTags,
   isStopTags,
   memberName,
   memberPoint,
   pathIndexes,
+  platformsOf,
   servedStops,
   stopEntries,
 } from './model/members';
@@ -43,27 +49,25 @@ import { colorOf, isRoute, MODES, modeOf, roadMode } from './model/modes';
 import { learnRules, type NameRule, nameParts, PLAIN, setNameRules } from './model/names';
 import {
   applyGap,
-  applySegment,
   countGaps,
   cutsFor,
-  moveMember,
+  moveMembers,
   planGap,
-  planSegment,
   planTurn,
   realisePath,
   removeMembers,
   ringCuts,
-  type SegmentPlan,
   setPath,
   stopInsertIndex,
   wayInsertIndex,
 } from './model/paths';
+import { besidePartner, platformOf } from './model/position';
 import { isRest, keptStand, rerouted, restOf } from './model/reroute';
 import { type Path, Router } from './model/router';
 import { loopCuts, splitWay, undoSplits, unsureTurns } from './model/split';
 import { deleteStop, shapeNodes } from './model/stops';
 import { syncTags, variantsOf } from './model/sync';
-import { isClosed, isRing, type Leg, traceRoute } from './model/trace';
+import { isClosed, isRing, traceRoute } from './model/trace';
 import { fixSafe, type Issue, validateRoute } from './model/validate';
 import { counted } from './model/words';
 import { finishSignIn, inOwnTab, leaveToSignIn, signIn, signOut, type User, whoAmI } from './osm/auth';
@@ -139,7 +143,6 @@ export type Dialog =
   | { kind: 'bulk' }
   | { kind: 'opposite'; route: number; matches: Match[] }
   | { kind: 'directions'; route: number; plan: Directions; members: Member[] }
-  | { kind: 'segment'; route: number }
   | { kind: 'sync'; master: number }
   | {
       kind: 'split';
@@ -196,12 +199,20 @@ const BY_NUMBER = new Intl.Collator(undefined, { numeric: true });
 export class App {
   /** Unsaved changes, and sending them to OSM. */
   readonly saving = new Saving(this);
+  /** Which of the open tabs edits. */
+  readonly tabs = new Tabs(this);
   /** Stops for a changed path, or a path for changed stops. */
   readonly suggestions = new Suggestions(this);
   /** A new shape for the rest of a route. */
   readonly rerouting = new Rerouting(this);
   /** Roundabouts and other closed roads on their way into the route. */
   readonly loops = new Loops(this);
+  /** Stop positions that come with platforms. */
+  readonly positions = new Positions(this);
+  /** A part of a route that other routes have too, and its new path. */
+  readonly replacing = new Replacing(this);
+  /** Dragging a stop to another place. */
+  readonly moves = new Moving(this);
   ds = new Dataset();
   backend!: Backend;
   settings: Settings;
@@ -322,6 +333,8 @@ export class App {
   /** The route that is open for changes. Any other one is only looked at. */
   editId: number | null = null;
   member: number | null = null; // highlighted position in the selected route
+  /** Set to `member` when only the platform or only the stop position of a stop was chosen. */
+  single: number | null = null;
   chosen = new Set<number>(); // ticked ways, as positions in relation.members
   checked = new Set<number>();
   /** Route or routes highlighted on the map while pointed at in a list. */
@@ -449,6 +462,7 @@ export class App {
     this.declined = '';
     this.tool = 'none';
     this.settling = this.filling = this.filled = null;
+    this.tabs.reset();
     if (this.backend.name !== 'demo') {
       this.saving.restoreDraft();
       this.readEmptied();
@@ -456,21 +470,24 @@ export class App {
         then = store.get<{ save: boolean }>('back');
       store.set('back', null);
       if (back) {
-        if (then?.save && this.ds.edits.size && !rerouted(this.ds).length) this.dialog = { kind: 'save' };
         back
-          .then(u => {
-            this.user = u;
-            this.emit();
+          .then(async u => {
+            await this.signedIn(u);
+            if (then?.save && this.mayEdit && this.ds.edits.size && !rerouted(this.ds).length)
+              this.set({ dialog: { kind: 'save' } });
           })
           .catch(e => this.say((e as Error).message, 'error', 'login'));
       } else
         whoAmI(this.settings)
-          .then(u => {
-            this.user = u;
-            this.emit();
-          })
+          .then(u => this.signedIn(u))
           .catch(() => {});
+      this.tabs.sync();
     }
+  }
+  private signedIn(u: User | null) {
+    this.user = u;
+    this.emit();
+    return this.tabs.sync();
   }
   subscribe = (f: () => void) => {
     this.subs.add(f);
@@ -481,6 +498,7 @@ export class App {
   snapshot = () => this.version;
   emit() {
     this.suggestions.follow();
+    this.replacing.follow();
     this.version++;
     this.subs.forEach(f => f());
   }
@@ -492,6 +510,7 @@ export class App {
         | 'onlyIssues'
         | 'leftHand'
         | 'member'
+        | 'single'
         | 'chosen'
         | 'hover'
         | 'dialog'
@@ -1430,8 +1449,24 @@ export class App {
     this.say(`${counted(n, 'tag is', 'tags are')} the same on the whole line now`);
   }
   /** Where changes are saved, only someone who is logged in can make them. The sample town needs no login, and the main OSM data has none while saving there is off. */
-  get mayEdit() {
+  get allowed() {
     return this.backend.name === 'demo' || !this.canSave || !!this.user;
+  }
+  /** Besides, only one of the open tabs edits at a time. */
+  get mayEdit() {
+    return this.allowed && this.tabs.holding;
+  }
+  /** Nothing is being edited or chosen for it here, so another tab may go on. */
+  get idle() {
+    return !this.editMode && !this.busy && !this.dialog && !this.stopEdit && this.tool === 'none' && !this.checked.size;
+  }
+  /** Another tab goes on with the changes. */
+  stopEditing() {
+    if (this.asking) this.asking.answer(false);
+    if (this.dialog?.kind !== 'settings' && this.dialog?.kind !== 'help' && this.dialog?.kind !== 'about')
+      this.dialog = null;
+    this.onlyLook();
+    this.emit();
   }
   setEditing(on: boolean) {
     if (on && !this.mayEdit) return;
@@ -1584,10 +1619,14 @@ export class App {
   async edit<T>(ids: number[], label: string, fn: (tx: Tx) => T, join = false): Promise<T | undefined> {
     this.retry('edit');
     if (!this.mayEdit) {
-      this.say('Log in to edit', 'error', 'edit');
+      this.say(
+        this.tabs.elsewhere ? 'TREdi is being used for editing in another tab' : 'Log in to edit',
+        'error',
+        'edit',
+      );
       return undefined;
     }
-    if (!(await this.refresh(ids))) return undefined;
+    if (!(await this.refresh(ids)) || !this.mayEdit) return undefined;
     const before = this.ds.edits;
     let whole: OsmWay[] = [];
     try {
@@ -1612,6 +1651,7 @@ export class App {
       this.replan();
       this.saving.keepDraft();
       this.emit();
+      this.positions.later();
       return out;
     } catch (e) {
       this.say((e as Error).message, 'error', 'edit');
@@ -1726,11 +1766,23 @@ export class App {
     this.picked = null;
     this.emit();
   }
-  move(from: number, to: number) {
-    if (from === to) return;
-    const id = this.selected!;
-    this.member = to;
-    return this.edit([id], 'Move member', tx => moveMember(tx, id, from, to));
+  /** Puts a stop, or only its platform or stop position, before the member at `before`. */
+  move(which: number[], before: number) {
+    const id = this.selected!,
+      to = before - which.filter(i => i < before).length;
+    if (which.every((x, i) => x === to + i)) return;
+    const alone = this.single !== null && which.length === 1 && which[0] === this.single;
+    return this.edit([id], 'Move member', tx => {
+      moveMembers(tx, id, which, before);
+      this.member = to;
+      this.single = alone ? to : null;
+    });
+  }
+  /** The chosen member, with the platform or stop position it makes one stop with unless only its own row was chosen. */
+  get picks(): number[] {
+    const r = this.route;
+    if (this.member === null || !r) return [];
+    return this.member === this.single ? [this.member] : groupAt(this.ds, r, this.member);
   }
 
   setTool(t: Tool) {
@@ -1872,7 +1924,8 @@ export class App {
     }
   }
   /** While units are chosen, what else is met on the map stays out of the list, unless it is edited or open. */
-  private list(ids: number[]) {
+  /** Puts routes in the list on the left. */
+  list(ids: number[]) {
     this.listed = [
       ...new Set([
         ...this.listed,
@@ -1941,8 +1994,12 @@ export class App {
     }
     this.picked = null;
     // Another click on a road the route passes twice goes on to the next pass.
-    if (has.length && (!again || !this.editing))
-      return this.set({ member: has[(has.indexOf(this.member ?? -1) + 1) % has.length], chosen: new Set() });
+    if (has.length && (!again || !this.editing)) {
+      const member = has[(has.indexOf(this.member ?? -1) + 1) % has.length];
+      // The point of a stop position on the road is its own, unlike the number beside it.
+      const own = classify(this.ds, r.members[member]) === 'stop';
+      return this.set({ member, single: own ? member : null, chosen: new Set() });
+    }
     const t = this.ds.get(keyOf(type, id))?.tags;
     return (type === 'way' && !isPlatformTags(t) ? this.addRoad(id, at) : this.addStop(type, id))?.then(() => {
       if (this.rerouting.rest && type === 'way') return; // the panel over the map says how it goes on
@@ -1958,9 +2015,7 @@ export class App {
     if (!has.length) return this.say('That is not in this route');
     const at = index !== undefined && has.includes(index) ? index : has.at(-1)!;
     // A platform and its stop position are shown as one circle, so they go together.
-    const ix = servedStops(this.ds, r)
-        .find(s => s.entries.some(e => e.index === at))
-        ?.entries.map(e => e.index) ?? [at],
+    const ix = groupAt(this.ds, r, at),
       name = nameOf(type, this.ds.get(keyOf(type, id))?.tags);
     return this.remove(ix)?.then(() =>
       this.say(
@@ -2085,7 +2140,7 @@ export class App {
         r.members.every(m => m.ref < 0 || (!relations && m.type === 'relation') || read(keyOf(m.type, m.ref))))
     );
   }
-  private async readAll(id: number, again = false) {
+  async readAll(id: number, again = false) {
     const ds = this.ds,
       known = this.isFresh(id);
     if (id > 0 && (again || !this.allRead(id, false))) ds.load(await this.backend.full(id), 'api');
@@ -2197,6 +2252,7 @@ export class App {
       }),
     );
     if (id === undefined) return;
+    if (stop?.role === 'platform') this.positions.wait(id, [stop]);
     this.list([id]);
     await this.open(id, false, true);
     if (!from) return this.loadForTool();
@@ -2356,7 +2412,9 @@ export class App {
 
   /** Everything laid is in the route already, so this only puts the keys away. */
   driveEnd() {
-    if (!this.drive?.busy) this.setTool('none');
+    if (this.drive?.busy) return;
+    this.setTool('none');
+    this.positions.later();
   }
   /** Keep the end of the line well inside the view, so that the roads after it are loaded in time. */
   lookAhead() {
@@ -2371,17 +2429,20 @@ export class App {
     else this.loadForTool();
   }
 
-  addStop(type: OsmElement['type'], ref: number) {
+  async addStop(type: OsmElement['type'], ref: number) {
     const r = this.route;
     if (!r) return;
     const t = this.ds.get(keyOf(type, ref))?.tags,
       role = isStopTags(t) && !isPlatformTags(t) ? 'stop' : 'platform';
+    const m: Member = { type, ref, role },
+      more = role === 'platform' ? await this.positions.prepare(r.id, platformOf(this.ds, m)) : null;
+    if (this.selected !== r.id || !this.editing) return;
     return this.edit([r.id], 'Add stop', tx => {
       const cur = tx.ds.relation(r.id)!,
-        m: Member = { type, ref, role },
-        i = stopInsertIndex(tx.ds, cur, memberPoint(tx.ds, m));
+        i = besidePartner(tx.ds, cur, m) ?? stopInsertIndex(tx.ds, cur, memberPoint(tx.ds, m));
       this.member = i;
       tx.members(r.id, ms => [...ms.slice(0, i), m, ...ms.slice(i)]);
+      more?.(tx, m);
     });
   }
   addRoad(id: number, at?: LonLat) {
@@ -2413,12 +2474,15 @@ export class App {
         ? { railway: 'platform', ...(m.id === 'tram' && { tram: 'yes' }) }
         : { highway: 'bus_stop', [['trolleybus', 'share_taxi'].includes(m.id) ? m.id : 'bus']: 'yes' }),
     };
+    const more = r && (await this.positions.prepare(r.id, { at, tags }));
     return this.edit(r ? [r.id] : [], 'New stop', tx => {
       const ref = tx.create({ type: 'node', lon: at[0], lat: at[1], tags });
       if (r) {
         const i = stopInsertIndex(tx.ds, tx.ds.relation(r.id)!, at);
         this.member = i;
-        tx.members(r.id, ms => [...ms.slice(0, i), { type: 'node', ref, role: 'platform' }, ...ms.slice(i)]);
+        const m: Member = { type: 'node', ref, role: 'platform' };
+        tx.members(r.id, ms => [...ms.slice(0, i), m, ...ms.slice(i)]);
+        more?.(tx, m);
       }
       return ref;
     });
@@ -2428,6 +2492,7 @@ export class App {
     const at = memberPoint(this.ds, { type, ref: id, role: '' });
     if (!at) return this.say('This stop is not downloaded yet');
     this.stopEdit = { type, id, at };
+    this.moves.start();
     this.emit();
     const b = this.view().bbox;
     if (!inBox(b, at)) this.flyTo(at);
@@ -2491,10 +2556,13 @@ export class App {
     return this.edit(
       [],
       joined ? 'New stop' : 'Name stop',
-      tx =>
-        tx.tags(type, id, t =>
-          Object.fromEntries(Object.entries({ ...t, ...names }).filter(([k, v]) => v || !(k in names))),
-        ),
+      tx => {
+        const too = this.positions.madeFor(keyOf(type, id), n.tags?.name);
+        for (const [x, i] of [[type, id] as const, ...(too === undefined ? [] : [['node', too] as const])])
+          tx.tags(x, i, t =>
+            Object.fromEntries(Object.entries({ ...t, ...names }).filter(([k, v]) => v || !(k in names))),
+          );
+      },
       joined,
     );
   }
@@ -2617,6 +2685,7 @@ export class App {
     });
     if (!plan) return;
     await this.edit([id], 'Build path from stops', tx => setPath(tx, id, plan.path, plan.rings));
+    await this.positions.settle(true);
     this.suggestions.suits();
     this.chosen = new Set();
     this.emit();
@@ -2719,6 +2788,12 @@ export class App {
     );
     if (id === undefined) return;
     this.listed = [...this.listed, id];
+    // The stop positions of the way back are others. They are looked for when the route there has them.
+    this.positions.wait(
+      id,
+      matches.flatMap(m => m.platform ?? []),
+      platformsOf(this.ds, this.ds.relation(route)!).size > 0,
+    );
     await this.open(id, false, true);
     await this.buildPath();
   }
@@ -2919,11 +2994,19 @@ export class App {
     if (n !== undefined) this.say(`Changed ${counted(n, 'route')}`);
   }
   bulkFixes() {
-    const out = new Map<string, { title: string; routes: number }>();
+    const out = new Map<string, { title: string; about: string; routes: number }>();
     for (const id of this.checked)
       for (const i of this.issuesOf(id))
         if (i.fix && i.bulk) {
-          const o = out.get(i.code) ?? { title: i.fix.label, routes: 0 };
+          const o = out.get(i.code) ?? {
+            title: i.fix.label,
+            // For several routes, so without what it does in one of them.
+            about:
+              i.code === 'gaps'
+                ? 'Turns reversed ways round and drops repeated ones, where that closes the gaps'
+                : (i.fix.about ?? ''),
+            routes: 0,
+          };
           o.routes++;
           out.set(i.code, o);
         }
@@ -2938,54 +3021,17 @@ export class App {
     );
     if (n !== undefined) this.say(`Fixed ${counted(n, 'route')}`);
   }
-  segment(route: number): Leg[] {
-    const r = this.ds.relation(route);
-    if (!r) return [];
-    return traceRoute(this.ds, r).filter(l => this.chosen.has(l.index));
-  }
-  segmentPlans(route: number): SegmentPlan[] {
-    const s = this.segment(route);
-    if (!s.length || s.some(l => l.missing) || s.slice(1).some(l => l.gapBefore)) return [];
-    const mode = modeOf(this.ds.relation(route)!.tags);
-    return this.listed
-      .filter(i => i !== route)
-      .flatMap(i => {
-        const r = this.ds.relation(i);
-        return r && modeOf(r.tags).rail === mode.rail ? [planSegment(this.ds, r, s)] : [];
-      });
-  }
-  async shareSegment(route: number, targets: number[]) {
-    const s = this.segment(route);
-    this.dialog = null;
-    const n = await this.edit([route, ...targets], 'Apply shared segment', tx => {
-      let n = 0;
-      for (const id of targets) {
-        const r = tx.ds.relation(id),
-          p = r && planSegment(tx.ds, r, s);
-        if (p?.ok) {
-          applySegment(tx, p, s);
-          n++;
-        }
-      }
-      return n;
-    });
-    if (n !== undefined) this.say(`Segment applied to ${counted(n, 'route')}`);
-  }
-
   // ---- Sign-in and settings ------------------------------------------------
   /** The page is left to sign in, with the changes kept, so the browser need not ask. */
   leaving = false;
   async login() {
     this.retry('login');
     try {
-      if (!inOwnTab()) this.user = await signIn(this.settings);
+      if (!inOwnTab()) await this.signedIn(await signIn(this.settings));
       else {
         // The page is left for a while. The map comes back by its address and the changes by the draft, if that could be kept.
         store.set('back', { hash: location.hash, save: this.dialog?.kind === 'save' });
-        this.saving.keepDraft();
-        this.leaving =
-          JSON.stringify(store.get<{ edits: unknown[] }>('draft:' + this.backend.name)?.edits ?? []) ===
-          JSON.stringify([...this.ds.edits]);
+        this.leaving = await this.saving.kept();
         await leaveToSignIn(this.settings);
       }
     } catch (e) {
@@ -2998,6 +3044,7 @@ export class App {
   logout() {
     signOut(this.settings);
     this.user = null;
+    this.tabs.sync();
     this.onlyLook();
     this.emit();
   }
@@ -3037,11 +3084,9 @@ export class App {
       else {
         this.backend = s.server === 'sandbox' ? new SandboxBackend(s) : new LiveBackend(s);
         whoAmI(s)
-          .then(u => {
-            this.user = u;
-            this.emit();
-          })
+          .then(u => this.signedIn(u))
           .catch(() => {});
+        this.tabs.sync();
       }
     }
     this.onlyLook();

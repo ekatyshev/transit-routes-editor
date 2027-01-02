@@ -1,13 +1,15 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { App } from '../app';
 import type { Loop } from '../editor/loops';
+import { type Replace, rowKey } from '../editor/replacing';
 import type { Choice } from '../model/drive';
 import { boxOf } from '../model/geo';
 import { pathIndexes } from '../model/members';
+import type { Found } from '../model/swap';
 import { keyOf } from '../osm/types';
 import { label } from './lang';
 import { Alert, CROSS, count, Key, NewRoute, Spinner } from './parts';
-import { RouteItem } from './RouteItem';
+import { RouteItem, RouteLabel } from './RouteItem';
 
 /** Keys while laying a route. They go by position on the keyboard, so any layout works. Returns true when the key was used. */
 export function driveKey(app: App, e: KeyboardEvent): boolean {
@@ -358,6 +360,130 @@ export function OfferPanel({ app }: { app: App }) {
         {list(o.drop, '-', 'Take out, no longer on the path')}
       </div>
       {end}
+    </section>
+  );
+}
+/** Another route in the list of the panel below. */
+function OtherRoute({ app, f }: { app: App; f: Found }) {
+  const r = app.ds.relation(f.route);
+  return r ? <RouteLabel r={r} /> : null;
+}
+/** The routes that have the same path as a part of the open one. First they are only listed; once there is a new path they can be ticked. */
+export function ReplacePanel({ app, s }: { app: App; s: Replace }) {
+  const same = s.rows.filter(f => f.ok && !f.back),
+    back = s.rows.filter(f => f.ok && f.back),
+    no = s.rows.filter(f => !f.ok),
+    n = new Set(app.replacing.picked.map(f => f.route)).size,
+    shown = s.stage === 'preview';
+  const what = s.how === 'segment' ? 'Apply to other routes' : shown ? 'Replace in other routes' : 'Find and replace';
+  const list = (l: Found[], title?: string) =>
+    l.length > 0 && (
+      <>
+        {title && <h3>{title}</h3>}
+        <ul className="others">
+          {l.map(f => (
+            <li key={rowKey(f)}>
+              {shown ? (
+                <label className="check">
+                  <input type="checkbox" checked={s.on.has(rowKey(f))} onChange={() => app.replacing.tick(f)} />
+                  <OtherRoute app={app} f={f} />
+                </label>
+              ) : (
+                <OtherRoute app={app} f={f} />
+              )}
+            </li>
+          ))}
+        </ul>
+      </>
+    );
+  const ways = s.ways > 1 ? `These ${s.ways} ways in a row are` : s.ways ? 'This way is' : 'The same gap is';
+  return (
+    <section className="card fixed" aria-label={what}>
+      <h2>{what}</h2>
+      <div className="body">
+        <p>
+          {shown
+            ? 'Red is the old path, green the new one. Stops do not change.'
+            : same.length + back.length
+              ? `${ways} also in ${count(new Set([...same, ...back].map(f => f.route)).size, 'other route')}. Draw the new path once, then choose which routes get it.`
+              : !s.asking && `${ways.replace(/ are$| is$/, '')} ${s.ways > 1 ? 'are' : 'is'} in no other route.`}
+        </p>
+        {list(same)}
+        {list(back, 'Opposite direction')}
+        {shown && !same.length && !back.length && !s.asking && (
+          <p>
+            <b>No other route can take this path.</b>
+          </p>
+        )}
+        {s.asking && (
+          <p className="wait">
+            <Spinner /> Looking for more routes in OSM
+          </p>
+        )}
+        {s.failed && <p>OSM could not be asked for more routes, so only loaded ones are listed.</p>}
+        {no.length > 0 && (
+          <details>
+            <summary>{count(no.length, 'route')} cannot take it</summary>
+            <ul className="others">
+              {no.map(f => (
+                <li key={rowKey(f)}>
+                  <OtherRoute app={app} f={f} />
+                  <small>{f.note}</small>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </div>
+      <div className="row">
+        {shown ? (
+          (same.length > 0 || back.length > 0) && (
+            <button className="main" disabled={!n || !!app.busy} onClick={() => app.replacing.apply()}>
+              {s.how === 'segment' ? 'Apply to' : 'Replace in'} {count(n, 'route')}
+            </button>
+          )
+        ) : (
+          <button
+            className="main"
+            disabled={s.stays === null}
+            data-tip={
+              s.stays === null
+                ? 'The new path starts at the way before the ticked ones, so the first way of the route cannot be replaced like this'
+                : undefined
+            }
+            onClick={() => app.replacing.draw()}
+          >
+            Draw new path
+          </button>
+        )}
+        <button className="ghost" onClick={() => app.replacing.cancel()}>
+          Cancel
+        </button>
+      </div>
+    </section>
+  );
+}
+/** After a part of a route was changed that other routes have as it was. */
+export function ReplaceOffer({ app }: { app: App }) {
+  const n = new Set(app.replacing.offer!.rows.map(f => f.route)).size;
+  return (
+    <section className="card" aria-label="Old path in other routes">
+      <h2>Old path in other routes</h2>
+      <p>
+        {count(n, 'other route')} {n === 1 ? 'has' : 'have'} the old path here. Replace it there too?
+      </p>
+      <div className="row">
+        <button
+          className="main"
+          data-tip="Shows the routes and both paths first"
+          onClick={() => app.replacing.takeOffer()}
+        >
+          Show routes
+        </button>
+        <button className="ghost" onClick={() => app.replacing.dismiss()}>
+          Dismiss
+        </button>
+      </div>
     </section>
   );
 }

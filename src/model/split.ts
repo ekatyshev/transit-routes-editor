@@ -1,5 +1,5 @@
 import { Dataset, type Edits, sameTags, type Tx } from '../osm/dataset';
-import type { LonLat, Member, OsmRelation, OsmWay } from '../osm/types';
+import { keyOf, type LonLat, type Member, type OsmElement, type OsmRelation, type OsmWay } from '../osm/types';
 import { bearing, dist, lineLength } from './geo';
 import { guessSchema, pathIndexes } from './members';
 import { ends, isClosed, onewayFor, traceRoute, walkRing } from './trace';
@@ -407,12 +407,32 @@ export function repairLate(tx: Tx): number {
   }
   return n;
 }
-/** The present pieces of a way that was split in this session, in its old node order; null if they no longer add up to it. */
-export function piecesOf(ds: Dataset, origin: OsmWay): number[] | null {
+/**
+ * The present pieces of a way that was split in this session, in its old node order; null if they no longer add up to it.
+ * A stop that has been moved along the road, or taken off it, changes the points but not the shape, unless they have to be the `same`.
+ */
+export function piecesOf(ds: Dataset, origin: OsmWay, same = false): number[] | null {
   const pool = [
     ds.way(origin.id),
     ...[...ds.edits.values()].filter((e): e is OsmWay => e?.type === 'way' && e.id < 0),
   ].filter((w): w is OsmWay => !!w);
+  const exact = adding(pool, origin);
+  if (exact || same || !ds.way(origin.id)) return exact;
+  // Points are the same when they are at the same place. Those that are only in the old road or only in the pieces do not count.
+  const place = (id: number, n?: OsmElement) =>
+      n?.type === 'node' ? `${n.lat.toFixed(7)},${n.lon.toFixed(7)}` : `n${id}`,
+    ids = new Map<string, number>(),
+    idOf = (s: string) => ids.get(s) ?? ids.set(s, ids.size).get(s)!;
+  const was = origin.nodes.map(n => idOf(place(n, ds.base.get(keyOf('node', n))))),
+    now = pool.map(w => ({ ...w, nodes: w.nodes.map(n => idOf(place(n, ds.node(n)))) })),
+    old = new Set(was),
+    have = new Set(now.flatMap(w => w.nodes));
+  return adding(
+    now.map(w => ({ ...w, nodes: w.nodes.filter(n => old.has(n)) })),
+    { ...origin, nodes: was.filter(n => have.has(n)) },
+  );
+}
+function adding(pool: OsmWay[], origin: OsmWay): number[] | null {
   const size = origin.nodes.length - 1,
     loop = isClosed(origin);
   const from = (start: number): number[] | null => {
@@ -446,6 +466,8 @@ interface Seam {
   left: number;
   right: number;
   needed: boolean;
+  /** No point of the road was changed since. */
+  exact: boolean;
 }
 /** What `r` lists is meant as it stands. A relation found only after the split still means the whole road, see repairLate. */
 const literal = (ds: Dataset, r: OsmRelation, way: number) =>
@@ -468,6 +490,7 @@ function seams(ds: Dataset): Seam[] {
   return [...ds.origins.values()].flatMap(origin => {
     const ids = origin.type === 'way' ? piecesOf(ds, origin) : null;
     if (origin.type !== 'way' || !ids || ids.length < 2) return [];
+    const exact = !!piecesOf(ds, origin, true);
     return (isClosed(origin) ? [...ids.slice(1), ids[0]] : ids.slice(1)).map((right, i) => {
       const left = ids[i],
         a = ds.way(left)!,
@@ -475,7 +498,7 @@ function seams(ds: Dataset): Seam[] {
       const needed =
         !sameTags(a.tags, ds.way(right)!.tags) ||
         users.some(r => literal(ds, r, origin.id) && !isTurn(r.members) && !pairs(r.members, left, right));
-      return { key: `${origin.id}|${lastOf(a)}`, origin, left, right, needed };
+      return { key: `${origin.id}|${lastOf(a)}`, origin, left, right, needed, exact };
     });
   });
 }
@@ -509,7 +532,10 @@ export function undoSplits(tx: Tx, before: Edits): OsmWay[] {
       literal(ds, r, s.origin.id),
     );
     const nodes = [...a.nodes, ...b.nodes.slice(1)];
-    tx.put({ ...keep, nodes: isClosed(s.origin) && nodes[0] === nodes[nodes.length - 1] ? s.origin.nodes : nodes });
+    tx.put({
+      ...keep,
+      nodes: isClosed(s.origin) && nodes[0] === nodes[nodes.length - 1] && s.exact ? s.origin.nodes : nodes,
+    });
     for (const r of users)
       tx.members(r.id, ms => {
         const both = pairs(ms, a.id, b.id),

@@ -235,10 +235,30 @@ function Routes({
         value={left ? 'left' : 'right'}
         onChange={v => setLeft(v === 'left')}
         options={[
-          { value: 'right', label: 'Right' },
           { value: 'left', label: 'Left' },
+          { value: 'right', label: 'Right' },
         ]}
       />
+      <h3>Stop positions</h3>
+      <small>
+        For the platforms you add from now on. A stop position is the point on the road where the vehicle stops.
+      </small>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={!!s.addPositions}
+          onChange={e => set({ ...s, addPositions: e.target.checked })}
+        />
+        Add the stop position to the route together with its platform
+      </label>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={!!s.makePositions}
+          onChange={e => set({ ...s, makePositions: e.target.checked })}
+        />
+        Create a stop position on the road when the platform has none
+      </label>
       <h3>Names of routes</h3>
       <small>
         {own
